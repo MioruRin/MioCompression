@@ -1,4 +1,14 @@
-# MioCompression · 压缩工坊
+<div align="center">
+  <img src="docs/images/logo.png" alt="MioCompression 软件图标" width="120">
+  <h1>MioCompression · 压缩工坊</h1>
+  <p>
+    <img src="https://img.shields.io/badge/Rust-2021-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2021">
+    <img src="https://img.shields.io/badge/egui-0.31-4B8BBE?style=flat-square" alt="egui 0.31">
+    <img src="https://img.shields.io/badge/Rayon-1.10-6C5CE7?style=flat-square" alt="Rayon 1.10">
+    <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Windows 10 / 11 x64">
+    <img src="https://img.shields.io/badge/Inno%20Setup-7-5E5E5E?style=flat-square" alt="Inno Setup 7">
+  </p>
+</div>
 
 一款面向现代 Windows 的多核压缩 / 解压工具。使用 Rust + egui 构建，自研 CSA 分块容器配合并行编码、硬件加速校验和浅色 / 深色双主题，兼顾速度、兼容性与操作体验。
 
