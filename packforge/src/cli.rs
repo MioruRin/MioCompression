@@ -1,0 +1,259 @@
+//! 命令行入口：所有「带参数启动、干完就退出」的路径都在这里。
+//!
+//! `main` 只问一句 [`handle`]：返回 `true` 表示这是命令行任务、已经处理完，不要再开窗口。
+//! 解析用游标逐个取值，而不是一串 `args().any(..)`——那样每个开关都得把参数表再扫一遍，
+//! 加新参数时还要在好几处同步。
+
+use std::path::{Path, PathBuf};
+
+/// 把一组 `(路径, 是否目录)` 打印出来（诊断用）
+fn usage_extract() {
+    eprintln!("用法: MioCompression.exe --extract <归档路径> [-o 目标目录] [-p 密码] [--skip]");
+    eprintln!("      --skip  同名文件跳过（默认覆盖）");
+}
+
+pub fn handle() -> bool {
+    let argv: Vec<String> = std::env::args().collect();
+    // 开关 → 是否带一个值
+    let valued: &[&str] = &[
+        "--make-icons", "--list", "--extract", "--extract-job", "--report", "-o", "-p",
+    ];
+    // 切成 (开关或位置参数, 后面紧跟的值) 序列
+    let mut items: Vec<(String, Option<String>)> = Vec::new();
+    let mut i = 1;
+    while i < argv.len() {
+        let a = argv[i].clone();
+        if valued.contains(&a.as_str()) {
+            let v = argv.get(i + 1).cloned();
+            let step = if v.is_some() { 2 } else { 1 };
+            items.push((a, v));
+            i += step;
+        } else {
+            items.push((a, None));
+            i += 1;
+        }
+    }
+
+    // 生成归档格式图标：--make-icons <输出目录>
+    if let Some((_, out)) = items.iter().find(|(k, _)| k == "--make-icons") {
+        let out = out.clone().unwrap_or_else(|| ".".into());
+        if let Err(e) = crate::icons::run(Path::new(&out)) {
+            eprintln!("生成图标失败：{e}");
+            std::process::exit(1);
+        }
+        return true;
+    }
+
+    // 文件关联：--register [--no-icons] / --unregister
+    if items.iter().any(|(k, _)| k == "--register") {
+        let paint = !items.iter().any(|(k, _)| k == "--no-icons");
+        match crate::assoc::register(paint) {
+            Ok(n) => {
+                println!("已注册 {n} 种格式的文件关联");
+                println!("  图标目录：{}", crate::assoc::icon_dir().display());
+                println!("  提示：Windows 不允许程序静默修改默认打开方式；");
+                println!("        如需把某类文件真正交给我们，请在「设置 → 默认应用」里指定。");
+            }
+            Err(e) => {
+                eprintln!("注册失败：{e:#}");
+                std::process::exit(1);
+            }
+        }
+        return true;
+    }
+    if items.iter().any(|(k, _)| k == "--unregister") {
+        match crate::assoc::unregister() {
+            Ok(()) => println!("已移除全部 MioCompression 关联与右键菜单项"),
+            Err(e) => {
+                eprintln!("移除失败：{e:#}");
+                std::process::exit(1);
+            }
+        }
+        return true;
+    }
+
+    // 右键菜单稀疏包的安装/卸载（界面里也有同样的按钮，这里是给脚本和排查用的）
+    for (flag, install) in [("--menu-install", true), ("--menu-uninstall", false)] {
+        if items.iter().any(|(k, _)| k == flag) {
+            let r = if install {
+                crate::menu::install()
+            } else {
+                // 脚本 / 卸载器要等到包真的退掉才算完成，这里同步等结果
+                crate::menu::uninstall_blocking()
+            };
+            match r {
+                Ok(m) => println!("{m}"),
+                Err(e) => {
+                    eprintln!("{}失败：{e:#}", if install { "安装" } else { "卸载" });
+                    std::process::exit(1);
+                }
+            }
+            return true;
+        }
+    }
+
+    if items.iter().any(|(k, _)| k == "--selftest") {
+        crate::engine::selftest::run();
+        return true;
+    }
+    if items.iter().any(|(k, _)| k == "--jobtest") {
+        crate::engine::selftest::run_job_test();
+        return true;
+    }
+
+    // 列出归档内容：--list <归档> [-p 密码]
+    if let Some(i) = items.iter().position(|(k, _)| k == "--list") {
+        if let Some(src) = items[i].1.clone() {
+            let pw = items.iter().find(|(k, _)| k == "-p").and_then(|(_, v)| v.clone());
+            if let Err(e) = crate::engine::rar::list(Path::new(&src), pw.as_deref()) {
+                eprintln!("✖ {e:#}");
+                std::process::exit(1);
+            }
+            return true;
+        }
+    }
+
+    // 提权子进程：--extract-job <作业文件> --report <状态文件>（没有界面，进度写状态文件）。
+    // 名字保留（安装包与菜单都不依赖它），作业文件里的 mode 决定跑压缩还是解压。
+    if let Some(i) = items.iter().position(|(k, _)| k == "--extract-job") {
+        let report = items.get(i + 1).and_then(|it| it.1.clone());
+        let (Some(job), Some(report)) = (items[i].1.clone(), report) else {
+            eprintln!("用法: MioCompression.exe --extract-job <作业文件> --report <状态文件>");
+            std::process::exit(2);
+        };
+        let ok = crate::engine::elevate::run_job_file(Path::new(&job), Path::new(&report));
+        if !ok {
+            std::process::exit(1);
+        }
+        return true;
+    }
+
+    // 命令行解压：--extract <归档> [-o 目录] [-p 密码] [--skip]，可重复多组
+    let groups: Vec<usize> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, (k, _))| k == "--extract")
+        .map(|(i, _)| i)
+        .collect();
+    if !groups.is_empty() {
+        for (n, &start) in groups.iter().enumerate() {
+            let end = groups.get(n + 1).copied().unwrap_or(items.len());
+            let Some(src) = items[start].1.clone() else {
+                usage_extract();
+                std::process::exit(2);
+            };
+            let get = |flag: &str| {
+                items[start + 1..end]
+                    .iter()
+                    .find(|(k, _)| k == flag)
+                    .and_then(|(_, v)| v.clone())
+            };
+            let skip = items[start + 1..end].iter().any(|(k, _)| k == "--skip");
+            if !cli_extract(
+                Path::new(&src),
+                get("-o").as_deref(),
+                get("-p").as_deref(),
+                skip,
+            ) {
+                std::process::exit(1);
+            }
+        }
+        return true;
+    }
+    false
+}
+
+/// 命令行解压：走与界面相同的引擎路径。同名冲突按预设策略处理（默认覆盖），
+/// 没有界面可以问，不预设就会永远卡在「等待确认」上。
+fn cli_extract(src: &Path, out: Option<&str>, pw: Option<&str>, skip: bool) -> bool {
+    use crate::engine::job::{start_with, Format, JobOptions, Mode};
+    use crate::engine::{algo::Algo, ConflictAct, Conflicts, Event};
+    use std::time::{Duration, Instant};
+
+    if !src.exists() {
+        eprintln!("找不到文件：{}", src.display());
+        return false;
+    }
+    let out_dir: PathBuf = match out {
+        Some(o) => PathBuf::from(o),
+        None => src.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from(".")),
+    };
+    let _ = std::fs::create_dir_all(&out_dir);
+    let threads = crate::engine::sys::recommended_threads().max(1);
+
+    let size = std::fs::metadata(src).map(|m| m.len()).unwrap_or(0);
+    println!("解压 {}", src.display());
+    println!("  → {}   归档 {}   线程 {threads}", out_dir.display(), human(size));
+
+    let opts = JobOptions {
+        mode: Mode::Extract,
+        format: Format::Csa,
+        algo: Algo::Zstd,
+        level: 0,
+        block_mb: 4,
+        threads,
+        verify: true,
+        inputs: vec![src.to_path_buf()],
+        out_dir,
+        out_name: None,
+        password: pw.map(|s| s.to_string()),
+    };
+    let policy = if skip { ConflictAct::Skip } else { ConflictAct::Overwrite };
+    let job = start_with(opts, Conflicts::with_policy(policy));
+    let prog = job.prog.clone();
+    let t0 = Instant::now();
+    let mut last = Instant::now();
+    let res = loop {
+        match job.rx.recv_timeout(Duration::from_millis(400)) {
+            Ok(Event::Log(m)) => println!("{m}"),
+            Ok(Event::Finished(r)) => break Some(r),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if last.elapsed().as_millis() >= 900 && prog.total() > 0 {
+                    last = Instant::now();
+                    println!(
+                        "  {:>3.0}%  {}  {}/s  {}",
+                        prog.ratio() * 100.0,
+                        prog.phase(),
+                        human(prog.speed() as u64),
+                        human(prog.done())
+                    );
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break None,
+        }
+    };
+    match res {
+        Some(Ok(s)) => {
+            println!(
+                "✔ 完成：{} 个文件，{}，耗时 {:.2}s",
+                s.files,
+                human(s.out_bytes),
+                t0.elapsed().as_secs_f64()
+            );
+            true
+        }
+        Some(Err(e)) => {
+            eprintln!("✖ 失败：{e}");
+            false
+        }
+        None => {
+            eprintln!("✖ 任务通道意外断开");
+            false
+        }
+    }
+}
+
+fn human(n: u64) -> String {
+    const U: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut v = n as f64;
+    let mut i = 0;
+    while v >= 1024.0 && i < U.len() - 1 {
+        v /= 1024.0;
+        i += 1;
+    }
+    if i == 0 {
+        format!("{n} B")
+    } else {
+        format!("{v:.2} {}", U[i])
+    }
+}

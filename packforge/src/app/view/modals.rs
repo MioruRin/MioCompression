@@ -1,0 +1,609 @@
+//! 弹窗
+
+use super::*;
+
+/// 统一模态外壳。`body` 的坐标原点 = 卡片内容区左上角（已扣掉 20 内边距）。
+///
+/// 点遮罩 = **完全忽略**：不关弹窗，也不当作任何一种选择。弹窗要么等用户点按钮，
+/// 要么（能取消的那几种）按 Esc 关掉。遮罩只负责吞掉点击，底下的页面不该被误触。
+pub(super) fn modal<R>(
+    ctx: &egui::Context,
+    p: &Pal,
+    id: &str,
+    size: Vec2,
+    t0: Option<Instant>,
+    body: impl FnOnce(&mut Sk) -> R,
+) -> R {
+    let screen = ctx.screen_rect();
+    let dt = t0.map(|t| t.elapsed().as_secs_f32()).unwrap_or(1.0);
+    let a = (dt / 0.16).clamp(0.0, 1.0);
+    // 淡入是时间驱动的，得自己催帧，不然一帧之后就停在半透明上
+    if a < 1.0 {
+        ctx.request_repaint_after(std::time::Duration::from_millis(16));
+    }
+    let lift = (1.0 - a) * 10.0;
+
+    let mut ui = overlay_ui(ctx, id, screen);
+    ui.set_opacity(a);
+    // 遮罩吞掉点击：底下的页面不该被误触
+    let _veil = ui.allocate_rect(screen, Sense::click());
+    let painter = ui.painter().clone();
+    painter.rect_filled(screen, CornerRadius::ZERO, Color32::from_black_alpha(150));
+
+    let card = Rect::from_center_size(screen.center() + Vec2::new(0.0, lift), size);
+    painter.rect_filled(card, CornerRadius::same(15), p.card);
+    painter.rect_stroke(
+        card,
+        CornerRadius::same(15),
+        Stroke::new(1.0, p.border),
+        egui::StrokeKind::Inside,
+    );
+
+    let inner = card.shrink(20.0);
+    let out = {
+        let mut sk = Sk::new(&mut ui, p, inner.min, 1.0);
+        body(&mut sk)
+    };
+
+    out
+}
+
+pub(super) fn pw_add_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
+    let Some(mut ed) = app.pw.pw_edit.take() else {
+        return;
+    };
+    let mut save = false;
+    let mut close = false;
+    modal(
+        ctx,
+        p,
+        "pw_add",
+        Vec2::new(420.0, 266.0),
+        Some(app.ui.dlg_t0),
+        |sk| {
+            sk.text(0.0, 11.0, Align2::LEFT_CENTER, "添加密码", theme::semibold(16.0), p.text);
+            sk.text(
+                0.0,
+                44.0,
+                Align2::LEFT_CENTER,
+                "只需要密码本身；解压时会在密码框里自动填入。",
+                theme::ui(12.0),
+                p.text3,
+            );
+
+            let fr = sk.rect(0.0, 74.0, 380.0, 34.0);
+            sk.fill(fr, 6.0, p.card_alt);
+            sk.stroke(fr, 6.0, p.border, 1.0);
+            let mut te = egui::TextEdit::singleline(&mut ed.pw)
+                .frame(false)
+                .font(theme::ui(13.0))
+                .text_color(p.text)
+                .desired_width(f32::INFINITY)
+                .margin(egui::Margin::same(0));
+            if !ed.reveal {
+                te = te.password(true);
+            }
+            sk.ui.put(fr.shrink2(Vec2::new(10.0, 6.0)), te);
+
+            if sk.check(0.0, 126.0, ed.reveal).clicked() {
+                ed.reveal = !ed.reveal;
+            }
+            sk.text(26.0, 126.0, Align2::LEFT_CENTER, "显示明文", theme::ui(13.0), p.text2);
+
+            if let Some(e) = &ed.error {
+                widgets::icon(
+                    &sk.painter(),
+                    Pos2::new(sk.x(7.0), sk.y(164.0)),
+                    13.0,
+                    Ic::Warn,
+                    p.err,
+                    1.8,
+                    p.card,
+                );
+                sk.text(20.0, 164.0, Align2::LEFT_CENTER, e.clone(), theme::ui(12.0), p.err);
+            }
+
+            // 底栏按钮统一靠右：主键贴卡片右缘（内容区宽 380），次键在它左边
+            if sk
+                .mbtn(sk.rect(172.0, 194.0, 76.0, 32.0), "取消", None, false)
+                .clicked()
+            {
+                close = true;
+            }
+            if sk
+                .mbtn(sk.rect(264.0, 194.0, 116.0, 32.0), "保存", Some(Ic::Check), true)
+                .clicked()
+            {
+                save = true;
+            }
+        },
+    );
+
+    if save {
+        match app.pw.vault.upsert(ed.idx, &ed.pw) {
+            Ok(()) => {
+                app.pw.vault_reveal = None;
+                app.toast("密码已保存", false);
+                close = true;
+            }
+            Err(e) => ed.error = Some(e),
+        }
+    }
+    app.pw.pw_edit = if close { None } else { Some(ed) };
+}
+
+/// 解压时被加密拦下：就地补输密码，确认后原样重跑。
+///
+/// 这是「任务卡住等拍板」，画在**任务窗口**的 ctx 里（见 `task_modals`），
+/// 不跟着主窗口走——用户的眼睛在任务窗口上。
+pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
+    let Some(mut ask) = app.pw.pw_ask.take() else {
+        return;
+    };
+    // 密码库快照：闭包要写回 app，先拷出行来，避免同时借两个字段
+    let vault: Vec<(String, u32)> = if app.ui.demo_vault_empty {
+        Vec::new()
+    } else {
+        app.pw.vault
+            .entries
+            .iter()
+            .map(|e| (e.password.clone(), e.uses.max(1)))
+            .collect()
+    };
+    // 「密码库」展开时，常用密码列表插在复选框和按钮之间，按钮被推到底部。
+    // 一行 34，固定露 4 行，超出的在卡内滚
+    const VIS: usize = 4;
+    const RH: f32 = 34.0;
+    let btn_y = if !ask.pick {
+        214.0
+    } else if vault.is_empty() {
+        248.0
+    } else {
+        200.0 + VIS as f32 * RH + 16.0
+    };
+    let mut go = false;
+    let mut close = false;
+    modal(
+        ctx,
+        p,
+        "pw_ask",
+        Vec2::new(420.0, btn_y + 72.0),
+        Some(app.ui.dlg_t0),
+        |sk| {
+            sk.text(
+                0.0,
+                11.0,
+                Align2::LEFT_CENTER,
+                "这个压缩包需要密码",
+                theme::semibold(16.0),
+                p.text,
+            );
+            sk.text(
+                0.0,
+                43.0,
+                Align2::LEFT_CENTER,
+                "输入后会接着解压，不用回上一页重来。",
+                theme::ui(12.0),
+                p.text3,
+            );
+
+            // 收窄 84：右边给「密码库」。解压到一半才要密码时，用户十有八九
+            // 是存过这条的，不该逼他切回主窗口翻一遍。
+            let fr = sk.rect(0.0, 68.0, 296.0, 34.0);
+            sk.fill(fr, 6.0, p.card_alt);
+            sk.stroke(fr, 6.0, p.border, 1.0);
+            let mut te = egui::TextEdit::singleline(&mut ask.pw)
+                .id(egui::Id::new("pw_ask_field"))
+                .frame(false)
+                .font(theme::mono(13.0))
+                .text_color(p.text)
+                .desired_width(f32::INFINITY)
+                .margin(egui::Margin::same(0))
+                .hint_text(
+                    egui::RichText::new("输入密码")
+                        .color(p.text3)
+                        .font(theme::ui(12.0)),
+                );
+            if !ask.reveal {
+                te = te.password(true);
+            }
+            let resp = sk.ui.put(fr.shrink2(Vec2::new(10.0, 6.0)), te);
+            if ask.focus {
+                resp.request_focus();
+                ask.focus = false;
+            }
+            if sk
+                .mbtn(
+                    sk.rect(304.0, 69.0, 76.0, 32.0),
+                    "密码库",
+                    Some(Ic::Key),
+                    ask.pick,
+                )
+                .clicked()
+            {
+                ask.pick = !ask.pick;
+            }
+
+            if sk.check(0.0, 124.0, ask.reveal).clicked() {
+                ask.reveal = !ask.reveal;
+            }
+            sk.text(26.0, 124.0, Align2::LEFT_CENTER, "显示明文", theme::ui(13.0), p.text2);
+
+            if sk.check(0.0, 152.0, ask.save).clicked() {
+                ask.save = !ask.save;
+            }
+            sk.text(
+                26.0,
+                152.0,
+                Align2::LEFT_CENTER,
+                "存入常用密码库",
+                theme::ui(13.0),
+                p.text2,
+            );
+
+            // 出错原因占 186 这一行；展开常用密码时标题也在这一行，原因改靠右
+            if let Some(e) = &ask.error {
+                if !ask.pick {
+                    widgets::icon(
+                        &sk.painter(),
+                        Pos2::new(sk.x(7.0), sk.y(186.0)),
+                        13.0,
+                        Ic::Warn,
+                        p.err,
+                        1.8,
+                        p.card,
+                    );
+                    sk.text(20.0, 186.0, Align2::LEFT_CENTER, e.clone(), theme::ui(12.0), p.err);
+                } else {
+                    sk.text(380.0, 186.0, Align2::RIGHT_CENTER, e.clone(), theme::ui(12.0), p.err);
+                }
+            }
+
+            if sk
+                .mbtn(sk.rect(172.0, btn_y, 76.0, 32.0), "取消", None, false)
+                .clicked()
+            {
+                close = true;
+            }
+            if sk
+                .mbtn(sk.rect(264.0, btn_y, 116.0, 32.0), "继续解压", Some(Ic::Play), true)
+                .clicked()
+            {
+                go = true;
+            }
+
+            // 展开的常用密码库：点一行就地填入，不用跳页
+            if !ask.pick {
+                return;
+            }
+            sk.text(
+                0.0,
+                186.0,
+                Align2::LEFT_CENTER,
+                "选择常用密码",
+                theme::ui(11.0),
+                p.text3,
+            );
+            if vault.is_empty() {
+                sk.text(
+                    0.0,
+                    216.0,
+                    Align2::LEFT_CENTER,
+                    "密码库还是空的。勾选「存入常用密码库」解压一次即可收录。",
+                    theme::ui(11.5),
+                    p.text3,
+                );
+                return;
+            }
+            let list = sk.rect(0.0, 200.0, 380.0, VIS as f32 * RH);
+            for (i, r) in sk.scroll_rows(list, vault.len(), RH, "pwask-pick-rows") {
+                let (pw, uses) = &vault[i];
+                let resp = sk
+                    .ui
+                    .interact(r, egui::Id::new(("pwask-pick", i)), Sense::click());
+                let hot = sk
+                    .ui
+                    .ctx()
+                    .pointer_latest_pos()
+                    .is_some_and(|q| r.contains(q));
+                let hv = widgets::anim_bool(sk.ui.ctx(), resp.id.with("h"), hot, 0.12);
+                if hv > 0.001 {
+                    sk.fill(r, 4.0, theme::alpha(p.accent, (30.0 * hv) as u8));
+                }
+                sk.text(
+                    8.0,
+                    r.center().y - sk.o.y,
+                    Align2::LEFT_CENTER,
+                    pw,
+                    theme::mono(12.0),
+                    p.text2,
+                );
+                sk.text(
+                    360.0,
+                    r.center().y - sk.o.y,
+                    Align2::RIGHT_CENTER,
+                    format!("用过 {uses} 次"),
+                    theme::ui(10.5),
+                    p.text3,
+                );
+                if resp.hovered() {
+                    sk.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if resp.clicked() {
+                    ask.pw = pw.clone();
+                    ask.pick = false;
+                    ask.focus = true;
+                }
+            }
+        },
+    );
+
+    if go {
+        let pw = ask.pw.trim().to_string();
+        if pw.is_empty() {
+            ask.error = Some("请输入密码".into());
+            ask.focus = true;
+        } else {
+            // 密码先落到卡片上，重跑才会带上；入库等解压成功后再做，
+            // 免得把打不开的错误密码也存进库
+            app.pw.password = pw;
+            app.pw.save_pw = ask.save;
+            app.pw.pw_ask = None;
+            app.start(ctx);
+            return;
+        }
+    }
+    if close {
+        app.pw.pw_ask = None;
+        return;
+    }
+    app.pw.pw_ask = Some(ask);
+}
+
+pub(super) fn pw_pick_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
+    if !app.pw.picker {
+        return;
+    }
+    let rows: Vec<(String, u32)> = if app.ui.demo_vault_empty {
+        Vec::new()
+    } else {
+        app.pw.vault
+            .entries
+            .iter()
+            .map(|e| (e.password.clone(), e.uses.max(1)))
+            .collect()
+    };
+    let empty = rows.is_empty();
+    // 最多露 5 行，超出的在卡内滚；高度不再随行数无限增长。
+    const VIS: usize = 5;
+    let list_h = rows.len().min(VIS) as f32 * 44.0;
+    let size = if empty {
+        Vec2::new(440.0, 196.0)
+    } else {
+        Vec2::new(440.0, 154.0 + list_h)
+    };
+    let mut chosen: Option<String> = None;
+    let mut close = false;
+    modal(ctx, p, "pw_pick", size, Some(app.ui.dlg_t0), |sk| {
+        sk.text(0.0, 11.0, Align2::LEFT_CENTER, "选择常用密码", theme::semibold(16.0), p.text);
+        if empty {
+            sk.text(
+                0.0,
+                48.0,
+                Align2::LEFT_CENTER,
+                "密码库还是空的。勾选「记住密码」解压一次即可收录。",
+                theme::ui(12.0),
+                p.text3,
+            );
+            if sk
+                .mbtn(sk.rect(324.0, 112.0, 76.0, 32.0), "取消", None, false)
+                .clicked()
+            {
+                close = true;
+            }
+            return;
+        }
+        let list = sk.rect(0.0, 42.0, 400.0, list_h);
+        for (i, r) in sk.scroll_rows(list, rows.len(), ROW_H, "pw-pick-rows") {
+            let (pw, uses) = &rows[i];
+            let resp = sk.ui.interact(r, egui::Id::new(("pwpick", i)), Sense::click());
+            let hot = sk
+                .ui
+                .ctx()
+                .pointer_latest_pos()
+                .is_some_and(|q| r.contains(q));
+            let hv = widgets::anim_bool(sk.ui.ctx(), resp.id.with("h"), hot, 0.12);
+            if hv > 0.001 {
+                sk.fill(r, 4.0, theme::alpha(p.accent, (30.0 * hv) as u8));
+            }
+            sk.text(8.0, r.center().y - sk.o.y, Align2::LEFT_CENTER, pw, theme::mono(12.5), p.text2);
+            sk.text(
+                380.0,
+                r.center().y - sk.o.y,
+                Align2::RIGHT_CENTER,
+                format!("用过 {} 次", uses),
+                theme::ui(11.0),
+                p.text3,
+            );
+            if resp.hovered() {
+                sk.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if resp.clicked() {
+                chosen = Some(pw.clone());
+            }
+        }
+        // 只有一个按钮也靠右贴边（内容区宽 400）
+        if sk
+            .mbtn(sk.rect(324.0, 54.0 + list_h, 76.0, 32.0), "取消", None, false)
+            .clicked()
+        {
+            close = true;
+        }
+    });
+
+    if let Some(pw) = chosen {
+        app.pw.password = pw.clone();
+        app.pw.vault.touch(&pw);
+        app.pw.picker = false;
+        app.toast("已填入密码", false);
+        return;
+    }
+    if close {
+        app.pw.picker = false;
+    }
+}
+
+/// 任务进行中关闭主窗口的确认框。
+///
+/// 「继续运行」是主键，贴右缘；「取消任务并退出」在它左边。Esc 等同继续运行。
+pub(super) fn close_confirm_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
+    if !app.ui.confirm_close {
+        return;
+    }
+    let mut quit = false;
+    modal(
+        ctx,
+        p,
+        "close_confirm",
+        Vec2::new(440.0, 152.0),
+        Some(app.ui.dlg_t0),
+        |sk| {
+            sk.text(
+                0.0,
+                11.0,
+                Align2::LEFT_CENTER,
+                "任务还在进行",
+                theme::semibold(16.0),
+                p.text,
+            );
+            sk.text(
+                0.0,
+                44.0,
+                Align2::LEFT_CENTER,
+                "现在关闭会中断任务，已经写出的文件会留在原处。",
+                theme::ui(12.0),
+                p.text3,
+            );
+            // 内容区宽 400：退出键 150 宽，继续键 116 宽贴右缘
+            if sk
+                .mbtn(
+                    sk.rect(118.0, 80.0, 150.0, 32.0),
+                    "取消任务并退出",
+                    None,
+                    false,
+                )
+                .clicked()
+            {
+                quit = true;
+            }
+            if sk
+                .mbtn(
+                    sk.rect(284.0, 80.0, 116.0, 32.0),
+                    "继续运行",
+                    Some(Ic::Play),
+                    true,
+                )
+                .clicked()
+            {
+                app.ui.confirm_close = false;
+            }
+        },
+    );
+    if quit {
+        app.ui.confirm_close = false;
+        app.task.quit_confirmed = true;
+    }
+}
+
+pub(super) fn conflict_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
+    let Some(req) = app.task.conflict.clone() else {
+        return;
+    };
+    let mut act: Option<engine::ConflictAct> = None;
+    let mut apply = app.task.conflict_apply;
+    modal(
+        ctx,
+        p,
+        "conflict",
+        Vec2::new(470.0, 260.0),
+        Some(app.ui.dlg_t0),
+        |sk| {
+            sk.text(0.0, 11.0, Align2::LEFT_CENTER, "同名文件冲突", theme::semibold(16.0), p.text);
+            let ct = if req.compress { "压缩输出" } else { "解压输出" };
+            let cw = sk.measure(ct, &theme::ui(11.0)) + 18.0;
+            let cr = sk.rect(430.0 - cw, 1.0, cw, 20.0);
+            sk.fill(cr, 10.0, theme::alpha(p.warn, 30));
+            sk.painter().text(
+                cr.center(),
+                Align2::CENTER_CENTER,
+                ct,
+                theme::ui(11.0),
+                p.warn,
+            );
+
+            // 压缩撞的是「自己的输出文件」，解压撞的是「对方包里的文件」，说法分开
+            let ask = if req.compress {
+                "目标目录里已经有同名的归档，要覆盖它吗？"
+            } else {
+                "目标目录里已经有同名的文件，要覆盖它吗？"
+            };
+            sk.text(0.0, 44.0, Align2::LEFT_CENTER, ask, theme::ui(12.0), p.text3);
+
+            let fr = sk.rect(0.0, 74.0, 430.0, 52.0);
+            sk.fill(fr, 8.0, p.card_alt);
+            let name = req
+                .path
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let dir = req
+                .path
+                .parent()
+                .map(|s| s.display().to_string())
+                .unwrap_or_default();
+            sk.text(10.0, 94.0, Align2::LEFT_CENTER, name, theme::semibold(13.0), p.text);
+            sk.text(10.0, 112.0, Align2::LEFT_CENTER, dir, theme::ui(11.0), p.text3);
+
+            if sk.check(0.0, 146.0, apply).clicked() {
+                apply = !apply;
+            }
+            let apply_label = if req.compress {
+                "剩余同名归档按同样方式处理"
+            } else {
+                "剩余同名文件按同样方式处理"
+            };
+            sk.text(
+                26.0,
+                146.0,
+                Align2::LEFT_CENTER,
+                apply_label,
+                theme::ui(13.0),
+                p.text2,
+            );
+
+            // 底栏按钮统一靠右（内容区宽 430）：取消 · 跳过 · 覆盖（主键贴右缘）
+            if sk
+                .mbtn(sk.rect(110.0, 188.0, 86.0, 32.0), "取消", Some(Ic::Close), false)
+                .clicked()
+            {
+                act = Some(engine::ConflictAct::Cancel);
+            }
+            if sk
+                .mbtn(sk.rect(212.0, 188.0, 86.0, 32.0), "跳过", Some(Ic::ChevronRight), false)
+                .clicked()
+            {
+                act = Some(engine::ConflictAct::Skip);
+            }
+            if sk
+                .mbtn(sk.rect(314.0, 188.0, 116.0, 32.0), "覆盖", Some(Ic::Check), true)
+                .clicked()
+            {
+                act = Some(engine::ConflictAct::Overwrite);
+            }
+        },
+    );
+    app.task.conflict_apply = apply;
+    if let Some(a) = act {
+        app.answer_conflict(a);
+    }
+}

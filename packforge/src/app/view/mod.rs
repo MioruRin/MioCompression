@@ -1,0 +1,165 @@
+//! 界面层（重写版）：按 design/gen.py 的设计稿坐标 1:1 落地。
+//!
+//! 结构：标题栏 44 + 标签栏 48 + 页面（内容区 1000 宽，顶部 100）+ 状态行 30。
+//! 页面内全部绝对定位，滚动只在「文件列表 / 归档内容」这类不定长区域里发生。
+
+use std::time::Instant;
+
+use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Vec2};
+
+use crate::engine::{self, Format};
+use crate::layout::{
+    overlay_ui, scroll_begin, scroll_end, Btn, Sk, BODY_DY, GAP, LINE, LINE_S, PAD_X, TAIL_DY,
+    TITLE_DY, DW,
+};
+use crate::preview;
+use crate::theme::{self, Pal};
+use crate::widgets::{self, Ic};
+
+use super::{App, AccentDlg, Page, PendingPick, PwEdit, paint_logo, window_button};
+
+mod chrome;
+mod list;
+mod compress;
+mod extract;
+mod vault;
+mod engine_page;
+mod appearance;
+mod picker;
+mod integrate;
+mod about;
+mod overlay;
+mod modals;
+
+// 各页面 / 弹窗里的函数并回本模块的命名空间：页面之间共用列表件、弹窗件与几个常量，
+// 拆开后照常直呼其名。
+#[allow(unused_imports)]
+use chrome::*;
+use list::*;
+use compress::*;
+use extract::*;
+use vault::*;
+use engine_page::*;
+use appearance::*;
+use picker::*;
+use integrate::*;
+use about::*;
+use overlay::*;
+use modals::*;
+
+/// 输出主文件名：任务窗口的准备页也要显示「将生成什么」。
+pub(in crate::app) use compress::compress_stem;
+
+pub(super) const TITLE_H: f32 = 44.0;
+
+pub(super) const TAB_H: f32 = 48.0;
+
+pub fn shell(app: &mut App, ctx: &egui::Context) {
+    let pal = app.pal();
+    titlebar(app, ctx, &pal);
+    tabbar(app, ctx, &pal);
+    dock(app, ctx, &pal);
+
+    egui::CentralPanel::default()
+        .frame(egui::Frame::new().fill(pal.bg))
+        .show(ctx, |ui| {
+            let avail = ui.available_width();
+            let k = ((avail - 48.0) / DW).clamp(0.55, 1.0);
+            let w = DW * k;
+            let pad = ((avail - w) / 2.0).max(0.0);
+            // 视口：页面可滚动的整个区域；底下留 8 给滚动条顶端
+            let view = ui.available_rect_before_wrap();
+            // 可滚范围 = 内容高度与可视高度取大：内容没碰到底部分割线就滚不动，
+            // 超出可视区才往下滚，最后一张卡正好贴底
+            let content = app.ui.page_h.max(view.height());
+            // 条贴在内容列的右缘（卡片外侧）：卡片盖不到它，点起来也不会误触
+            let bar_x = (view.left() + pad + w + 10.0).min(view.right() - 8.0);
+            let sp = scroll_begin(ui, view, content, ("page", app.page_key()), bar_x);
+            // 内容上下滚出视口的部分交给裁剪，不画到标签栏 / 状态行上去
+            ui.set_clip_rect(view);
+
+            let t = app.page_anim();
+            // 0.18s 的淡入靠时间算，必须自己催帧：鼠标不动时
+            // 没有输入事件，帧就停在半透明那一格，直到下次动鼠标才跳完
+            if t < 1.0 {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(16));
+            }
+            ui.set_opacity(t);
+            let mut sk = Sk::new(
+                ui,
+                &pal,
+                Pos2::new(
+                    view.left() + pad,
+                    view.top() + 8.0 - sp.off + (1.0 - t) * 6.0,
+                ),
+                k,
+            );
+            sk.clip = sk.clip.intersect(view);
+            page(app, &mut sk);
+            scroll_end(ui, sp, &pal);
+        });
+
+    // 覆盖层：弹窗 → 轻提示 → 拖拽。
+    // 注意这里只有「主窗口自己的」弹窗；任务进行中的决策（同名冲突、补输密码）
+    // 画在任务窗口里，见 `task_modals`。两类弹窗的 ctx 不能混，混了就盖错窗口。
+    pw_add_modal(app, ctx, &pal);
+    pw_pick_modal(app, ctx, &pal);
+    close_confirm_modal(app, ctx, &pal);
+    // 主题色取色盘：只属于主窗口（外观页在那边）
+    accent_modal(app, ctx, &pal);
+    // 兜底：任务窗口被关掉而决策还挂着时，仍然要有人来问，
+    // 否则后台线程在闸门上永远等不到回答。
+    if !app.taskwin.open {
+        pw_ask_modal(app, ctx, &pal);
+        conflict_modal(app, ctx, &pal);
+    }
+    if let Some((msg, t0, err)) = app.ui.toast.clone() {
+        if !app.ui.toast_task || !app.taskwin.open {
+            toast(ctx, &pal, &msg, err, t0);
+        }
+    }
+    drop_overlay(app, ctx, &pal);
+}
+
+/// 任务窗口的覆盖层：只放「任务卡住、等用户拍板」的那几件。
+///
+/// 这些弹窗先前画在主窗口，而用户眼睛盯着任务窗口：任务卡在「等待确认同名文件 0%」，
+/// 该点的按钮却在另一个窗口背后。归属改到任务窗口后，遮罩也只盖任务窗口，
+/// 主窗口仍然可以操作。
+pub(crate) fn task_modals(app: &mut App, ctx: &egui::Context, p: &Pal) {
+    pw_ask_modal(app, ctx, p);
+    // 准备页的密码框带「密码库」：选常用密码的弹窗也落在这扇窗上
+    if app.quick {
+        pw_pick_modal(app, ctx, p);
+    }
+    conflict_modal(app, ctx, p);
+    // 快捷模式没有主窗口：关闭确认框只能画在这扇窗上
+    if app.quick {
+        close_confirm_modal(app, ctx, p);
+    }
+    if let Some((msg, t0, err)) = app.ui.toast.clone() {
+        if app.ui.toast_task || app.quick {
+            toast(ctx, p, &msg, err, t0);
+        }
+    }
+}
+
+/// 各页返回自己用了多少高度，交给外壳的滚动（`layout::scroll_begin/end`）决定能滚多远。
+///
+/// 覆盖层 Ui（`overlay_ui`）与绝对定位滚动（`Sk::scroll_rows`）是各页与任务窗口
+/// 共用的底件，放在 `layout.rs` 里。
+pub(super) fn page(app: &mut App, sk: &mut Sk) {
+    // 各页返回自己用了多少高度（静态页也是按末卡卡底算的），交给外壳的滚动
+    // 决定能滚多远：内容没超过可视区就不滚。
+    let h = match app.ui.page {
+        Page::Compress => compress(app, sk),
+        Page::Extract => extract(app, sk),
+        Page::Vault => vault(app, sk),
+        Page::Engine => engine_page(app, sk),
+        Page::Appearance => appearance(app, sk),
+        Page::Integrate => integrate(app, sk),
+        Page::About => about(app, sk),
+    };
+    app.ui.page_h = h;
+}

@@ -1,0 +1,1058 @@
+//! 主界面：WinUI 3 风格布局
+//! 左导航栏 · 顶部命令栏 · 卡片内容区 · 底部状态栏
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Vec2};
+
+use crate::assoc;
+use crate::sysdlg;
+use crate::prefs::Prefs;
+use crate::preview;
+use crate::winfx;
+use crate::engine::{
+    self,
+    algo::Algo,
+    sys::{self, HwInfo},
+    ConflictAct, Conflicts, Event, Format, Job, JobOptions, Mode, Progress, Summary,
+};
+
+use crate::theme::{self, Pal};
+use crate::vault::Vault;
+use crate::widgets::{self, Ic};
+
+mod view;
+pub(crate) mod taskwin;
+pub(crate) mod hooks;
+mod job;
+mod elevate;
+mod inputs;
+mod integrate;
+mod paint;
+
+// paint 里的自由函数（logo、窗口按钮、边缘拖拽）原本就和 app 同层，
+// taskwin / view 通过 `super::` 直呼，并回来保持原样。
+// 其余子模块只有 `impl App` 的方法：方法挂在类型上，不需要并回。
+use paint::*;
+
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Page {
+    Compress,
+    Extract,
+    Vault,
+    Engine,
+    /// 主题、主题色（在「更多」里）
+    Appearance,
+    Integrate,
+    About,
+}
+
+/// 主题色取色盘。HSV 是唯一的状态源，hex 只是它的文本投影。
+pub(crate) struct AccentDlg {
+    pub h: f32,
+    pub s: f32,
+    pub v: f32,
+    pub hex: String,
+    /// 输入框里的十六进制不合法：框内标红，不生效
+    pub err: bool,
+    /// 打开前存的 `prefs.accent`：取消要原样退回去
+    pub orig: String,
+}
+
+/// 密码库「新增/编辑」弹窗的状态
+pub(crate) struct PwEdit {
+    /// None = 新增，Some(i) = 编辑第 i 条
+    idx: Option<usize>,
+    pw: String,
+    reveal: bool,
+    error: Option<String>,
+}
+
+/// 解压时被加密拦下：在弹窗里补输密码。
+/// 密码本身不写回 `App::password` 以外的任何地方，直到用户确认。
+pub(crate) struct PwAsk {
+    pw: String,
+    reveal: bool,
+    /// 确认后存入常用密码库
+    save: bool,
+    error: Option<String>,
+    /// 刚弹出来时把焦点放进输入框，省一次点击
+    focus: bool,
+    /// 卡片下方展开了「常用密码库」列表：一次点击就能填进去
+    pick: bool,
+}
+
+/// 应用内选择器这次是为什么打开的：结果回来后按这个分发。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PendingPick {
+    /// 只改输出目录（「压缩到…」/「解压到…」/「更改」）
+    BrowseOut,
+    /// 往输入列表里加文件
+    AddInputs,
+    /// 往输入列表里加文件夹
+    AddFolders,
+}
+
+
+/// 压缩 / 解压参数（会随偏好落盘）
+pub(crate) struct Opt {
+    pub format: Format,
+    pub algo: Algo,
+    pub level: i32,
+    pub block_mb: u32,
+    pub threads: usize,
+    pub verify: bool,
+    pub same_dir: bool,
+    pub out_dir: String,
+    /// 自定义输出文件名（不含目录）。留空 = 按输入推导（文件夹名 / 文件名），
+    /// 这只属于本次会话，不进偏好：名字跟着输入走，留存下来只会坑下一个文件
+    pub out_name: String,
+    /// 任务完成后自动打开输出目录
+    pub open_after: bool,
+}
+
+/// 输入队列与它们的体积缓存
+pub(crate) struct Files {
+    /// 压缩页的文件队列；与解压页互相独立，互不联动
+    pub comp_inputs: Vec<PathBuf>,
+    /// 解压页的归档队列
+    pub ext_inputs: Vec<PathBuf>,
+    /// 每个输入的大小缓存：递归统计目录很贵，绝不能每帧重算
+    pub sizes: std::collections::HashMap<PathBuf, u64>,
+    /// 后台统计线程的结果通道：目录大时统计要几秒，不能卡住界面
+    pub size_rx: std::sync::mpsc::Receiver<(PathBuf, u64)>,
+    /// 与 `size_rx` 配对的发送端：每批输入起一个线程，各拿一份克隆
+    pub size_tx: std::sync::mpsc::Sender<(PathBuf, u64)>,
+    /// 归档内容预览（解压页）：按来源路径缓存，避免每帧读盘
+    pub preview: Option<(PathBuf, preview::Preview)>,
+}
+
+/// 密码与常用密码库
+pub(crate) struct Pw {
+    /// 归档解压密码（仅解压页使用）
+    pub password: String,
+    pub show_pw: bool,
+    /// 压缩页的密码（仅 ZIP 生效）与确认框；与解压页的密码互不相干
+    pub comp_pw: String,
+    pub comp_pw2: String,
+    pub comp_show_pw: bool,
+    /// 解压成功后把本次密码存入常用密码库
+    pub save_pw: bool,
+    /// 常用密码库
+    pub vault: Vault,
+    /// 密码库页面：当前展开的那一条（同一时刻只展开一条，避免一屏全是明文）
+    pub vault_reveal: Option<String>,
+    /// 新增/编辑弹窗
+    pub pw_edit: Option<PwEdit>,
+    /// 解压到一半才发现要密码：弹窗补输，确认后原样重跑（不用回卡片改再点一次）
+    pub pw_ask: Option<PwAsk>,
+    /// 「选择常用密码」弹窗
+    pub picker: bool,
+}
+
+/// 一次正在运行 / 刚结束的任务
+pub(crate) struct Task {
+    pub job: Option<Job>,
+    /// 当前任务是否为解压（决定成功后是否把密码入库）
+    pub run_is_extract: bool,
+    pub prog: Option<Arc<Progress>>,
+    /// 同名冲突闸门（任务运行期间有效）
+    pub gate: Option<Arc<Conflicts>>,
+    /// 正在等待用户决定的那一条冲突
+    pub conflict: Option<engine::ConflictReq>,
+    /// 「剩余同名文件按同样方式处理」
+    pub conflict_apply: bool,
+    pub log: Vec<String>,
+    pub last: Option<Summary>,
+    /// `last` 是否就是刚结束的这次任务的结果。
+    ///
+    /// 任务失败或取消时 `last` 仍是上一次成功的数据（界面照常显示），但「打开文件夹」
+    /// 不能再指向上一个任务的目录。
+    pub last_ok: bool,
+    /// 运行横幅的入场动画起点
+    pub banner_t0: Option<Instant>,
+    /// 提权子进程（目标目录不可写时，任务由它代做，本进程只显示进度）
+    pub elev: Option<Elev>,
+    /// `ShellExecuteEx(runas)` 在工作线程里等用户点 UAC，结果从这里回来
+    pub elev_rx: Option<std::sync::mpsc::Receiver<std::result::Result<isize, u32>>>,
+    /// 等待 UAC 回答期间，事先约好的状态文件路径
+    pub pending_report: Option<PathBuf>,
+    /// 任务因权限失败：等这次任务收尾后发起提权
+    pub elev_pending: bool,
+    /// 这次提权跑的是解压吗。窗口切成进度页以后就没有「当前页」可看了，
+    /// 标题 / 日志只能靠这个字段，否则压缩提权会显示成「解压任务」
+    pub elev_extract: bool,
+    /// 用户在关闭确认框里选了「取消任务并退出」：下一帧开头直接关窗，不再被拦
+    pub quit_confirmed: bool,
+}
+
+/// 提权任务的子进程句柄与通信文件
+pub(crate) struct Elev {
+    /// 子进程句柄，用来判断它是否退出
+    pub proc_: isize,
+    /// 状态文件（进度 / 冲突 / 取消都经它）
+    pub report: engine::elevate::Report,
+    /// 正在等用户决定的冲突编号
+    pub ask_id: u64,
+    /// 父进程记的开始时间：子进程的耗时只算它自己的
+    pub t0: Instant,
+}
+
+/// 任务窗口
+pub(crate) struct TaskWin {
+    /// 任务窗口是否在显示
+    pub open: bool,
+    /// 任务窗口的文件行快照与它对应的版本号（版本没变就不重拷）
+    pub rows: Option<(u64, Vec<engine::Row>)>,
+    /// 只看失败行
+    pub only_err: bool,
+    /// 任务窗口的本机句柄：找到后补一次无边框/圆角/深色标题
+    pub hwnd: Option<isize>,
+    /// 最近一次任务的异常结语：(说明, 是否为真错误)。
+    /// 主动取消不算错误，用同一个字段但按中性色显示。
+    pub err: Option<(String, bool)>,
+    /// 上次任务窗口关闭时的位置与大小：下次在同一个地方弹出来
+    pub geom: Option<[f32; 4]>,
+    /// 本轮窗口是否已经下发过位置/大小：只在建窗那一帧下发，
+    /// 之后每帧再下发会和用户的拖拽/缩放打架
+    pub placed: bool,
+    /// 快捷模式的准备页：还没开始，等用户选位置 / 密码 / 格式
+    pub setup: bool,
+    /// 快捷模式的输出目录（只属于这次任务，不写回主界面的「输出目录」偏好）
+    pub qout: String,
+}
+
+/// 界面状态：主题、页面、动画、偏好、轻提示、系统对话框排队
+pub(crate) struct Ui {
+    pub dark: bool,
+    /// 上次下发给 egui 的 (深浅, 强调色)：色板变了就重刷内建控件的样式。
+    /// 只记深浅是不够的——换主题色后超链接 / 文本选中会停在旧蓝上。
+    pub applied_pal: Option<(bool, [u8; 3])>,
+    pub page: Page,
+
+    /// 系统深浅 / 强调色缓存（1s 节流，只在需要时读注册表）
+    pub sys_dark: Option<bool>,
+    pub sys_accent: Option<[u8; 3]>,
+    pub sys_t: Instant,
+    /// 主题色取色盘
+    pub accent_dlg: Option<AccentDlg>,
+    /// 主题色输入框的编辑缓冲：有值就用它（用户正在打字），否则显示当前生效色
+    pub accent_buf: Option<String>,
+
+    /// 这条轻提示该画在任务窗口而不是主窗口
+    pub toast_task: bool,
+    pub toast: Option<(String, Instant, bool)>,
+    /// 文件关联状态缓存，避免每帧都去读注册表
+    pub assoc_cache: Option<(assoc::State, usize, Instant)>,
+    /// 注册时是否顺带接管各格式的图标（品牌化）
+    pub paint_icons: bool,
+
+    /// 主题切换过渡：记录起止色板与起始时间，`fade_secs` 内插值，避免瞬间跳变。
+    /// None 表示当前没有过渡，直接用 `pal()`。换主题色与切深浅共用这一条管线。
+    pub theme_fade: Option<(Pal, Pal, Instant)>,
+    pub fade_secs: f32,
+    /// 上次下发给窗口的深色标记，主题变化时重新下发
+    pub chrome_applied: Option<bool>,
+
+    /// 界面偏好（主题、侧栏收起），退出/切换时落盘
+    pub prefs: Prefs,
+    /// 上次已落盘的快照：和当前状态不同才写文件，避免每帧都写磁盘
+    pub saved: Prefs,
+    pub last_write: Instant,
+    /// 有改动还没写盘（拖动滑块时用来节流）
+    pub save_pending: bool,
+
+    /// 排队中的系统对话框请求：下一帧开头执行，避免绘制中途弹窗
+    pub pickq: Option<PendingPick>,
+    /// 正在等结果的系统对话框（对话框跑在工作线程，主线程继续出帧）
+    pub pick_job: Option<(PendingPick, std::sync::mpsc::Receiver<sysdlg::Picked>)>,
+    /// 右键菜单安装/卸载在后台跑（`Add-AppxPackage -Register` 要几秒，
+    /// 同步执行会让主窗口被系统判为「未响应」）。值：(是否安装, 结果通道)
+    pub menu_job: Option<(bool, std::sync::mpsc::Receiver<Result<String, String>>)>,
+    /// 文件关联的启用 / 移除同样在后台跑（写注册表 + 现画 12 种格式的图标）。
+    /// 值：(是否启用, 结果通道)，Ok 为成功后的提示，Err 为失败原因
+    pub assoc_job: Option<(bool, std::sync::mpsc::Receiver<Result<String, String>>)>,
+
+    /// 二级弹窗入场动画起点（密码编辑 / 密码选择共用）
+    pub dlg_t0: Instant,
+    /// 页面切换淡入起点
+    pub page_t0: Instant,
+    /// 上一帧测得的页面内容高度。超出可视高度时，外壳的滚动靠它决定能滚多远。
+    pub page_h: f32,
+    /// 上一帧的页面号：变了就重启动画
+    pub shown_page: Page,
+    /// 左侧导航是否收起成窄图标栏
+    pub nav_collapsed: bool,
+    /// 关闭主窗口时的确认框（任务进行中才弹）
+    pub confirm_close: bool,
+
+    /// 视觉检查用：伪造「正在运行」，看横幅 / 状态栏的完成度
+    pub demo_busy: bool,
+    /// 视觉检查用：强制显示拖拽落点遮罩
+    pub demo_drop: bool,
+    /// 视觉检查用：把密码选择弹窗当成空库来画（不动真实数据）
+    pub demo_vault_empty: bool,
+}
+
+/// 硬件、系统与本窗口句柄：进页面只读一次
+pub(crate) struct Sys {
+    pub hw: HwInfo,
+    /// 物理内存与系统版本
+    pub ram_gb: Option<f64>,
+    pub os_label: String,
+    /// 角色图纹理（标题栏小标志 + 关于页大标志）
+    pub logo: egui::TextureHandle,
+    /// 主窗口句柄（无边框窗口需要自己补边框）
+    pub hwnd: Option<isize>,
+}
+
+pub struct App {
+    /// 快捷模式：从右键菜单 / 文件关联 / 拖到 exe 上拉起，不出主界面，
+    /// 根窗口本身就是任务窗口（先停在准备页，等用户点开始）
+    pub(crate) quick: bool,
+    /// 视觉检查专用（仅 shot 版）：程序内的任务窗口不开子窗口，直接画在根窗口上，
+    /// 这样 eframe 自带的截图就能截到它。正式版恒为 false。
+    pub(crate) task_root: bool,
+    pub(crate) opt: Opt,
+    pub(crate) files: Files,
+    pub(crate) pw: Pw,
+    pub(crate) task: Task,
+    pub(crate) taskwin: TaskWin,
+    pub(crate) ui: Ui,
+    pub(crate) sys: Sys,
+}
+
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        theme::install_fonts(&cc.egui_ctx);
+        let hw = sys::detect();
+        // 偏好里存了上次用的参数：先读出来，再决定各项初值
+        let prefs = Prefs::load();
+        let algo = engine::algo::algo_from_name(&prefs.algo).unwrap_or(Algo::Zstd);
+        let level = if prefs.level >= 0 {
+            prefs.level
+        } else {
+            algo.default_level()
+        };
+        let threads = if prefs.threads > 0 {
+            prefs.threads.min(hw.logical.max(1))
+        } else {
+            sys::recommended_threads().min(hw.logical.max(1))
+        };
+        let out_dir = if prefs.out_dir.trim().is_empty() {
+            default_out_dir()
+        } else {
+            prefs.out_dir.clone()
+        };
+        // 已经在用密码库的用户，勾选默认打开（首次使用则默认不保存）
+        let vault = Vault::load();
+        let save_pw = prefs.save_pw || !vault.entries.is_empty();
+        // 跟随系统时首帧就要用系统的深浅，否则会先按上次手动值画一帧再切
+        let sys_dark = crate::syscolor::dark();
+        let sys_accent = crate::syscolor::accent();
+        let dark = if prefs.follow_dark {
+            sys_dark.unwrap_or(prefs.dark)
+        } else {
+            prefs.dark
+        };
+        let hwnd = {
+            use raw_window_handle::HasWindowHandle;
+            cc.window_handle()
+                .ok()
+                .and_then(|h| winfx::hwnd_from_raw(h.as_raw()))
+        };
+        let mut page = hooks::page().or_else(hooks::quick).unwrap_or(Page::Compress);
+
+        // 命令行/右键菜单进来的预填：--open <归档> 或 --compress <路径>
+        // 资源管理器右键、双击关联文件都是这条路径。
+        let (arg_page, arg_paths) = startup_args();
+        if let Some(p) = arg_page {
+            page = p;
+        }
+
+        let nav_collapsed = prefs.nav_collapsed;
+        let (size_tx, size_rx) = std::sync::mpsc::channel();
+
+        let quick = arg_page.is_some() || hooks::quick().is_some();
+        let mut app = Self {
+            quick,
+            task_root: hooks::task_root(),
+            opt: Opt {
+                format: format_from_code(&prefs.format),                algo,
+                level,
+                block_mb: if matches!(prefs.block_mb, 1 | 2 | 4 | 8 | 16) {
+                    prefs.block_mb
+                } else {
+                    4
+                },
+                threads,
+                verify: prefs.verify,
+                same_dir: prefs.same_dir,
+                out_dir,
+                out_name: String::new(),
+                open_after: prefs.open_after,
+            },
+            files: Files {
+                comp_inputs: Vec::new(),
+                ext_inputs: Vec::new(),
+                sizes: std::collections::HashMap::new(),
+                size_rx,
+                size_tx,
+                preview: None,
+            },
+            pw: Pw {
+                password: String::new(),
+                show_pw: false,
+                comp_pw: String::new(),
+                comp_pw2: String::new(),
+                comp_show_pw: false,
+                save_pw,
+                vault,
+                vault_reveal: None,
+                pw_edit: None,
+                pw_ask: None,
+                picker: false,
+            },
+            task: Task {
+                job: None,
+                run_is_extract: false,
+                prog: None,
+                gate: None,
+                conflict: None,
+                conflict_apply: false,
+                log: Vec::new(),
+                last: None,
+                last_ok: false,
+                banner_t0: None,
+                quit_confirmed: false,
+                elev: None,
+                elev_rx: None,
+                pending_report: None,
+                elev_pending: false,
+                elev_extract: false,
+            },
+            taskwin: TaskWin {
+                open: false,
+                rows: None,
+                only_err: false,
+                hwnd: None,
+                err: None,
+                geom: prefs.task_geom.map(|g| g.map(|v| v as f32)),
+                placed: false,
+                setup: false,
+                qout: String::new(),
+            },
+            ui: Ui {
+                dark,
+                applied_pal: None,
+                page,
+                sys_dark,
+                sys_accent,
+                sys_t: Instant::now(),
+                accent_dlg: None,
+                accent_buf: None,
+                toast: None,
+                toast_task: false,
+                demo_busy: false,
+                demo_drop: false,
+                demo_vault_empty: false,
+                assoc_cache: None,
+                paint_icons: true,
+                theme_fade: None,
+                fade_secs: 0.35,
+                chrome_applied: None,
+                saved: prefs.clone(),
+                last_write: Instant::now(),
+                save_pending: false,
+                confirm_close: false,
+                prefs,
+                pickq: None,
+                pick_job: None,
+                menu_job: None,
+                assoc_job: None,
+                // 首帧直接是最终状态，避免启动就淡入（截图与冷启动都更稳）
+                dlg_t0: Instant::now() - std::time::Duration::from_secs(9),
+                page_t0: Instant::now() - std::time::Duration::from_secs(9),
+                page_h: 0.0,
+                shown_page: page,
+                nav_collapsed,
+            },
+            sys: Sys {
+                hw,
+                hwnd,
+                ram_gb: winfx::total_ram_gb(),
+                os_label: winfx::os_label(),
+                logo: load_logo(&cc.egui_ctx),
+            },
+        };
+        if !arg_paths.is_empty() {
+            app.add_inputs(arg_paths);
+        }
+        if quick {
+            // 快捷模式：根窗口就是任务窗口，先停在准备页。
+            // 默认输出到来源所在目录（压缩到源所在目录，解压到归档所在目录）。
+            app.taskwin.open = true;
+            app.taskwin.placed = true;
+            app.taskwin.setup = true;
+            app.taskwin.qout = app
+                .list()
+                .first()
+                .and_then(|p| p.parent())
+                .map(|d| d.display().to_string())
+                .unwrap_or_default();
+        }
+        hooks::apply(&mut app, &cc.egui_ctx);
+        // 首帧之前就把窗口边框样式定下来：圆角、无系统按钮
+        app.sync_chrome();
+        app
+    }
+
+    /// 滚动区 id 用：换页时每页保留各自的滚动位置
+    pub(super) fn page_key(&self) -> u8 {
+        match self.ui.page {
+            Page::Compress => 0,
+            Page::Extract => 1,
+            Page::Vault => 2,
+            Page::Engine => 3,
+            Page::Appearance => 6,
+            Page::Integrate => 4,
+            Page::About => 5,
+        }
+    }
+
+    pub(super) fn busy(&self) -> bool {
+        self.task.job.is_some() || self.task.elev.is_some() || self.task.elev_rx.is_some()
+    }
+
+    /// 界面上的「运行中」= 真的有任务，或截图用的伪运行。
+    pub(super) fn running(&self) -> bool {
+        self.busy() || self.ui.demo_busy
+    }
+
+    /// 主按钮不可用的原因；返回 None 才允许开始。
+    /// 把「为什么不能点」直接写在悬停提示里，比点了再报错省一次往返。
+    pub(super) fn start_blocker(&self) -> Option<&'static str> {
+        if self.busy() {
+            return Some("任务进行中，请等待完成或先取消");
+        }
+        if self.list().is_empty() {
+            return Some(if self.ui.page == Page::Extract {
+                "先添加要解压的归档文件"
+            } else {
+                "先添加要压缩的文件或文件夹"
+            });
+        }
+        if self.ui.page == Page::Compress && self.opt.format == Format::Raw {
+            let multi = self.list().len() > 1
+                || self.list().first().map(|p| p.is_dir()).unwrap_or(false);
+            if multi {
+                return Some("单文件流只支持单个文件；文件夹请选 TAR 归档或 .csa");
+            }
+            if self.opt.algo == Algo::Store {
+                return Some("「仅存储」没有压缩流；请换一种算法");
+            }
+        }
+        if self.ui.page == Page::Compress {
+            let pw = self.pw.comp_pw.trim();
+            let pw2 = self.pw.comp_pw2.trim();
+            // 压缩侧只有 ZIP 带标准加密：别的格式收了密码却做不出加密包，等于骗人
+            if (!pw.is_empty() || !pw2.is_empty()) && self.opt.format != Format::Zip {
+                return Some("密码只对 ZIP 生效：把输出格式换回 ZIP，或清空密码");
+            }
+            if !pw.is_empty() && pw != pw2 {
+                return Some("两次输入的密码不一致");
+            }
+        }
+        None
+    }
+
+    pub(super) fn toast(&mut self, msg: impl Into<String>, err: bool) {
+        self.ui.toast = Some((msg.into(), Instant::now(), err));
+        self.ui.toast_task = false;
+    }
+
+    /// 把当前界面状态打包成偏好快照。
+    pub(super) fn snapshot(&self) -> Prefs {
+        Prefs {
+            // 跟随系统时 `ui.dark` 是系统的值，别把它当成用户手选的存下来——
+            // 否则关掉开关就回不到「上次自己选的那一档」
+            dark: if self.ui.prefs.follow_dark {
+                self.ui.prefs.dark
+            } else {
+                self.ui.dark
+            },
+            follow_dark: self.ui.prefs.follow_dark,
+            accent: self.ui.prefs.accent.clone(),
+            follow_accent: self.ui.prefs.follow_accent,
+            nav_collapsed: self.ui.nav_collapsed,
+            open_after: self.opt.open_after,
+            format: format_code(self.opt.format).to_string(),
+            algo: algo_code(self.opt.algo).to_string(),
+            level: self.opt.level,
+            block_mb: self.opt.block_mb,
+            threads: self.opt.threads,
+            verify: self.opt.verify,
+            same_dir: self.opt.same_dir,
+            out_dir: self.opt.out_dir.clone(),
+            save_pw: self.pw.save_pw,
+            task_geom: self.taskwin.geom.map(|g| g.map(|v| v.round() as i32)),
+        }
+    }
+
+    /// 状态有变化就落盘（节流 0.6s，拖动滑块不会狂写磁盘）。
+    pub(super) fn persist(&mut self) {
+        let snap = self.snapshot();
+        if snap != self.ui.saved {
+            self.ui.saved = snap;
+            self.ui.save_pending = true;
+        }
+        if self.ui.save_pending && self.ui.last_write.elapsed().as_millis() >= 600 {
+            self.ui.saved.save();
+            self.ui.last_write = Instant::now();
+            self.ui.save_pending = false;
+        }
+    }
+
+    pub(super) fn resolve_out(&self) -> PathBuf {
+        if self.quick {
+            // 快捷模式的输出目录是准备页里那个，不碰主界面的「存到源目录」开关
+            let q = self.taskwin.qout.trim();
+            if !q.is_empty() {
+                return PathBuf::from(q);
+            }
+        }
+        if self.opt.same_dir {
+            self.list()
+                .first()
+                .and_then(|p| p.parent())
+                .map(|x| x.to_path_buf())
+                .unwrap_or_else(|| self.out_root())
+        } else {
+            self.out_root()
+        }
+    }
+
+    /// 用户填的输出目录。地址框能被清空，空串回落到默认目录，
+    /// 别让引擎拿空路径去 `create_dir_all`。
+    pub(super) fn out_root(&self) -> PathBuf {
+        let d = self.opt.out_dir.trim();
+        if d.is_empty() {
+            PathBuf::from(default_out_dir())
+        } else {
+            PathBuf::from(d)
+        }
+    }
+
+    /// 输出文件名（整名，带扩展名）：填了自定义名就用它，留空按输入推导。
+    ///
+    /// 名字只在这一点算：卡片上的说明、任务窗口底栏、引擎落盘都取它，
+    /// 三处才不会各拼一套。扩展名由格式决定，所以只写「备份」也能得到 `备份.zip`；
+    /// 已经写了本格式的扩展名就照用（`.tar.gz` 这种复合扩展名整段比）。
+    pub(super) fn out_file_name(&self) -> String {
+        let ext = self.opt.format.ext(self.opt.algo);
+        let auto = || auto_out_name(&self.files.comp_inputs, &view::compress_stem(self), &ext);
+        let base = clean_file_name(self.opt.out_name.trim());
+        if base.is_empty() {
+            return auto();
+        }
+        let tail = format!(".{}", ext.to_ascii_lowercase());
+        if base.to_ascii_lowercase().ends_with(&tail) {
+            base
+        } else {
+            format!("{base}.{ext}")
+        }
+    }
+
+    /// 「打开文件夹 / 完成后打开」应该落在哪个目录。
+    ///
+    /// 解压单个包：进它的顶级目录（`Summary::tops`，引擎在决定落盘位置时一并算出，
+    /// 不是事后去猜）。多个包、压缩任务、或刚结束的任务失败/取消时：输出目录。
+    pub(super) fn open_target(&self) -> PathBuf {
+        if self.task.last_ok {
+            if let Some(s) = &self.task.last {
+                if let [top] = s.tops.as_slice() {
+                    // 整包被跳过时引擎回传空路径，目录不存在就退回输出目录
+                    if !top.as_os_str().is_empty() && top.is_dir() {
+                        return top.clone();
+                    }
+                }
+                if !s.dest.as_os_str().is_empty() {
+                    return s.dest.clone();
+                }
+            }
+        }
+        self.resolve_out()
+    }
+
+    /// 全局快捷键：只在没有输入焦点、没有弹层时生效，避免抢走密码框的按键。
+    /// 例外是 Esc：有弹窗时优先关弹窗。
+    pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
+        let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        if esc {
+            // Esc 关弹窗（由外到内只关最上面一层）。
+            // 同名冲突弹窗不响应 Esc：它和点遮罩一样按「忽略」处理，必须明确选择。
+            if self.ui.confirm_close {
+                self.ui.confirm_close = false;
+                return;
+            }
+            if self.ui.accent_dlg.is_some() {
+                self.ui.accent_dlg = None;
+                return;
+            }
+            if self.pw.pw_ask.is_some() {
+                self.pw.pw_ask = None;
+                return;
+            }
+            if self.pw.pw_edit.is_some() {
+                self.pw.pw_edit = None;
+                return;
+            }
+            if self.pw.picker {
+                self.pw.picker = false;
+                return;
+            }
+        }
+        if ctx.wants_keyboard_input() {
+            return;
+        }
+        let modal = self.pw.picker
+            || self.ui.accent_dlg.is_some()
+            || self.task.conflict.is_some()
+            || self.pw.pw_edit.is_some()
+            || self.pw.pw_ask.is_some()
+            || self.ui.pickq.is_some()
+            || self.ui.pick_job.is_some()
+            || self.ui.confirm_close;
+        let (esc, ctrl_o, ctrl_shift_o) = ctx.input(|i| {
+            (
+                i.key_pressed(egui::Key::Escape),
+                i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::O),
+                i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::O),
+            )
+        });
+
+        if esc && !modal && self.busy() {
+            self.cancel_job();
+            self.toast_job("正在取消…", false);
+        }
+        if ctrl_o && !modal && !self.running() {
+            self.pick(PendingPick::AddInputs);
+        }
+        if ctrl_shift_o && !modal && !self.running() {
+            if self.ui.page != Page::Compress {
+                self.ui.page = Page::Compress;
+            }
+            self.pick(PendingPick::AddFolders);
+        }
+    }
+
+    /// 任务进行中点主窗口的关闭：拦下来弹确认框，避免一关了之丢掉正在跑的任务。
+    /// 没有任务在跑时不打扰，照常关闭。
+    pub(super) fn guard_close(&mut self, ctx: &egui::Context) {
+        if self.ui.confirm_close && !self.running() {
+            // 任务在确认框开着的时候自己结束了：没必要再问
+            self.ui.confirm_close = false;
+        }
+        if !ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
+        if !self.running() && self.task.elev.is_none() {
+            return;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        if !self.ui.confirm_close {
+            self.ui.confirm_close = true;
+            self.ui.dlg_t0 = Instant::now();
+        }
+    }
+}
+
+pub(super) fn format_code(f: Format) -> &'static str {
+    match f {
+        Format::Csa => "csa",
+        Format::Zip => "zip",
+        Format::Tar => "tar",
+        Format::Raw => "raw",
+    }
+}
+
+pub(super) fn format_from_code(s: &str) -> Format {
+    match s {
+        "zip" => Format::Zip,
+        "tar" => Format::Tar,
+        "raw" => Format::Raw,
+        _ => Format::Csa,
+    }
+}
+
+/// 算法 → 配置文件里的短名（与 `algo_from_name` 对称）
+pub(super) fn algo_code(a: Algo) -> &'static str {
+    match a {
+        Algo::Store => "store",
+        Algo::Lz4 => "lz4",
+        Algo::Snappy => "snappy",
+        Algo::Zstd => "zstd",
+        Algo::Brotli => "brotli",
+        Algo::Deflate => "deflate",
+        Algo::Bzip2 => "bzip2",
+        Algo::Xz => "xz",
+    }
+}
+
+pub(super) fn default_out_dir() -> String {
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        let d = PathBuf::from(&profile).join("Desktop");
+        if d.exists() {
+            return d.display().to_string();
+        }
+        return profile;
+    }
+    ".".into()
+}
+
+/// 文件名规整：只取最后一段（有人会把整条路径粘进来）、Windows 非法字符换成 `_`、
+/// 去掉首尾的空格与点（资源管理器不允许名字以这些结尾）。
+fn clean_file_name(s: &str) -> String {
+    let last = s.rsplit(['\\', '/']).next().unwrap_or("");
+    let mut out = String::with_capacity(last.len());
+    for c in last.chars() {
+        out.push(match c {
+            '<' | '>' | ':' | '"' | '|' | '?' | '*' => '_',
+            c if (c as u32) < 0x20 => '_',
+            c => c,
+        });
+    }
+    out.trim_matches(|c: char| c == ' ' || c == '.').to_string()
+}
+
+/// 留空时按输入推导的输出名：`{stem}.{ext}`。
+///
+/// 特例：只选中**一个**文件、且拼出来的名字正好等于它自己的文件名时，退回完整文件名
+/// 再拼扩展名——`a.zip` 压成 zip 得到 `a.zip.zip`，否则就是自己覆盖自己。
+/// 「压缩包再套一层」全靠这一条（右键「压缩」对归档也开放）。
+fn auto_out_name(inputs: &[std::path::PathBuf], stem: &str, ext: &str) -> String {
+    let name = format!("{stem}.{ext}");
+    if let [p0] = inputs {
+        if let Some(in_name) = p0.file_name() {
+            let in_name = in_name.to_string_lossy();
+            if name.eq_ignore_ascii_case(in_name.as_ref()) {
+                return format!("{in_name}.{ext}");
+            }
+        }
+    }
+    name
+}
+
+/// 解析启动参数：`--open <归档>` 是解压、`--compress <路径>` 是压缩。
+///
+/// 返回的页面是 `Some` 就表示这是外部拉起（右键菜单、双击关联文件、拖到 exe 上），
+/// 走快捷模式：不出主界面，只开任务窗口。`main` 在建窗之前就要知道这件事，
+/// 所以是 `pub(crate)`。
+pub(crate) fn startup_args() -> (Option<Page>, Vec<PathBuf>) {
+    let mut page: Option<Page> = None;
+    let mut paths: Vec<PathBuf> = Vec::new();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut i = 0;
+    while i < args.len() {
+        let take = |k: usize| args.get(k + 1).map(PathBuf::from);
+        match args[i].as_str() {
+            // 显式解压：仍要按内容验一遍。右键菜单 / 打开方式给的可能是快捷方式、
+            // 普通文件甚至文件夹——它们不是归档，进解压页只会得到
+            // 「无法识别的归档格式」。用户点的是「打开」，但真要做的其实是压缩它。
+            "--open" => {
+                if let Some(p) = take(i) {
+                    let archive = !p.is_dir()
+                        && crate::engine::archive::sniff(&p)
+                            .map(|d| d.container != crate::engine::archive::Container::Unknown)
+                            .unwrap_or(false);
+                    page = Some(if archive { Page::Extract } else { Page::Compress });
+                    paths.push(p);
+                    i += 2;
+                    continue;
+                }
+            }
+            "--compress" => {
+                if let Some(p) = take(i) {
+                    page = Some(Page::Compress);
+                    paths.push(p);
+                    i += 2;
+                    continue;
+                }
+            }
+            // 直接拖到 exe 上的裸路径：先嗅文件头，确实是归档才进解压页，
+            // 其余一律当输入去压缩。
+            //
+            // 之前是「裸路径默认解压」，拖一个 .lnk / 普通文件进来就成了
+            // 「无法识别的归档格式」——用户想压缩，程序却去展开它。
+            // 也不能只看扩展名：.tar.gz 和无扩展名的归档都会漏。
+            a if !a.starts_with('-') => {
+                let p = PathBuf::from(a);
+                let archive = !p.is_dir()
+                    && crate::engine::archive::sniff(&p)
+                        .map(|d| d.container != crate::engine::archive::Container::Unknown)
+                        .unwrap_or(false);
+                page.get_or_insert(if archive { Page::Extract } else { Page::Compress });
+                paths.push(p);
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    (page, paths)
+}
+
+
+impl eframe::App for App {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        // 中性底色。毛玻璃由 DwmEnableBlurBehindWindow 在窗口底下提供，
+        // 各面板的半透明填充决定模糊透出多少；底色本身保持稳定灰阶，
+        // 面板间再小的缝隙也不会露出刺眼的原色壁纸。
+        theme::pal(self.ui.dark).bg.to_normalized_gamma_f32()
+    }
+
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if self.task.quit_confirmed {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        // 窗口句柄每帧重新认领。只在建 App 时取一次的话，窗口一旦被系统重建
+        // （安全桌面回来之后偶发），缓存的就是个失效句柄，
+        // 后面所有「摘标题栏」的补正都打在死句柄上——用户看到系统标题栏「返祖」。
+        {
+            use raw_window_handle::HasWindowHandle;
+            if let Ok(h) = frame.window_handle() {
+                if let Some(hwnd) = winfx::hwnd_from_raw(h.as_raw()) {
+                    if Some(hwnd) != self.sys.hwnd {
+                        self.sys.hwnd = Some(hwnd);
+                        // 换了新句柄：样式、圆角、边框色都得重新下发
+                        self.ui.chrome_applied = None;
+                        // 快捷 / 截图模式下任务窗口就是这扇根窗口，句柄直接跟着换。
+                        // **不要**置 None：置 None 会让下一帧重跑 `chrome()`，
+                        // 里面会再发一次 `ViewportCommand::Decorations(false)`，
+                        // 而 winit 处理它必然 SetWindowPos 一次——白闪就是这么来的。
+                        if (self.quick || self.task_root) && self.taskwin.open {
+                            self.taskwin.hwnd = Some(hwnd);
+                        } else {
+                            self.taskwin.hwnd = None;
+                        }
+                    }
+                }
+            }
+        }
+        // winit 偶尔会把 WS_CAPTION 写回来（系统按钮「套娃」），每帧检查一次，
+        // 绝大多数帧只是读一次 GWL_STYLE，开销可以忽略。
+        if let Some(hwnd) = self.sys.hwnd {
+            let _ = winfx::ensure_no_caption(hwnd);
+        }
+        self.sync_chrome();
+        // 跟随系统：系统的深浅 / 强调色变了就跟着换（注册表 1s 节流）
+        self.sync_sys_theme(ctx);
+        // 主题过渡：过渡中每帧用插值色板刷样式并请求重绘，直到完成。
+        let fading = self.ui.theme_fade
+            .as_ref()
+            .map(|(_, _, start)| start.elapsed().as_secs_f32() < self.ui.fade_secs + 0.01)
+            .unwrap_or(false);
+        let p = self.pal();
+        // 守卫要比「深浅 + 强调色」两项：只比深浅的话，换主题色后
+        // egui 内建控件（超链接、文本选中、按下态）会停在旧蓝上
+        let key = (self.ui.dark, [p.accent.r(), p.accent.g(), p.accent.b()]);
+        if fading || self.ui.applied_pal != Some(key) {
+            theme::apply_style(ctx, &p);
+            self.ui.applied_pal = Some(key);
+        }
+        if fading {
+            ctx.request_repaint();
+        } else if self.ui.theme_fade.is_some() {
+            // 过渡刚结束：用最终色板再刷一次，清掉插值状态
+            theme::apply_style(ctx, &p);
+            self.ui.theme_fade = None;
+        }
+
+        self.poll(ctx);
+        self.poll_elev_start(ctx);
+        self.poll_elev(ctx);
+        self.poll_sizes(ctx);
+        self.poll_menu(ctx);
+        self.poll_assoc_job(ctx);
+        self.take_dropped(ctx);
+        self.shortcuts(ctx);
+        self.guard_close(ctx);
+        // 系统对话框：排在绘制之前，避免在画到一半时开模态窗口
+        self.run_pick(ctx);
+
+        // 页面切换：识别到换页就重启动画，新内容淡入并轻微上浮
+        if self.ui.shown_page != self.ui.page {
+            self.ui.shown_page = self.ui.page;
+            self.ui.page_t0 = Instant::now();
+            self.ui.page_h = 0.0;
+            // 主题色输入框的未提交文本不跨页带走：留着半截非法值，下次进来会以为没生效
+            self.ui.accent_buf = None;
+        }
+        if self.quick || self.task_root {
+            // 快捷模式：根窗口就是任务窗口，主界面整层不画
+            // （视觉检查的 task_root 同理，只为能截图）
+            taskwin::render(self, ctx, &p);
+        } else {
+            // 标题栏 → 标签导航 → 单列内容 → 弹窗 / 轻提示 / 拖拽
+            view::shell(self, ctx);
+
+            // 独立任务窗口：压缩/解压时自己开一个系统窗口，跑完停成结果页
+            taskwin::show(self, ctx, &p);
+        }
+
+        edge_resize(ctx);
+
+        // 状态持久化：主题、参数、输出目录等，下次启动原样恢复
+        self.persist();
+    }
+
+    /// 退出前：任务还在跑就先打招呼（置取消标志），给工作线程一小会儿收尾——
+    /// 临时文件的守卫在它自己的线程里，进程一退就没人删半截文件了。
+    /// 最后落盘一次，保证「拖完滑块立刻关窗」也不丢设置。
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some(j) = &self.task.job {
+            j.cancel();
+            let t0 = Instant::now();
+            while !j.is_finished() && t0.elapsed() < std::time::Duration::from_millis(800) {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+        self.snapshot().save();
+    }
+}
+
+#[cfg(test)]
+mod out_name_tests {
+    use super::auto_out_name;
+    use std::path::PathBuf;
+
+    /// 压缩包再压一层：名字必须加一节，否则落盘就是自己覆盖自己。
+    #[test]
+    fn archive_gets_one_more_extension() {
+        let one = [PathBuf::from(r"C:\x\a.zip")];
+        assert_eq!(auto_out_name(&one, "a", "zip"), "a.zip.zip");
+        let two = [PathBuf::from(r"C:\x\a.zip.zip")];
+        assert_eq!(auto_out_name(&two, "a.zip", "zip"), "a.zip.zip.zip");
+        // 复合扩展名同理：`a.tar.gz` 按 tar.gz 再压一次
+        let tgz = [PathBuf::from(r"C:\x\a.tar.gz")];
+        assert_eq!(auto_out_name(&tgz, "a", "tar.gz"), "a.tar.gz.tar.gz");
+    }
+
+    /// 普通文件不受影响：`a.txt` → `a.zip`，不会变成 `a.txt.zip`。
+    #[test]
+    fn plain_file_keeps_derived_name() {
+        let one = [PathBuf::from(r"C:\x\a.txt")];
+        assert_eq!(auto_out_name(&one, "a", "zip"), "a.zip");
+    }
+
+    /// 换格式压缩归档：名字本来就不同，不该叠扩展名。
+    #[test]
+    fn other_format_does_not_stack() {
+        let one = [PathBuf::from(r"C:\x\a.zip")];
+        assert_eq!(auto_out_name(&one, "a", "tar.gz"), "a.tar.gz");
+    }
+}

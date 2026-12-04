@@ -1,0 +1,25 @@
+# Rust build output
+target/
+target-shot/
+
+# Packaged binaries
+/dist/
+*.exe
+*.dll
+
+# Local AI / editor state and memory
+.workbuddy/
+**/.workbuddy/
+
+# Development archives and visual-regression output
+/assets/
+/docs/backup/
+/docs/screenshots/
+/docs/shots/
+/packforge/design/
+
+# Local temporary files
+*.log
+*.tmp
+Thumbs.db
+.DS_Store

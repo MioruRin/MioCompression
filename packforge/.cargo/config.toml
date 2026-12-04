@@ -1,0 +1,13 @@
+# 编译目标（分发安全）
+#
+# 分发版必须满足「拿到任何一台 Win10/11 x64 电脑都能双击运行」：
+# 1) target-cpu=x86-64-v3 —— 不用 native。native 会针对构建机启用 AVX-512 等
+#    指令，换到不支持的 CPU 上会直接非法指令崩溃。v3 覆盖 2015 年后 CPU（含 AVX2/BMI2/FMA），匹配 Win11 + 11 代Intel以后的目标机，
+#    而 blake3 / zstd 内部自带运行时分发，遇到新 CPU 仍会自动走 AVX2/BMI2 快路径。
+# 2) target-feature=+crt-static —— 把 VC++ 运行库静态链进 exe，目标机无需预装
+#    Visual C++ Redistributable（原动态版依赖 VCRUNTIME140 / MSVCP140.dll）。
+#
+# 如需为本机压测极限性能，可临时用环境变量覆盖：
+#   RUSTFLAGS="-C target-cpu=native" cargo build --release
+[build]
+rustflags = ["-C", "target-cpu=x86-64-v3", "-C", "target-feature=+crt-static"]
