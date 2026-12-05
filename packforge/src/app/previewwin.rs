@@ -1767,6 +1767,8 @@ impl App {
             block_mb: self.opt.block_mb,
             volume_mb: self.opt.vol_mb,
             head_encrypt: false,
+            solid: true,
+            dict_mb: 16,
             threads: self.opt.threads.max(1),
             verify: self.opt.verify,
             inputs: vec![path],

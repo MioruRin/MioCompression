@@ -598,6 +598,7 @@ unsafe extern "system" fn out_set_size(this: *mut c_void, size: u64) -> Hresult 
 /// 交给 LZMA2；属性设置失败不会中断创建，退回处理器默认参数。
 /// `password` 非空时由 7-Zip 用 AES-256 加密数据；`header_encrypt`
 /// 再打开 `he` 属性，把文件名等头信息也一起加密（等价 `-hp`）。
+/// `solid` / `dict_mb` 对应 `-ms` / `-md`：多文件共享字典与字典大小。
 pub fn create_7z(
     inputs: &[PathBuf],
     dst: &Path,
@@ -605,6 +606,8 @@ pub fn create_7z(
     threads: usize,
     password: Option<&str>,
     header_encrypt: bool,
+    solid: bool,
+    dict_mb: u32,
     prog: &Progress,
 ) -> Result<u64> {
     if !super::available() {
@@ -640,6 +643,16 @@ pub fn create_7z(
         if header_encrypt && password.is_some_and(|p| !p.is_empty()) {
             names.push("he");
             values.push(PropVariant::boolean(true));
+        }
+        // `s` = 固实，`d` = 字典大小（带单位的字符串，如 "64m"）。
+        // 它们和 x/mt 同一次传，否则 SetProperties 重置会把前面的等级冲掉。
+        names.push("s");
+        values.push(PropVariant::boolean(solid));
+        // 等级 0 是 Copy（仅存储），它不认识字典参数；传了会让
+        // SetProperties 整体失败，等级也跟着退回默认值。
+        if level > 0 {
+            names.push("d");
+            values.push(PropVariant::bstr_text(&format!("{}m", dict_mb.clamp(1, 1536))));
         }
         set_props(arch.ptr, arch.vtbl, &names, &values);
     }
@@ -721,6 +734,12 @@ unsafe fn set_props(
         values.as_ptr(),
         values.len().min(ptrs.len()) as u32,
     );
+    // SetProperties 是同步解析，返回后 BSTR 可以释放
+    for v in values {
+        if v.vt == VT_BSTR {
+            windows_sys::Win32::Foundation::SysFreeString(v.data[0] as *const u16);
+        }
+    }
     ((*spv).release)(p);
 }
 
@@ -809,6 +828,14 @@ impl PropVariant {
         p.data[0] = usize::from(v);
         p
     }
+
+    /// 构造一个 VT_BSTR（`d` 字典大小这类带单位的参数）。
+    fn bstr_text(s: &str) -> Self {
+        let mut p = PropVariant::zeroed();
+        p.vt = VT_BSTR;
+        p.data[0] = alloc_bstr(s) as usize;
+        p
+    }
 }
 
 #[cfg(test)]
@@ -837,7 +864,7 @@ mod tests {
 
         let out = dir.join("out.7z");
         let prog = Progress::new();
-        create_7z(&[root.clone()], &out, 5, 2, None, false, &prog).unwrap();
+        create_7z(&[root.clone()], &out, 5, 2, None, false, true, 16, &prog).unwrap();
         assert!(out.is_file());
 
         let items = crate::engine::native::list(&out).unwrap();
@@ -861,7 +888,7 @@ mod tests {
         let src = dir.join("one.txt");
         fs::write(&src, vec![b'z'; 100_000]).unwrap();
         let out = dir.join("one.7z");
-        create_7z(&[src], &out, 9, 2, None, false, &Progress::new()).unwrap();
+        create_7z(&[src], &out, 9, 2, None, false, true, 16, &Progress::new()).unwrap();
         let r = std::process::Command::new(exe)
             .arg("t")
             .arg(&out)
@@ -887,7 +914,18 @@ mod tests {
         let src = dir.join("secret.txt");
         fs::write(&src, vec![b's'; 200_000]).unwrap();
         let out = dir.join("secret.7z");
-        create_7z(&[src], &out, 5, 2, Some("pw-7z"), false, &Progress::new()).unwrap();
+        create_7z(
+            &[src],
+            &out,
+            5,
+            2,
+            Some("pw-7z"),
+            false,
+            true,
+            16,
+            &Progress::new(),
+        )
+        .unwrap();
 
         // 只加密数据：条目名不加密，列表仍能看到
         let items = crate::engine::native::list(&out).unwrap();
@@ -933,6 +971,8 @@ mod tests {
             2,
             Some("hp-pw"),
             true,
+            true,
+            16,
             &Progress::new(),
         )
         .unwrap();
@@ -968,6 +1008,71 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// 固实与字典：固实应让重复内容只存一份，字典参数应出现在 7z 的方法串里。
+    #[test]
+    fn solid_and_dictionary_properties_apply() {
+        let exe = Path::new("C:\\Program Files\\7-Zip\\7z.exe");
+        if !crate::engine::native::available() || !exe.is_file() {
+            eprintln!("跳过：缺少 7z.dll 或 7z.exe");
+            return;
+        }
+        let dir = temp("solid-dict");
+        let src = dir.join("src");
+        fs::create_dir_all(&src).unwrap();
+        let mut x: u32 = 0x1234_5678;
+        let data: Vec<u8> = (0..150_000)
+            .map(|_| {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (x >> 24) as u8
+            })
+            .collect();
+        fs::write(src.join("a.bin"), &data).unwrap();
+        fs::write(src.join("b.bin"), &data).unwrap();
+
+        let solid = dir.join("solid.7z");
+        create_7z(&[src.clone()], &solid, 5, 2, None, false, true, 64, &Progress::new()).unwrap();
+        let plain = dir.join("plain.7z");
+        create_7z(&[src], &plain, 5, 2, None, false, false, 64, &Progress::new()).unwrap();
+
+        let s_len = fs::metadata(&solid).unwrap().len();
+        let p_len = fs::metadata(&plain).unwrap().len();
+        assert!(
+            s_len + 50_000 < p_len,
+            "固实没有生效：solid={s_len} plain={p_len}"
+        );
+
+        // 字典：8 MiB 数据下，1 MiB 字典应显示 2^20；16 MiB 会被 7-Zip
+        // 按数据大小钳到 2^23。两者不同才能证明 `d` 真的生效。
+        let mut y: u32 = 0x9E37_79B9;
+        let big: Vec<u8> = (0..8_000_000)
+            .map(|_| {
+                y = y.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (y >> 24) as u8
+            })
+            .collect();
+        let big_path = dir.join("big.bin");
+        fs::write(&big_path, &big).unwrap();
+        let d1 = dir.join("d1.7z");
+        create_7z(&[big_path.clone()], &d1, 5, 2, None, false, true, 1, &Progress::new()).unwrap();
+        let d16 = dir.join("d16.7z");
+        create_7z(&[big_path], &d16, 5, 2, None, false, true, 16, &Progress::new()).unwrap();
+
+        let method = |p: &Path| {
+            let out = std::process::Command::new(exe)
+                .arg("l")
+                .arg("-slt")
+                .arg(p)
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).to_string()
+        };
+        let t1 = method(&d1);
+        let t16 = method(&d16);
+        assert!(t1.contains("LZMA2:20"), "1 MiB 字典没有生效：\n{t1}");
+        assert!(t16.contains("LZMA2:23"), "16 MiB 字典没有生效：\n{t16}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// 分卷：拼回去等于单文件，7-Zip 也能直接从 `.001` 打开。
     #[test]
     fn split_volumes_roundtrip() {        let exe = Path::new("C:\\Program Files\\7-Zip\\7z.exe");
@@ -980,7 +1085,7 @@ mod tests {
         fs::write(&src, vec![9u8; 300_000]).unwrap();
         let single = dir.join("vol.7z");
         // 等级 0 = 仅存储，保证包体大于分卷阈值，能真正切出多卷
-        create_7z(&[src], &single, 0, 2, None, false, &Progress::new()).unwrap();
+        create_7z(&[src], &single, 0, 2, None, false, true, 16, &Progress::new()).unwrap();
 
         let first = dir.join("vol.7z.001");
         let size = fs::metadata(&single).unwrap().len();

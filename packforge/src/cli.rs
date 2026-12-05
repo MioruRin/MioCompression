@@ -193,6 +193,8 @@ fn cli_extract(src: &Path, out: Option<&str>, pw: Option<&str>, skip: bool) -> b
         block_mb: 4,
         volume_mb: 0,
         head_encrypt: false,
+        solid: true,
+        dict_mb: 16,
         threads,
         verify: true,
         inputs: vec![src.to_path_buf()],

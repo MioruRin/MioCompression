@@ -525,6 +525,8 @@ mod locked_tests {
             2,
             Some("hp-pw"),
             true,
+            true,
+            16,
             &crate::engine::Progress::new(),
         )
         .unwrap();

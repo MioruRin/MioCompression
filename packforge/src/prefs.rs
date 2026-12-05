@@ -36,6 +36,10 @@ pub struct Prefs {
     pub vol_mb: u32,
     /// 7z 头加密（-hp）：文件名也加密
     pub head_encrypt: bool,
+    /// 7z 固实（-ms）：多文件共享字典
+    pub solid: bool,
+    /// 7z 字典大小（MB，-md）
+    pub dict_mb: u32,
     /// 并行线程；0 表示按物理核自动
     pub threads: usize,
     pub verify: bool,
@@ -75,6 +79,8 @@ impl Default for Prefs {
             block_mb: 4,
             vol_mb: 0,
             head_encrypt: false,
+            solid: true,
+            dict_mb: 16,
             threads: 0,
             verify: true,
             same_dir: true,
@@ -146,6 +152,8 @@ impl Prefs {
                 "block_mb" => me.block_mb = v.parse().unwrap_or(4),
                 "vol_mb" => me.vol_mb = v.parse().unwrap_or(0),
                 "head_encrypt" => me.head_encrypt = v.trim() == "1",
+                "solid" => me.solid = v.trim() != "0",
+                "dict_mb" => me.dict_mb = v.parse().unwrap_or(16).clamp(1, 1536),
                 "threads" => me.threads = v.parse().unwrap_or(0),
                 "verify" => me.verify = on,
                 "same_dir" => me.same_dir = on,
@@ -193,6 +201,8 @@ impl Prefs {
              block_mb={}\n\
              vol_mb={}\n\
              head_encrypt={}\n\
+             solid={}\n\
+             dict_mb={}\n\
              threads={}\n\
              verify={}\n\
              same_dir={}\n\
@@ -216,6 +226,8 @@ impl Prefs {
             self.block_mb,
             self.vol_mb,
             u8::from(self.head_encrypt),
+            u8::from(self.solid),
+            self.dict_mb,
             self.threads,
             self.verify as u8,
             self.same_dir as u8,

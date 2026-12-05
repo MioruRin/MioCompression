@@ -1088,9 +1088,21 @@ pub fn create_7z(
     threads: usize,
     password: Option<&str>,
     header_encrypt: bool,
+    solid: bool,
+    dict_mb: u32,
     prog: &Progress,
 ) -> Result<u64> {
-    super::native::create_7z(inputs, dst, level, threads, password, header_encrypt, prog)
+    super::native::create_7z(
+        inputs,
+        dst,
+        level,
+        threads,
+        password,
+        header_encrypt,
+        solid,
+        dict_mb,
+        prog,
+    )
 }
 
 /// 把单文件归档按固定大小切成 `.001` / `.002` 分卷。
@@ -1323,6 +1335,8 @@ mod entry_tests {
             2,
             None,
             false,
+            true,
+            16,
             &Progress::new(),
         )
         .unwrap();
@@ -1394,6 +1408,8 @@ mod entry_tests {
             2,
             Some("hp-pw"),
             true,
+            true,
+            16,
             &Progress::new(),
         )
         .unwrap();

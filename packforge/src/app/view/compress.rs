@@ -66,7 +66,12 @@ pub(super) fn compress(app: &mut App, sk: &mut Sk) -> f32 {
     // ---- 参数 / 输出 ----
     param_pane(app, sk, y);
     out_pane(app, sk, y);
-    y += 180.0;
+    // 7z 多两行（固实 / 字典），左边参数卡更高
+    y += if app.opt.format == Format::SevenZ {
+        264.0
+    } else {
+        180.0
+    };
     y
 }
 
@@ -565,7 +570,8 @@ pub(super) fn algo_grid(app: &mut App, sk: &mut Sk, y: f32) {
 
 pub(super) fn param_pane(app: &mut App, sk: &mut Sk, y: f32) {
     let p = sk.pal.clone();
-    sk.card(0.0, y, 490.0, 180.0);
+    let sevenz = app.opt.format == Format::SevenZ;
+    sk.card(0.0, y, 490.0, if sevenz { 264.0 } else { 180.0 });
     sk.text(18.0, y + 19.0, Align2::LEFT_CENTER, "压缩参数", theme::ui(11.5), p.text3);
 
     // 列：标签 / 拉杆 / 数值。拉杆和数值都贴到卡片的标准右边距，
@@ -576,7 +582,6 @@ pub(super) fn param_pane(app: &mut App, sk: &mut Sk, y: f32) {
     let vx = 472.0;
 
     // 等级：7z 固定 LZMA2，按 0..=9 给，不跟着所选算法走
-    let sevenz = app.opt.format == Format::SevenZ;
     let (lo, hi) = if sevenz {
         (0, 9)
     } else {
@@ -684,6 +689,45 @@ pub(super) fn param_pane(app: &mut App, sk: &mut Sk, y: f32) {
             app.opt.verify = !app.opt.verify;
         }
         sk.text(tx + 40.0, vf_cy, Align2::LEFT_CENTER, "BLAKE3", theme::ui(11.5), p.text2);
+    }
+
+    // 固实 / 字典只有 7z 有：单独两行，不和分卷、头加密挤在一起
+    if sevenz {
+        let so_cy = y + 190.0;
+        sk.text(lx, so_cy, Align2::LEFT_CENTER, "固实", theme::ui(12.0), p.text2);
+        if sk.switch(tx, so_cy, app.opt.solid).clicked() {
+            app.opt.solid = !app.opt.solid;
+        }
+        sk.text(
+            tx + 40.0,
+            so_cy,
+            Align2::LEFT_CENTER,
+            "多文件共享字典",
+            theme::ui(11.5),
+            p.text2,
+        );
+
+        let dic_cy = y + 226.0;
+        sk.text(lx, dic_cy, Align2::LEFT_CENTER, "字典", theme::ui(12.0), p.text2);
+        let mut d = match app.opt.dict_mb {
+            16 => 4,
+            32 => 5,
+            64 => 6,
+            128 => 7,
+            _ => 8,
+        };
+        let sr = sk.rect(tx, dic_cy - 2.0, sx - tx, 4.0);
+        if sk.slider(sr, &mut d, 4, 8).changed() {
+            app.opt.dict_mb = 1u32 << d as u32; // 4..=8 → 16..=256 MB
+        }
+        sk.text(
+            vx,
+            dic_cy,
+            Align2::RIGHT_CENTER,
+            format!("{}M", app.opt.dict_mb),
+            theme::mono(11.0),
+            p.accent,
+        );
     }
 }
 

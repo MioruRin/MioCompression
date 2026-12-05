@@ -111,6 +111,10 @@ pub(crate) struct Opt {
     pub vol_mb: u32,
     /// 7z 头加密（-hp）：文件名也加密，需配合密码
     pub head_encrypt: bool,
+    /// 7z 固实（-ms）：多文件共享字典
+    pub solid: bool,
+    /// 7z 字典大小（MB，-md）
+    pub dict_mb: u32,
     pub threads: usize,
     pub verify: bool,
     pub same_dir: bool,
@@ -413,6 +417,12 @@ impl App {
                     0
                 },
                 head_encrypt: prefs.head_encrypt,
+                solid: prefs.solid,
+                dict_mb: if matches!(prefs.dict_mb, 16 | 32 | 64 | 128 | 256) {
+                    prefs.dict_mb
+                } else {
+                    16
+                },
                 threads,
                 verify: prefs.verify,
                 same_dir: prefs.same_dir,
@@ -637,6 +647,8 @@ impl App {
             block_mb: self.opt.block_mb,
             vol_mb: self.opt.vol_mb,
             head_encrypt: self.opt.head_encrypt,
+            solid: self.opt.solid,
+            dict_mb: self.opt.dict_mb,
             threads: self.opt.threads,
             verify: self.opt.verify,
             same_dir: self.opt.same_dir,

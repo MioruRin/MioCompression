@@ -43,6 +43,10 @@ pub struct JobSpec {
     pub volume_mb: u32,
     /// 7z 头加密（-hp）
     pub head_encrypt: bool,
+    /// 7z 固实（-ms）
+    pub solid: bool,
+    /// 7z 字典大小（MB，-md）
+    pub dict_mb: u32,
     pub threads: usize,
     pub verify: bool,
     /// 输出文件名（整名、已带扩展名）。`None` = 引擎按输入推导（命令行 / 自检）
@@ -63,6 +67,8 @@ impl Default for JobSpec {
             block_mb: 4,
             volume_mb: 0,
             head_encrypt: false,
+            solid: true,
+            dict_mb: 16,
             threads: super::sys::recommended_threads().max(1),
             verify: true,
             out_name: None,
@@ -98,6 +104,8 @@ impl JobSpec {
         line("blk", &self.block_mb.to_string());
         line("vol", &self.volume_mb.to_string());
         line("hp", if self.head_encrypt { "1" } else { "0" });
+        line("sld", if self.solid { "1" } else { "0" });
+        line("dic", &self.dict_mb.to_string());
         line("thr", &self.threads.to_string());
         line("vrf", if self.verify { "1" } else { "0" });
         if let Some(n) = &self.out_name {
@@ -162,6 +170,12 @@ impl JobSpec {
                     }
                 }
                 Some(("hp", v)) => spec.head_encrypt = v.trim() == "1",
+                Some(("sld", v)) => spec.solid = v.trim() != "0",
+                Some(("dic", v)) => {
+                    if let Ok(n) = v.parse::<u32>() {
+                        spec.dict_mb = n;
+                    }
+                }
                 Some(("thr", v)) => {
                     if let Ok(n) = v.parse::<usize>() {
                         spec.threads = n.max(1);
@@ -510,6 +524,8 @@ fn opts_of(spec: &JobSpec) -> super::JobOptions {
         block_mb: spec.block_mb,
         volume_mb: spec.volume_mb,
         head_encrypt: spec.head_encrypt,
+        solid: spec.solid,
+        dict_mb: spec.dict_mb,
         threads: spec.threads.max(1),
         verify: spec.verify,
         inputs: spec.inputs.clone(),
@@ -545,6 +561,8 @@ mod spec_tests {
             block_mb: 8,
             volume_mb: 50,
             head_encrypt: true,
+            solid: false,
+            dict_mb: 128,
             threads: 6,
             verify: false,
             out_name: Some("测试 备份.zip".into()),
@@ -563,6 +581,8 @@ mod spec_tests {
         assert_eq!((got.level, got.block_mb, got.threads), (7, 8, 6));
         assert_eq!(got.volume_mb, 50);
         assert!(got.head_encrypt);
+        assert!(!got.solid);
+        assert_eq!(got.dict_mb, 128);
         assert!(!got.verify);
         assert_eq!(got.out_name.as_deref(), Some("测试 备份.zip"));
         assert_eq!(got.inputs.len(), 2);

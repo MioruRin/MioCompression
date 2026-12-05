@@ -71,6 +71,10 @@ pub struct JobOptions {
     pub volume_mb: u32,
     /// 7z 头加密（`-hp`）：文件名也一起加密，必须有密码
     pub head_encrypt: bool,
+    /// 7z 固实（`-ms`）：多文件共享字典
+    pub solid: bool,
+    /// 7z 字典大小（MB，`-md`）
+    pub dict_mb: u32,
     pub threads: usize,
     pub verify: bool,
     pub inputs: Vec<PathBuf>,
@@ -319,6 +323,8 @@ fn run_job(
                             opts.threads.max(1),
                             opts.password.as_deref().filter(|s| !s.is_empty()),
                             opts.head_encrypt,
+                            opts.solid,
+                            opts.dict_mb,
                             prog,
                         )?;
                         if split {
@@ -536,6 +542,8 @@ mod name_tests {
             block_mb: 4,
             volume_mb: 0,
             head_encrypt: false,
+            solid: true,
+            dict_mb: 16,
             threads: 2,
             verify: false,
             inputs: vec![input],
