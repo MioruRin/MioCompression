@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
-use crate::layout::Sk;
+use crate::layout::{Btn, Sk};
 use crate::preview::{self, Kind, Peek};
 use crate::theme::{self, Pal};
 use crate::widgets::{self, Ic};
@@ -202,8 +202,10 @@ pub fn open(app: &mut App, path: PathBuf) {
 fn request_dir(app: &mut App, offset: usize) {
     let Some(path) = app.pv.path.clone() else { return };
     let dir = app.pv.dir.clone();
+    // 头加密 7z 必须带密码才能读到文件表；空密码就让后台回 Locked
+    let pw = (!app.pw.password.trim().is_empty()).then(|| app.pw.password.clone());
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || preview::load_dir(path, dir, offset, tx));
+    std::thread::spawn(move || preview::load_dir(path, dir, offset, pw, tx));
     app.pv.dir_rx = Some(rx);
 }
 
@@ -562,6 +564,15 @@ fn apply_dir(app: &mut App, msg: preview::DirMsg) {
         preview::DirMsg::Info { lines, note } => {
             app.pv.data = preview::Preview::Info { lines, note };
         }
+        preview::DirMsg::Locked { wrong } => {
+            // 目录被加密时列表区换成解锁卡，旧目录内容不能再留着
+            app.pv.rows.clear();
+            app.pv.subdirs.clear();
+            app.pv.dir_files = 0;
+            app.pv.dir_bytes = 0;
+            app.pv.dir_more = false;
+            app.pv.data = preview::Preview::Locked { wrong };
+        }
         preview::DirMsg::Failed(e) => {
             app.pv.data = preview::Preview::Failed(e);
         }
@@ -758,6 +769,7 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
             let right = match &app.pv.data {
                 preview::Preview::List { .. } => "双击预览 · 右键解压选中项".to_string(),
                 preview::Preview::Info { .. } => "这类归档没有逐文件目录".to_string(),
+                preview::Preview::Locked { .. } => "目录已加密 · 输入密码后查看".to_string(),
                 preview::Preview::Failed(e) => e.clone(),
             };
             painter.text(
@@ -892,6 +904,62 @@ fn rows_of(app: &App, _dir: &str) -> (Vec<String>, Vec<Row>) {
 }
 
 fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
+    // 头加密 7z：给一个原地解锁卡，输入密码后立即重试目录读取
+    let locked = match &app.pv.data {
+        preview::Preview::Locked { wrong } => Some(*wrong),
+        _ => None,
+    };
+    if let Some(wrong) = locked {
+        let card = Rect::from_center_size(r.center(), Vec2::new(r.width().min(460.0), 250.0));
+        sk.fill(card, 12.0, p.card);
+        sk.stroke(card, 12.0, p.border, 1.0);
+        let cx = card.center().x;
+        sk.text(
+            cx,
+            card.top() + 40.0,
+            Align2::CENTER_CENTER,
+            "目录已加密",
+            theme::ui(15.0),
+            p.text,
+        );
+        sk.text(
+            cx,
+            card.top() + 66.0,
+            Align2::CENTER_CENTER,
+            if wrong {
+                "密码不对，再试一次"
+            } else {
+                "这个 7z 开启了头加密，输入密码后查看目录"
+            },
+            theme::ui(12.0),
+            if wrong { p.warn } else { p.text3 },
+        );
+        let acts: &[&str] = if app.pw.show_pw { &["隐藏"] } else { &["显示"] };
+        if let Some(0) = sk.edit_field(
+            cx - 150.0,
+            card.top() + 88.0,
+            300.0,
+            34.0,
+            &mut app.pw.password,
+            "解压密码",
+            app.pw.show_pw,
+            acts,
+        ) {
+            app.pw.show_pw = !app.pw.show_pw;
+        }
+        let btn = Rect::from_center_size(Pos2::new(cx, card.top() + 152.0), Vec2::new(110.0, 32.0));
+        if sk.button(btn, "解锁", None, Btn::Primary).clicked() {
+            // 交给正常目录流程：request_dir 会带上刚输入的密码
+            app.pv.data = preview::Preview::List {
+                items: Vec::new(),
+                files: 0,
+                bytes: 0,
+                more: false,
+            };
+            enter_dir(app, app.pv.dir.clone());
+        }
+        return;
+    }
     if !matches!(app.pv.data, preview::Preview::List { .. }) {
         let (lines, note) = match &app.pv.data {
             preview::Preview::Info { lines, note } => (lines.clone(), note.clone()),

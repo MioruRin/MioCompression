@@ -1334,6 +1334,7 @@ mod entry_tests {
         match crate::preview::load(&first) {
             crate::preview::Preview::List { files, .. } => assert!(files >= 1),
             crate::preview::Preview::Failed(e) => panic!("预览分卷失败：{e}"),
+            crate::preview::Preview::Locked { .. } => panic!("分卷预览不该要求密码"),
             crate::preview::Preview::Info { .. } => panic!("预览分卷没有目录"),
         }
 

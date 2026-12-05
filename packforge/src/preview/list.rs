@@ -163,15 +163,19 @@ pub fn rar_stream(path: &Path, tx: &Sender<LoadMsg>) {
     out.finish();
 }
 
-pub fn sevenz_stream(path: &Path, tx: &Sender<LoadMsg>) {
-    // 头部被加密的 7z 连目录都读不了，这里只提示，不去猜密码
-    let arc = match sevenz_rust2::Archive::open(path) {
-        Ok(a) => a,
+pub fn sevenz_stream(path: &Path, password: Option<&str>, tx: &Sender<LoadMsg>) {
+    // 头部被加密时先尝试已有密码；没有密码或密码不对都回 Locked，让窗口给出输入框
+    let reader = match sevenz_rust2::ArchiveReader::open(
+        path,
+        sevenz_rust2::Password::from(password.unwrap_or("")),
+    ) {
+        Ok(r) => r,
         Err(sevenz_rust2::Error::PasswordRequired) => {
-            let _ = tx.send(LoadMsg::Info {
-                lines: vec![("格式".into(), "7Z · 已加密".into())],
-                note: "这个 7z 的文件目录也被加密了，填写密码后才能预览。".into(),
-            });
+            let _ = tx.send(LoadMsg::Locked { wrong: false });
+            return;
+        }
+        Err(sevenz_rust2::Error::MaybeBadPassword(_)) => {
+            let _ = tx.send(LoadMsg::Locked { wrong: true });
             return;
         }
         Err(e) => {
@@ -179,6 +183,7 @@ pub fn sevenz_stream(path: &Path, tx: &Sender<LoadMsg>) {
             return;
         }
     };
+    let arc = reader.archive();
     let mut out = Emit::new(tx);
     for (i, f) in arc.files.iter().enumerate() {
         if !out.alive() {
@@ -409,14 +414,18 @@ pub fn rar_dir(path: &Path, dir: &str, offset: usize, tx: &Sender<DirMsg>) {
     scan_dir(entries, dir, offset, tx);
 }
 
-pub fn sevenz_dir(path: &Path, dir: &str, offset: usize, tx: &Sender<DirMsg>) {
-    let arc = match sevenz_rust2::Archive::open(path) {
-        Ok(a) => a,
+pub fn sevenz_dir(path: &Path, dir: &str, offset: usize, password: Option<&str>, tx: &Sender<DirMsg>) {
+    let reader = match sevenz_rust2::ArchiveReader::open(
+        path,
+        sevenz_rust2::Password::from(password.unwrap_or("")),
+    ) {
+        Ok(r) => r,
         Err(sevenz_rust2::Error::PasswordRequired) => {
-            let _ = tx.send(DirMsg::Info {
-                lines: vec![("格式".into(), "7Z · 已加密".into())],
-                note: "这个 7z 的文件目录也被加密了，填写密码后才能预览。".into(),
-            });
+            let _ = tx.send(DirMsg::Locked { wrong: false });
+            return;
+        }
+        Err(sevenz_rust2::Error::MaybeBadPassword(_)) => {
+            let _ = tx.send(DirMsg::Locked { wrong: true });
             return;
         }
         Err(e) => {
@@ -424,6 +433,7 @@ pub fn sevenz_dir(path: &Path, dir: &str, offset: usize, tx: &Sender<DirMsg>) {
             return;
         }
     };
+    let arc = reader.archive();
     let entries = arc.files.iter().enumerate().map(|(i, f)| {
         (
             i,

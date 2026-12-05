@@ -192,6 +192,13 @@ pub(super) fn preview_list(app: &mut App, sk: &mut Sk, y: f32, h: f32) {
             }
             note = Some(n.clone());
         }
+        Some((_, preview::Preview::Locked { wrong })) => {
+            note = Some(if *wrong {
+                "密码不对，无法读取目录".into()
+            } else {
+                "目录已加密，打开预览窗口输入密码后可查看".into()
+            });
+        }
         Some((_, preview::Preview::Failed(e))) => {
             note = Some(e.clone());
         }

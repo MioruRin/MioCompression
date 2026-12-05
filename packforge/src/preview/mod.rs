@@ -54,6 +54,8 @@ pub enum Preview {
         lines: Vec<(String, String)>,
         note: String,
     },
+    /// 7z 头加密：没有密码连目录都读不出来。`wrong` 表示试过密码但不对
+    Locked { wrong: bool },
     Failed(String),
 }
 
@@ -91,6 +93,10 @@ impl Preview {
             }
             LoadMsg::Info { lines, note } => {
                 *self = Preview::Info { lines, note };
+                true
+            }
+            LoadMsg::Locked { wrong } => {
+                *self = Preview::Locked { wrong };
                 true
             }
             LoadMsg::Failed(e) => {
@@ -135,6 +141,8 @@ pub enum LoadMsg {
         lines: Vec<(String, String)>,
         note: String,
     },
+    /// 7z 头加密：需要密码才能读目录；`wrong` 表示试过的密码不对
+    Locked { wrong: bool },
     Failed(String),
     /// 列目录结束；`truncated` 表示条目数超过 [`CAP`]，只给出了前 CAP 条
     Done {
@@ -171,6 +179,7 @@ pub fn load(path: &Path) -> Preview {
                 more = truncated;
             }
             LoadMsg::Info { lines, note } => return Preview::Info { lines, note },
+            LoadMsg::Locked { wrong } => return Preview::Locked { wrong },
             LoadMsg::Failed(e) => return Preview::Failed(e),
         }
     }
@@ -184,9 +193,10 @@ pub fn load(path: &Path) -> Preview {
 
 /// 流式读目录：在后台线程里跑，分批把 [`LoadMsg`] 发回去。
 ///
-/// `password` 目前只用于 7z 的加密头部判断（列目录本身不需要密码）；
-/// 接收端被丢弃（窗口关了）时发送失败，读取线程会自行停下。
-pub fn load_stream(path: PathBuf, _password: Option<String>, tx: Sender<LoadMsg>) {
+/// `password` 用于 7z 头加密：列目录本身不需要密码，但头被加密时
+/// 必须先解密才能读到文件表。接收端被丢弃（窗口关了）时发送失败，
+/// 读取线程会自行停下。
+pub fn load_stream(path: PathBuf, password: Option<String>, tx: Sender<LoadMsg>) {
     if path.is_dir() {
         let _ = tx.send(LoadMsg::Failed("这是一个文件夹，不是归档".into()));
         return;
@@ -211,7 +221,7 @@ pub fn load_stream(path: PathBuf, _password: Option<String>, tx: Sender<LoadMsg>
         Container::Csa => list::csa_stream(path, &tx),
         Container::Zip => list::zip_stream(path, &tx),
         Container::Rar => list::rar_stream(path, &tx),
-        Container::SevenZ => list::sevenz_stream(path, &tx),
+        Container::SevenZ => list::sevenz_stream(path, password.as_deref(), &tx),
         Container::Stream => list::stream_msg(path, det.algo, det.is_tar, &tx),
         Container::Unknown => {
             let _ = tx.send(LoadMsg::Failed("无法识别的归档格式".into()));
@@ -242,6 +252,8 @@ pub enum DirMsg {
         lines: Vec<(String, String)>,
         note: String,
     },
+    /// 7z 头加密：需要密码才能读目录；`wrong` 表示试过的密码不对
+    Locked { wrong: bool },
     Failed(String),
 }
 
@@ -250,7 +262,13 @@ pub enum DirMsg {
 /// 每次都会从头扫一遍归档（ZIP 中央目录 / RAR、7z 头部），但只把
 /// 当前目录的 `[offset, offset + PAGE)` 个文件带回来——用一次 O(n) 扫描
 /// 换恒定内存，可靠性比在内存里维护几十万条状态高得多。
-pub fn load_dir(path: PathBuf, dir: String, offset: usize, tx: Sender<DirMsg>) {
+pub fn load_dir(
+    path: PathBuf,
+    dir: String,
+    offset: usize,
+    password: Option<String>,
+    tx: Sender<DirMsg>,
+) {
     if path.is_dir() {
         let _ = tx.send(DirMsg::Failed("这是一个文件夹，不是归档".into()));
         return;
@@ -273,11 +291,12 @@ pub fn load_dir(path: PathBuf, dir: String, offset: usize, tx: Sender<DirMsg>) {
     match det.container {
         Container::Zip => list::zip_dir(path, &dir, offset, &tx),
         Container::Rar => list::rar_dir(path, &dir, offset, &tx),
-        Container::SevenZ => list::sevenz_dir(path, &dir, offset, &tx),
+        Container::SevenZ => list::sevenz_dir(path, &dir, offset, password.as_deref(), &tx),
         // 没有逐文件目录的容器：直接给说明，不走分页
         Container::Csa | Container::Stream | Container::Unknown => {
             let msg = match load(path) {
                 Preview::Info { lines, note } => DirMsg::Info { lines, note },
+                Preview::Locked { wrong } => DirMsg::Locked { wrong },
                 Preview::Failed(e) => DirMsg::Failed(e),
                 Preview::List { files, bytes, .. } => DirMsg::Page {
                     dir,
@@ -479,5 +498,66 @@ mod time_tests {
             assert_eq!(days_from_civil(y, m, d), z);
         }
         assert_eq!(civil_from_days(0), (1970, 1, 1));
+    }
+}
+
+#[cfg(test)]
+mod locked_tests {
+    use super::*;
+
+    /// 头加密 7z：无密码锁住，正确密码能读目录，错误密码明确标记。
+    #[test]
+    fn header_encrypted_archive_locks_until_password() {
+        if !crate::engine::native::available() {
+            eprintln!("跳过：没找到 7z.dll");
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("mio-pv-hp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let src = root.join("secret.txt");
+        std::fs::write(&src, b"hello").unwrap();
+        let arc = root.join("hp.7z");
+        crate::engine::native::create_7z(
+            &[src],
+            &arc,
+            0,
+            2,
+            Some("hp-pw"),
+            true,
+            &crate::engine::Progress::new(),
+        )
+        .unwrap();
+
+        match load(&arc) {
+            Preview::Locked { wrong } => assert!(!wrong),
+            _ => panic!("无密码时应当锁住"),
+        }
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        load_dir(arc.clone(), String::new(), 0, Some("hp-pw".into()), tx);
+        match rx.recv().unwrap() {
+            DirMsg::Page { items, files, .. } => {
+                assert!(files >= 1);
+                assert!(items.iter().any(|i| i.name.ends_with("secret.txt")));
+            }
+            _ => panic!("正确密码应当返回目录页"),
+        }
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        load_dir(arc.clone(), String::new(), 0, Some("bad".into()), tx);
+        match rx.recv().unwrap() {
+            DirMsg::Locked { wrong } => assert!(wrong),
+            _ => panic!("错误密码应当回到锁定状态"),
+        }
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        load_stream(arc.clone(), None, tx);
+        match rx.recv().unwrap() {
+            LoadMsg::Locked { wrong } => assert!(!wrong),
+            _ => panic!("无密码流式列表应当锁住"),
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

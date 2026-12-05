@@ -194,6 +194,7 @@ engine/
 - 加密：更新回调的 QI 同时提供 `ICryptoGetTextPassword`（v1）与 `ICryptoGetTextPassword2`（v2），v2 的 `passwordIsDefined` 决定是否启用 AES-256。头加密用 `he` 属性（等价 `-hp`），必须和 `x` / `mt` 在同一次 `SetProperties` 里传，且只在有密码时打开。
 - 分卷：7-Zip 的分卷就是归档字节流的顺序切分，所以先写单文件再按固定大小切成 `.001` / `.002`（`archive::split_volumes`），产物与官方 `-v` 等价。
 - 读取分卷：`archive::join_volumes` 把 `.001`、`.002`… 合并到临时文件，解压、预览列目录、选中项解压与双击预览都复用这条路；大分卷会先占一份临时空间，读完即删。
+- 头加密预览：`preview::list::sevenz_stream` / `sevenz_dir` 接受密码，无密码或密码错时回 `Locked`，预览窗口画一张解锁卡原地重试；主界面的小摘要不带密码，只提示去预览窗口解锁。
 
 **调试提示**
 
