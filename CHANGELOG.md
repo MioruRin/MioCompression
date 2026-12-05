@@ -2,7 +2,7 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号用语义化版本。
 
-## [未发布]
+## [0.2.0] - 2026-12-05
 
 ### 新增
 
@@ -40,6 +40,7 @@
 
 - 分卷合并结果在进程内缓存（最近两组）：预览翻页、双击预览与解压共用同一份合并文件，卷内容变化才重拼；退出时清理，启动时清掉超过 24 小时的残留
 - 取消裸 exe 分发形态：程序依赖同目录的 `7z.dll`，只取单个 exe 会提示缺少引擎
+- 版本号同步到 0.2.0
 - 便携包与安装包都包含 `7z.dll` 与 `licenses/LICENSE-7-Zip.txt`
 
 ## [0.1.1] - 2026-12-05
@@ -79,6 +80,6 @@
 - 常用密码库、深浅色主题、系统强调色跟随、任务窗口、提权子进程
 - `--selftest`、`--jobtest`、Inno Setup 安装包、便携包
 
-[未发布]: https://github.com/MioruRin/MioCompression/compare/v0.1.1...HEAD
+[0.2.0]: https://github.com/MioruRin/MioCompression/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/MioruRin/MioCompression/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/MioruRin/MioCompression/releases/tag/v0.1.0

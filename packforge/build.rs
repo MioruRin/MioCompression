@@ -54,8 +54,8 @@ fn main() {
          \x20   BEGIN\n\
          \x20     VALUE \"FileDescription\", \"MioCompression 压缩工坊\"\n\
          \x20     VALUE \"ProductName\", \"MioCompression\"\n\
-         \x20     VALUE \"FileVersion\", \"0.1.1.0\"\n\
-         \x20     VALUE \"ProductVersion\", \"0.1.1.0\"\n\
+         \x20     VALUE \"FileVersion\", \"0.2.0.0\"\n\
+         \x20     VALUE \"ProductVersion\", \"0.2.0.0\"\n\
          \x20     VALUE \"OriginalFilename\", \"MioCompression.exe\"\n\
          \x20   END\n\
          \x20 END\n\
