@@ -12,17 +12,17 @@
   </p>
 </div>
 
-一款面向现代 Windows 的多核压缩 / 解压工具。使用 Rust + egui 构建，自研 CSA 分块容器配合并行编码、硬件加速校验和浅色 / 深色双主题，兼顾速度、兼容性与操作体验。
+Windows 上的多核压缩 / 解压工具，Rust + egui 编写。自研 CSA 分块容器配合并行编码，校验走硬件加速，界面有浅色和深色两套主题。
 
 当前版本：**0.1.1**。
 
 ## 开发初衷
 
-市面上缺少一款能够同时做好**自带密码管理、高级算法与格式支持、现代美观界面**的解压缩软件。MioCompression 希望把这三件事放进同一个连贯、易用的工具中，而不是让用户在功能、性能与体验之间取舍。
+想要的是一个工具就把话说完：密码管理、常用的算法和格式、看着舒服的界面，不用在几款软件之间来回换。MioCompression 是照这个想法做的。
 
 ## 下一步目标：开放、统一、可持续扩展
 
-以下是后续的演进方向，**不是当前版本已经完成的算法插件功能**：
+下面几条是后续方向，当前版本都还没做：
 
 - **统一行为和接口**：收敛不同算法的参数、任务、进度、错误与校验行为，让新增算法遵循同一套调用约定。
 - **补齐配置文档**：提供清晰的算法配置、接口接入与兼容性说明，降低用户和第三方开发者的接入成本。
@@ -88,7 +88,7 @@
 | **便携压缩包 `MioCompression-Portable.zip`** | 解压即用，保留完整目录结构 | **支持**，便携压缩包同样包含菜单 DLL 和 `res` 资源，可在「更多 → 系统集成」中安装 |
 | **裸 `MioCompression.exe`** | 只需要核心压缩 / 解压功能 | **不支持**，单个 exe 不携带菜单 DLL，系统集成页会提示组件缺失 |
 
-**右键菜单完整模式依赖 `MioCompressionMenu.dll`。** 它不是仅靠自己内嵌全部组件的裸 exe 功能；请使用完整安装版或完整便携压缩包，不要只解压或复制其中的 exe。
+右键菜单需要 `MioCompressionMenu.dll` 和清单图标，裸 exe 里没有这些。请用安装版或完整便携包，不要只拿走一个 exe。
 
 安装版默认安装到 `%LOCALAPPDATA%\Programs\MioCompression`，按当前用户安装，通常不需要管理员权限。右键菜单使用 Windows 11 稀疏包与 `IExplorerCommand`，只作用于当前用户；未签名稀疏包在部分系统上可能需要开启开发者模式。若菜单没有立即刷新，可重启资源管理器。
 
@@ -147,16 +147,72 @@ packforge/             主程序、压缩引擎、界面与内嵌资源
 menu/                  Windows 11 右键菜单 COM 组件
 packaging/             Inno Setup 脚本与一键打包脚本
 docs/images/           README 使用的最新界面截图与捐赠码
-DEVELOPMENT.md         开发指南：架构、线程模型、控件规范与踩坑清单
+DEVELOPMENT.md         开发指南
 ```
 
-发布编译配置见 `packforge/.cargo/config.toml`：固定 `x86-64-v3` 并启用静态 CRT，避免使用构建机专属的 `native` 指令集。
+发布编译配置在 `packforge/.cargo/config.toml`，固定 `x86-64-v3`，静态链接 CRT。
 
-动手改代码前请先读 **[DEVELOPMENT.md](DEVELOPMENT.md)**：里面是模块地图、线程模型、构建打包流程、控件设计规范和逐条踩坑记录。
+改代码前先看 [DEVELOPMENT.md](DEVELOPMENT.md)，模块地图、线程模型、构建打包、控件规范和踩坑记录都在里面。
+
+## 致谢与第三方组件
+
+下面列出每个算法的出处，以及工程里实际使用的 Rust 实现。
+
+### 压缩算法
+
+| 算法 | 算法出处 | 本工程使用的实现 |
+| --- | --- | --- |
+| Zstandard | [facebook/zstd](https://github.com/facebook/zstd) · [官网](https://facebook.github.io/zstd/) | [gyscos/zstd-rs](https://github.com/gyscos/zstd-rs)（`zstd` 0.13，`zstdmt` 多线程） |
+| Brotli | [google/brotli](https://github.com/google/brotli) · [规范 RFC 7932](https://www.rfc-editor.org/rfc/rfc7932) | [dropbox/rust-brotli](https://github.com/dropbox/rust-brotli) |
+| XZ / LZMA2 | [tukaani-project/xz](https://github.com/tukaani-project/xz) · [官网](https://tukaani.org/xz/) | [alexcrichton/xz2-rs](https://github.com/alexcrichton/xz2-rs) |
+| BZip2 | [sourceware.org/bzip2](https://sourceware.org/bzip2/) | [alexcrichton/bzip2-rs](https://github.com/alexcrichton/bzip2-rs) |
+| LZ4 | [lz4/lz4](https://github.com/lz4/lz4) | [pseitz/lz4_flex](https://github.com/pseitz/lz4_flex) |
+| Snappy | [google/snappy](https://github.com/google/snappy) | [BurntSushi/rust-snappy](https://github.com/BurntSushi/rust-snappy) |
+| Deflate | [zlib](https://zlib.net/) · [RFC 1951](https://www.rfc-editor.org/rfc/rfc1951) | [rust-lang/flate2](https://github.com/rust-lang/flate2)（`miniz_oxide`） |
+| PPMd（仅解压） | [7-Zip PPMd SDK](https://www.7-zip.org/sdk.html) | 由 `sevenz-rust2` 内的 PPMd 实现提供 |
+| RAR（仅解压） | [RARLAB](https://www.rarlab.com/)（算法专有） | [muja/unrar.rs](https://github.com/muja/unrar.rs)（封装官方 unrar 源码） |
+
+### 归档容器
+
+| 用途 | 组件 |
+| --- | --- |
+| ZIP 读写（含 WinZip AES 解密） | [zip-rs/zip2](https://github.com/zip-rs/zip2) |
+| TAR 读写 | [alexcrichton/tar-rs](https://github.com/alexcrichton/tar-rs) |
+| 7z / PPMd / AES-256 解压 | [`sevenz-rust2`](https://crates.io/crates/sevenz-rust2) |
+| RAR4 / RAR5 解压、固实包 | [muja/unrar.rs](https://github.com/muja/unrar.rs) |
+
+### 校验
+
+| 用途 | 组件 |
+| --- | --- |
+| 整文件校验 BLAKE3 | [BLAKE3-team/BLAKE3](https://github.com/BLAKE3-team/BLAKE3)（crate `blake3` 1.5，启用 rayon 并行） |
+| 分块校验 CRC-32（硬件加速） | [srijs/rust-crc32fast](https://github.com/srijs/rust-crc32fast) |
+
+### 界面与基础设施
+
+| 用途 | 组件 |
+| --- | --- |
+| 界面与渲染 | [emilk/egui](https://github.com/emilk/egui)、[eframe](https://github.com/emilk/egui/tree/master/crates/eframe) |
+| 并行调度 | [rayon-rs/rayon](https://github.com/rayon-rs/rayon) |
+| 字形光栅化（格式图标） | [alexheretic/ab-glyph](https://github.com/alexheretic/ab-glyph) |
+| PNG / JPEG 解码（预览） | [image-rs/image](https://github.com/image-rs/image) |
+| 系统文件对话框 | [PolyMeilex/rfd](https://github.com/PolyMeilex/rfd) |
+| 内存映射 | [RazrFalcon/memmap2-rs](https://github.com/RazrFalcon/memmap2-rs) |
+| 错误上下文 | [dtolnay/anyhow](https://github.com/dtolnay/anyhow) |
+| CPU 拓扑探测 | [seanmonstar/num_cpus](https://github.com/seanmonstar/num_cpus) |
+
+### 系统集成
+
+| 用途 | 组件 |
+| --- | --- |
+| Win32 API（WinHTTP、Shell、GDI、注册表） | [microsoft/windows-rs](https://github.com/microsoft/windows-rs)（`windows-sys` 0.59 / `windows` 0.58） |
+| 注册表读写 | [gentoo90/winreg-rs](https://github.com/gentoo90/winreg-rs) |
+
+这些组件的许可证是 MIT / Apache-2.0 / BSD / Zlib 等，与本项目的 MIT 兼容。
 
 ## 许可证
 
-本项目以 [MIT 许可证](LICENSE) 发布，Copyright (c) 2026 MioruRin。可以自由使用、修改与再分发，保留版权声明即可。
+MIT，全文见 [LICENSE](LICENSE)。Copyright (c) 2026 MioruRin。
 
 ## 捐赠支持
 
