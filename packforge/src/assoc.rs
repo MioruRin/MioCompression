@@ -39,6 +39,9 @@ pub const KINDS: &[Kind] = &[
     Kind { ext: "lz4", desc: "LZ4 压缩文件" },
     Kind { ext: "br", desc: "Brotli 压缩文件" },
     Kind { ext: "sz", desc: "Snappy 压缩文件" },
+    Kind { ext: "iso", desc: "光盘映像" },
+    Kind { ext: "cab", desc: "CAB 压缩文件" },
+    Kind { ext: "lzh", desc: "LZH 压缩文件" },
 ];
 
 pub fn progid(ext: &str) -> String {

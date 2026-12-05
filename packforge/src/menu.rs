@@ -33,7 +33,8 @@ const DLL_BASE: &str = "MioCompressionMenu";
 const LOGO_PNG: &[u8] = include_bytes!("../res/logo256.png");
 
 const ARCHIVES: &[&str] = &[
-    "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "zst", "lz4", "csa", "br",
+    "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "zst", "lz4", "csa", "br", "iso", "cab",
+    "lzh",
 ];
 
 /// 找到随包分发的菜单 DLL。
