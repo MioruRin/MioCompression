@@ -172,7 +172,9 @@ fn native_probe(dir: &Path) -> bool {
         .map(|p| p.display().to_string())
         .unwrap_or_default();
     println!("{:<8} {}", "引擎", engine);
-    println!("{:<8} {} 种格式", "处理器", super::native::handlers().len());
+    let hs = super::native::handlers();
+    let sample = hs.first().map(|h| h.name.as_str()).unwrap_or("-");
+    println!("{:<8} {} 种格式（如 {sample}）", "处理器", hs.len());
 
     let zip_path = dir.join("native-probe.zip");
     let made = (|| -> std::io::Result<()> {

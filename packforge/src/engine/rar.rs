@@ -3,9 +3,11 @@
 //! RAR 是专有格式，没有合法的开源压缩实现，因此本工具只做**解压**。
 //! 解码器来自官方 UnRAR 源码的 Rust 绑定，支持 RAR4、RAR5、固实压缩、加密条目。
 //!
-//! 已知限制：**不支持分卷**。`unrar` 0.5.8 在需要切换下一卷时无法续读
-//! （其自身测试 `list_missing_volume` 即断言了该行为），因此本模块在
-//! 列目录阶段就检测跨卷标记并提前报错，避免只解出前几卷的内容。
+//! 分卷走 7z.dll：`unrar` 0.5.8 的高层在需要切换下一卷时直接返回失败
+//! （其自身测试 `list_missing_volume` 即断言了该行为），所以列目录阶段
+//! 一旦发现跨卷标记，就转交 `native::extract_all`，由官方 RAR 解码器
+//! 通过 `IArchiveOpenVolumeCallback` 跨卷续读。单卷仍走本模块，
+//! 保留原有的冲突询问与逐行状态。
 //!
 //! 关键点：一律用 `extract_to` 流式写盘，绝不把条目读进内存——
 //! 用户的游戏包里单个文件动辄数 GB，`read()` 会直接 OOM。
@@ -47,10 +49,19 @@ pub fn extract(
     // 先列目录：拿到总体积（进度条用）并判定内部结构（决定是否套子目录）
     let (layout, total, more_volumes) = probe(&src, pw.as_ref())?;
     if more_volumes {
+        if super::native::available() {
+            return super::native::extract_all(
+                &src,
+                out_dir,
+                pw.as_deref(),
+                prog,
+                conflicts,
+                out_dest,
+            );
+        }
         return Err(anyhow::anyhow!(
-            "这是分卷 RAR（还有后续分卷），当前版本只支持单卷 RAR4 / RAR5。\n\
-             解码库（unrar 0.5.8）在需要切换下一卷时无法继续读取，属已知限制。\n\
-             可先用 WinRAR / Bandizip / 7-Zip 把分卷解出，再用本工具处理其中的归档。"
+            "这是分卷 RAR，跨卷解压需要原生引擎 7z.dll。\n\
+             请使用完整的安装版或便携包（里面带 7z.dll），不要只拿走一个 exe。"
         ));
     }
     let target = target_for(out_dir, &layout, path);
@@ -240,8 +251,7 @@ fn hint(e: unrar::error::UnrarError, had_pw: bool) -> anyhow::Error {
         });
     }
     let extra = if low.contains("next volume") || low.contains("volume") {
-        // 分卷齐全也会走到这里：unrar 0.5.8 无法跨卷续读
-        "  → 这是分卷 RAR：当前版本仅支持单卷 RAR4/RAR5。请先用 WinRAR / Bandizip / 7-Zip 合并解出"
+        "  → 分卷读取失败：请确认所有分卷在同一目录，或先用 7-Zip 合并后再处理"
     } else if low.contains("unexpected end") || low.contains("missing") {
         "  → 分卷不完整，请确认同一目录下所有分卷（part01、part02…）都在"
     } else if low.contains("checksum") || low.contains("corrupt") || low.contains("crc") {

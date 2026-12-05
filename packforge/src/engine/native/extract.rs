@@ -1,0 +1,620 @@
+//! 原生引擎的解压路径：实现 `IArchiveExtractCallback` 与
+//! `IArchiveOpenVolumeCallback`，把 7z.dll 解出的数据流写到目标目录。
+//!
+//! 分卷 RAR 能解开，全靠 `IArchiveOpenVolumeCallback::GetStream`：跨卷时
+//! 7z.dll 会向调用方要下一卷的文件名，我们按同目录打开即可。`unrar` 0.5.8
+//! 的高层封装把这一步直接拒绝了，所以单卷仍走原来的 Rust 路径。
+//!
+//! 目前不支持加密分卷：`ICryptoGetTextPassword` 没有实现，遇到加密归档会
+//! 失败并提示需要密码。单卷加密 RAR 继续由 `unrar` 处理，不受影响。
+
+use std::ffi::c_void;
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+
+use anyhow::{anyhow, bail, Result};
+
+use super::sevenzip::*;
+use super::Entry;
+use crate::engine::archive::{layout_of, target_for, top_dir};
+use crate::engine::conflicts::{ConflictAct, ConflictReq, Conflicts};
+use crate::engine::error::Fail;
+use crate::engine::fsutil::{ensure_parent, exists_any, long_path, safe_rel, shorten};
+use crate::engine::progress::{Progress, RowState};
+use crate::engine::Outcome;
+
+const S_FALSE: Hresult = 1;
+const E_ABORT: Hresult = -2147467260; // 0x80004004
+const E_OUTOFMEMORY: Hresult = -2147024882; // 0x8007000E
+
+/// 解压过程中的共享状态。回调由 7z.dll 在我们调用 `Extract` 的线程上同步触发，
+/// 所以内部不需要锁，只需要一个稳定的地址。
+struct Sink<'a> {
+    items: &'a [Entry],
+    target: PathBuf,
+    prog: &'a Progress,
+    conflicts: &'a Conflicts,
+    row: Option<(u64, PathBuf, u64)>,
+    files: usize,
+    bytes: u64,
+    last: u64,
+    failed: Option<i32>,
+    aborted: bool,
+}
+
+#[repr(C)]
+struct ExtractCb<'a> {
+    vtbl: *const ExtractVtbl,
+    refs: u32,
+    sink: *mut Sink<'a>,
+}
+
+type QiFn = unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> Hresult;
+type AddRefFn = unsafe extern "system" fn(*mut c_void) -> u32;
+type ReleaseFn = unsafe extern "system" fn(*mut c_void) -> u32;
+
+#[repr(C)]
+struct ExtractVtbl {
+    qi: QiFn,
+    add_ref: AddRefFn,
+    release: ReleaseFn,
+    set_total: unsafe extern "system" fn(*mut c_void, u64) -> Hresult,
+    set_completed: unsafe extern "system" fn(*mut c_void, *const u64) -> Hresult,
+    get_stream: unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void, u32) -> Hresult,
+    prepare_operation: unsafe extern "system" fn(*mut c_void, u32) -> Hresult,
+    set_operation_result: unsafe extern "system" fn(*mut c_void, i32) -> Hresult,
+}
+
+#[repr(C)]
+struct OutVtbl {
+    qi: QiFn,
+    add_ref: AddRefFn,
+    release: ReleaseFn,
+    write: unsafe extern "system" fn(*mut c_void, *const c_void, u32, *mut u32) -> Hresult,
+}
+
+#[repr(C)]
+struct OutStream {
+    vtbl: *const OutVtbl,
+    refs: u32,
+    file: File,
+}
+
+static EXTRACT_VTBL: ExtractVtbl = ExtractVtbl {
+    qi: extract_qi,
+    add_ref: cb_add_ref,
+    release: cb_release,
+    set_total,
+    set_completed,
+    get_stream,
+    prepare_operation: ignore_prepare,
+    set_operation_result,
+};
+
+static OUT_VTBL: OutVtbl = OutVtbl {
+    qi: out_qi,
+    add_ref: out_add_ref,
+    release: out_release,
+    write: out_write,
+};
+
+#[repr(C)]
+struct OpenCb<'a> {
+    vtbl: *const OpenVtbl,
+    refs: u32,
+    volume: *mut VolumeCb<'a>,
+}
+
+#[repr(C)]
+struct VolumeCb<'a> {
+    vtbl: *const VolumeVtbl,
+    refs: u32,
+    dir: &'a Path,
+    /// 首卷的文件名。7-Zip 靠 `GetProperty(kpidName)` 拿它推导后续卷名，
+    /// 返回空值不会立刻报错，但跨卷时会直接失败且不来要下一卷。
+    name: String,
+}
+
+#[repr(C)]
+struct OpenVtbl {
+    qi: QiFn,
+    add_ref: AddRefFn,
+    release: ReleaseFn,
+    set_total: unsafe extern "system" fn(*mut c_void, *const u64, *const u64) -> Hresult,
+    set_completed: unsafe extern "system" fn(*mut c_void, *const u64, *const u64) -> Hresult,
+}
+
+#[repr(C)]
+struct VolumeVtbl {
+    qi: QiFn,
+    add_ref: AddRefFn,
+    release: ReleaseFn,
+    get_property: unsafe extern "system" fn(*mut c_void, u32, *mut PropVariant) -> Hresult,
+    get_stream: unsafe extern "system" fn(*mut c_void, *const u16, *mut *mut c_void) -> Hresult,
+}
+
+static OPEN_VTBL: OpenVtbl = OpenVtbl {
+    qi: open_qi,
+    add_ref: cb_add_ref,
+    release: cb_release,
+    set_total: ignore_open_progress,
+    set_completed: ignore_open_progress,
+};
+
+static VOLUME_VTBL: VolumeVtbl = VolumeVtbl {
+    qi: volume_qi,
+    add_ref: cb_add_ref,
+    release: cb_release,
+    get_property: volume_property,
+    get_stream: volume_stream,
+};
+
+unsafe extern "system" fn ignore_prepare(_: *mut c_void, _: u32) -> Hresult {
+    S_OK
+}
+
+unsafe extern "system" fn ignore_open_progress(
+    _: *mut c_void,
+    _: *const u64,
+    _: *const u64,
+) -> Hresult {
+    S_OK
+}
+
+/// 7-Zip 只在这里问 `kpidName`（4），拿到首卷文件名后据此推导每一卷。
+unsafe extern "system" fn volume_property(
+    this: *mut c_void,
+    prop: u32,
+    value: *mut PropVariant,
+) -> Hresult {
+    if value.is_null() {
+        return E_FAIL;
+    }
+    if prop != 4 {
+        return S_FALSE;
+    }
+    let cb = &*(this as *const VolumeCb);
+    let wide: Vec<u16> = cb.name.encode_utf16().chain([0]).collect();
+    let b = windows_sys::Win32::Foundation::SysAllocString(wide.as_ptr());
+    if b.is_null() {
+        return E_FAIL;
+    }
+    (*value).vt = VT_BSTR;
+    (*value).data[0] = b as usize;
+    S_OK
+}
+
+/// 解全部条目。返回值与 `rar::extract` 一致，便于直接在分派处替换。
+pub fn extract_all(
+    src: &Path,
+    out_dir: &Path,
+    password: Option<&str>,
+    prog: &Progress,
+    conflicts: &Conflicts,
+    out_dest: &mut PathBuf,
+) -> Result<Outcome> {
+    if password.map(|p| !p.trim().is_empty()).unwrap_or(false) {
+        // 加密分卷目前没有接 ICryptoGetTextPassword，提前说清楚
+        bail!("分卷归档暂不支持密码：请先用 7-Zip 或 WinRAR 解出后再处理");
+    }
+    let dir = src.parent().unwrap_or_else(|| Path::new("."));
+    let name = src
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let volume = VolumeCb {
+        vtbl: &VOLUME_VTBL,
+        refs: 1,
+        dir,
+        name,
+    };
+    let volume_ptr = &volume as *const VolumeCb as *mut VolumeCb;
+    let open_cb = OpenCb {
+        vtbl: &OPEN_VTBL,
+        refs: 1,
+        volume: volume_ptr,
+    };
+    let open_ptr = &open_cb as *const OpenCb as *mut c_void;
+
+    let (arch, _stream, _handler) = unsafe { super::open_with(src, open_ptr)? };
+
+    unsafe {
+        let items = read_items(arch.ptr, arch.vtbl)?;
+        let shape: Vec<(String, bool)> = items.iter().map(|e| (e.path.clone(), e.is_dir)).collect();
+        let layout = layout_of(shape);
+        let target = target_for(out_dir, &layout, src);
+        *out_dest = top_dir(out_dir, &layout, &target);
+
+        // 目录条目 7-Zip 不会回调，提前建好
+        for e in &items {
+            if e.is_dir {
+                if let Some(rel) = safe_rel(Path::new(&e.path.replace('\\', "/"))) {
+                    let _ = fs::create_dir_all(long_path(target.join(rel)));
+                }
+            }
+        }
+
+        let total: u64 = items.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
+        prog.set_total_floor(prog.done() + total);
+        prog.set_phase("展开分卷 RAR…");
+
+        let mut sink = Sink {
+            items: &items,
+            target: target.clone(),
+            prog,
+            conflicts,
+            row: None,
+            files: 0,
+            bytes: 0,
+            last: 0,
+            failed: None,
+            aborted: false,
+        };
+        let cb = ExtractCb {
+            vtbl: &EXTRACT_VTBL,
+            refs: 1,
+            sink: &mut sink as *mut Sink,
+        };
+        let cb_ptr = &cb as *const ExtractCb as *mut c_void;
+
+        let hr = ((*arch.vtbl).extract)(arch.ptr, std::ptr::null(), u32::MAX as u32, 0, cb_ptr);
+        prog.clear_current();
+        if sink.aborted || hr == E_ABORT {
+            return Err(crate::engine::error::bail_cancel());
+        }
+        if let Some(code) = sink.failed {
+            return Err(operation_error(code));
+        }
+        if hr != S_OK {
+            return Err(anyhow!("解压失败：{}", hr_text(hr)));
+        }
+        Ok(Outcome {
+            files: sink.files,
+            bytes: sink.bytes,
+        })
+    }
+}
+
+fn operation_error(code: i32) -> anyhow::Error {
+    match code {
+        // SetOperationResult 的结果码与 7-Zip 的 NArchive::NExtract::NOperationResult 一致
+        1 => anyhow!("不支持的压缩方法"),
+        3 => anyhow!("CRC 校验失败：条目已损坏"),
+        5 => anyhow!("数据提前结束：分卷可能不完整"),
+        9 => anyhow::Error::new(Fail::NeedPassword),
+        _ => anyhow!("解压失败：操作结果码 {code}"),
+    }
+}
+
+unsafe fn read_items(ptr: *mut c_void, vtbl: *const InArchiveVtbl) -> Result<Vec<Entry>> {
+    let mut count = 0u32;
+    let hr = ((*vtbl).get_number_of_items)(ptr, &mut count);
+    if hr != S_OK {
+        bail!("读取条目数失败：{}", hr_text(hr));
+    }
+    let mut out = Vec::with_capacity(count as usize);
+    for i in 0..count {
+        out.push(super::read_entry(ptr, vtbl, i));
+    }
+    Ok(out)
+}
+
+// ---------- ExtractCallback ----------
+
+unsafe fn sink<'a>(this: *mut c_void) -> &'a mut Sink<'a> {
+    &mut *((*(this as *mut ExtractCb)).sink)
+}
+
+unsafe extern "system" fn extract_qi(
+    this: *mut c_void,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> Hresult {
+    if iid.is_null() || out.is_null() {
+        return E_NOINTERFACE;
+    }
+    if *iid == iid_unknown() || *iid == IID_IARCHIVEEXTRACTCALLBACK {
+        cb_add_ref(this);
+        *out = this;
+        S_OK
+    } else {
+        E_NOINTERFACE
+    }
+}
+
+const fn iid_unknown() -> Guid {
+    Guid {
+        d1: 0,
+        d2: 0,
+        d3: 0,
+        d4: [0xC0, 0, 0, 0, 0, 0, 0, 0x46],
+    }
+}
+
+/// 所有回调对象的头部布局相同：vtbl 指针 + 引用计数。
+/// 引用计数只用于满足 COM 协议，对象的实际生命周期由 Rust 侧的栈变量掌握。
+#[repr(C)]
+struct ComHead {
+    _vtbl: *const c_void,
+    refs: u32,
+}
+
+unsafe fn head(this: *mut c_void) -> &'static mut ComHead {
+    &mut *(this as *mut ComHead)
+}
+
+unsafe extern "system" fn cb_add_ref(this: *mut c_void) -> u32 {
+    let h = head(this);
+    h.refs = h.refs.saturating_add(1);
+    h.refs
+}
+
+unsafe extern "system" fn cb_release(this: *mut c_void) -> u32 {
+    let h = head(this);
+    h.refs = h.refs.saturating_sub(1);
+    h.refs
+}
+
+unsafe extern "system" fn set_total(_: *mut c_void, _: u64) -> Hresult {
+    S_OK
+}unsafe extern "system" fn set_completed(this: *mut c_void, done: *const u64) -> Hresult {
+    let s = sink(this);
+    if s.prog.cancelled() {
+        s.aborted = true;
+        return E_ABORT;
+    }
+    if !done.is_null() {
+        let v = *done;
+        if v > s.last {
+            s.prog.add_done(v - s.last);
+            s.last = v;
+        }
+    }
+    S_OK
+}
+
+unsafe extern "system" fn get_stream(
+    this: *mut c_void,
+    index: u32,
+    out: *mut *mut c_void,
+    ask: u32,
+) -> Hresult {
+    let s = sink(this);
+    if !out.is_null() {
+        *out = std::ptr::null_mut();
+    }
+    if s.prog.cancelled() {
+        s.aborted = true;
+        return E_ABORT;
+    }
+    // ask：0 = 解压，1 = 测试，2 = 跳过
+    if ask != 0 {
+        return S_OK;
+    }
+    let Some(item) = s.items.get(index as usize) else {
+        return S_FALSE;
+    };
+    if item.is_dir {
+        return S_OK;
+    }
+    let Some(rel) = safe_rel(Path::new(&item.path.replace('\\', "/"))) else {
+        // 绝对路径或含 `..`：拒绝，防止写到目标目录之外
+        s.failed = Some(-1);
+        return S_OK;
+    };
+    let dest = long_path(s.target.join(&rel));
+    let row = s.prog.push_row(rel.to_string_lossy().to_string(), item.size);
+    s.prog.touch_row(row);
+    s.row = Some((row, dest.clone(), item.size));
+
+    if exists_any(&dest) {
+        match s.conflicts.ask(
+            ConflictReq {
+                path: dest.clone(),
+                compress: false,
+            },
+            s.prog,
+        ) {
+            ConflictAct::Skip => {
+                s.prog.set_row(row, RowState::Skipped, "同名，已跳过");
+                s.row = None;
+                return S_OK;
+            }
+            ConflictAct::Cancel => {
+                s.aborted = true;
+                return E_ABORT;
+            }
+            ConflictAct::Overwrite => {}
+        }
+    }
+    if ensure_parent(&dest).is_err() {
+        s.failed = Some(-2);
+        return S_OK;
+    }
+    let file = match File::create(&dest) {
+        Ok(f) => f,
+        Err(_) => {
+            s.failed = Some(-2);
+            return S_OK;
+        }
+    };
+    s.prog
+        .set_phase(&format!("展开 {}", shorten(&rel.to_string_lossy(), 42)));
+    let st = Box::new(OutStream {
+        vtbl: &OUT_VTBL,
+        refs: 1,
+        file,
+    });
+    if !out.is_null() {
+        *out = Box::into_raw(st) as *mut c_void;
+    }
+    S_OK
+}
+
+unsafe extern "system" fn set_operation_result(this: *mut c_void, result: i32) -> Hresult {
+    let s = sink(this);
+    if let Some((row, dest, size)) = s.row.take() {
+        if result == 0 {
+            s.files += 1;
+            s.bytes += size;
+            s.prog.set_row(row, RowState::Done, "");
+        } else {
+            // 失败时清掉半截文件，避免留下损坏产物
+            let _ = fs::remove_file(&dest);
+            s.failed = Some(result);
+            s.prog.set_row(row, RowState::Failed, "解出失败");
+        }
+    }
+    S_OK
+}
+
+// ---------- OutStream ----------
+
+unsafe extern "system" fn out_qi(
+    this: *mut c_void,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> Hresult {
+    if iid.is_null() || out.is_null() {
+        return E_NOINTERFACE;
+    }
+    let iid_seq = Guid {
+        d1: 0x2317_0F69,
+        d2: 0x40C1,
+        d3: 0x278A,
+        d4: [0, 0, 0, 0x03, 0, 0x02, 0, 0],
+    };
+    if *iid == iid_unknown() || *iid == iid_seq {
+        out_add_ref(this);
+        *out = this;
+        S_OK
+    } else {
+        E_NOINTERFACE
+    }
+}
+
+unsafe extern "system" fn out_add_ref(this: *mut c_void) -> u32 {
+    let s = &mut *(this as *mut OutStream);
+    s.refs = s.refs.saturating_add(1);
+    s.refs
+}
+
+unsafe extern "system" fn out_release(this: *mut c_void) -> u32 {
+    let s = &mut *(this as *mut OutStream);
+    s.refs = s.refs.saturating_sub(1);
+    let left = s.refs;
+    if left == 0 {
+        drop(Box::from_raw(this as *mut OutStream));
+    }
+    left
+}
+
+unsafe extern "system" fn out_write(
+    this: *mut c_void,
+    buf: *const c_void,
+    len: u32,
+    processed: *mut u32,
+) -> Hresult {
+    use std::io::Write;
+    let s = &mut *(this as *mut OutStream);
+    let data = std::slice::from_raw_parts(buf as *const u8, len as usize);
+    match s.file.write(data) {
+        Ok(n) => {
+            if !processed.is_null() {
+                *processed = n as u32;
+            }
+            if n == 0 && len > 0 {
+                E_OUTOFMEMORY
+            } else {
+                S_OK
+            }
+        }
+        Err(_) => E_FAIL,
+    }
+}
+
+// ---------- OpenCallback / OpenVolumeCallback ----------
+
+unsafe extern "system" fn open_qi(
+    this: *mut c_void,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> Hresult {
+    if iid.is_null() || out.is_null() {
+        return E_NOINTERFACE;
+    }
+    if *iid == iid_unknown() || *iid == IID_IARCHIVEOPENCALLBACK {
+        cb_add_ref(this);
+        *out = this;
+        return S_OK;
+    }
+    if *iid == IID_IARCHIVEOPENVOLUMECALLBACK {
+        let vol = (*(this as *mut OpenCb)).volume as *mut c_void;
+        cb_add_ref(vol);
+        *out = vol;
+        return S_OK;
+    }
+    E_NOINTERFACE
+}
+
+unsafe extern "system" fn volume_qi(
+    this: *mut c_void,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> Hresult {
+    if iid.is_null() || out.is_null() {
+        return E_NOINTERFACE;
+    }
+    if *iid == iid_unknown() || *iid == IID_IARCHIVEOPENVOLUMECALLBACK {
+        cb_add_ref(this);
+        *out = this;
+        S_OK
+    } else {
+        E_NOINTERFACE
+    }
+}
+
+/// 7z.dll 跨卷时会拿一个文件名来要下一卷的流。
+unsafe extern "system" fn volume_stream(
+    this: *mut c_void,
+    name: *const u16,
+    out: *mut *mut c_void,
+) -> Hresult {
+    if out.is_null() {
+        return E_FAIL;
+    }
+    *out = std::ptr::null_mut();
+    let cb = &*(this as *const VolumeCb);
+    let want = wide_to_string(name);
+    if want.is_empty() {
+        return S_FALSE;
+    }
+    let candidate = Path::new(&want);
+    let path = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        cb.dir.join(&want)
+    };
+    match File::open(&path) {
+        Ok(f) => {
+            *out = Stream::new(f);
+            S_OK
+        }
+        Err(_) => S_FALSE,
+    }
+}
+
+/// `GetStream` 的 name 是普通的 null 结尾宽字符串，**不是 BSTR**，
+/// 不能用 `bstr_to_string`（那会读指针前 4 字节当作长度，直接越界）。
+unsafe fn wide_to_string(p: *const u16) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    let mut len = 0usize;
+    while *p.add(len) != 0 {
+        len += 1;
+    }
+    String::from_utf16_lossy(std::slice::from_raw_parts(p, len))
+}
+
+// 归档与文件流的生命周期由 `super::open_with` 返回的守卫对象负责。

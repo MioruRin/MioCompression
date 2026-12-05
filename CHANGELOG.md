@@ -11,6 +11,10 @@
   - 用 `GetNumberOfFormats` 枚举全部处理器与扩展名
   - 已接入列条目：`--selftest` 会验证引擎可加载、可打开归档
 - `--selftest` 增加「原生引擎」一节
+- RAR 分卷解压
+  - 走 `7z.dll` 的 `IArchiveOpenVolumeCallback`，跨卷时由官方解码器主动索取下一卷
+  - 支持 `.part1.rar`、`.part01.rar`、`.r00` 三种命名，单卷仍走原有 `unrar` 路径
+  - 加密分卷暂不支持，提示改用 7-Zip 解出
 
 ### 变更
 

@@ -8,14 +8,17 @@
 //! 避免同名 DLL 劫持。找不到时返回 `None`，调用方给出「缺少原生引擎」的提示，
 //! 而不是让程序崩溃或静默降级。
 
+mod extract;
 mod sevenzip;
+
+pub use extract::extract_all;
 
 use std::ffi::c_void;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, Result};
 use windows_sys::Win32::Foundation::{FreeLibrary, SysFreeString, HMODULE};
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 
@@ -181,47 +184,12 @@ fn formats() -> &'static [Handler] {
     })
 }
 
-fn handler_for(path: &Path) -> Option<&'static Handler> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    formats()
-        .iter()
-        .find(|h| h.ext.iter().any(|e| *e == ext))
-}
-
 /// 打开归档并列出全部条目。
 ///
 /// 这一步只读文件头和文件列表，不碰数据块，所以对固实归档也很快。
 pub fn list(path: &Path) -> Result<Vec<Entry>> {
-    let api = api().ok_or_else(|| {
-        anyhow!("缺少原生引擎 7z.dll：请将安装包或便携包里的 7z.dll 放在程序目录下")
-    })?;
-    let handler = handler_for(path).ok_or_else(|| {
-        anyhow!(
-            "原生引擎没有匹配 {} 的处理器",
-            path.extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("(无扩展名)")
-        )
-    })?;
-    let file = File::open(path).with_context(|| format!("打开失败：{}", path.display()))?;
-    let stream = StreamGuard(Stream::new(file));
+    let (arch, _stream, _handler) = unsafe { open_with(path, std::ptr::null_mut())? };
     unsafe {
-        let mut obj: *mut c_void = std::ptr::null_mut();
-        let hr = (api.create_object)(&handler.clsid, &IID_IINARCHIVE, &mut obj);
-        if hr != S_OK || obj.is_null() {
-            bail!("创建 {} 处理器失败：{}", handler.name, hr_text(hr));
-        }
-        let arch = ArchiveGuard::new(obj);
-        let check = 0u64;
-        let hr = ((*arch.vtbl).open)(
-            arch.ptr,
-            stream.0,
-            &check as *const u64,
-            std::ptr::null_mut(),
-        );
-        if hr != S_OK {
-            bail!("打开归档失败：{}（可能不是有效的 {}）", hr_text(hr), handler.name);
-        }
         let mut count = 0u32;
         let hr = ((*arch.vtbl).get_number_of_items)(arch.ptr, &mut count);
         if hr != S_OK {
@@ -233,6 +201,55 @@ pub fn list(path: &Path) -> Result<Vec<Entry>> {
         }
         Ok(out)
     }
+}
+
+/// 依次尝试各个处理器打开归档，扩展名匹配的排前面。
+///
+/// RAR4 与 RAR5 是 7-Zip 里两个独立处理器，扩展名都是 `rar`；
+/// 只按扩展名取第一个，用 RAR4 处理器打开 RAR5 文件会直接返回 `S_FALSE`。
+/// 这里退化为「挨个试」，成功的那个才是真正的处理器。
+pub(super) unsafe fn open_with(
+    path: &Path,
+    open_cb: *mut c_void,
+) -> Result<(ArchiveGuard, StreamGuard, &'static Handler)> {
+    let api = api().ok_or_else(|| {
+        anyhow!("缺少原生引擎 7z.dll：请将安装包或便携包里的 7z.dll 放在程序目录下")
+    })?;
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mut order: Vec<&'static Handler> = formats().iter().collect();
+    order.sort_by_key(|h| u8::from(!h.ext.iter().any(|e| *e == ext)));
+
+    let mut last = String::from("没有可用的处理器");
+    for h in order {
+        let file = match File::open(path) {
+            Ok(f) => f,
+            Err(e) => {
+                return Err(anyhow::Error::new(e)
+                    .context(format!("打开失败：{}", path.display())))
+            }
+        };
+        let stream = StreamGuard(Stream::new(file));
+        let mut obj: *mut c_void = std::ptr::null_mut();
+        let hr = (api.create_object)(&h.clsid, &IID_IINARCHIVE, &mut obj);
+        if hr != S_OK || obj.is_null() {
+            last = hr_text(hr);
+            continue;
+        }
+        let arch = ArchiveGuard::new(obj);
+        // 签名搜索窗口：7-Zip 官方客户端示例用 8 MiB。
+        // 传 0 会让自解压包、带注释的 RAR 等「头部有偏移」的归档直接打不开。
+        let check = 1u64 << 23;
+        let hr = ((*arch.vtbl).open)(arch.ptr, stream.0, &check as *const u64, open_cb);
+        if hr == S_OK {
+            return Ok((arch, stream, h));
+        }
+        last = hr_text(hr);
+    }
+    bail!("原生引擎打不开这个归档（最后一次错误：{last}）")
 }
 
 unsafe fn read_entry(ptr: *mut c_void, vtbl: *const InArchiveVtbl, index: u32) -> Entry {
@@ -262,7 +279,7 @@ unsafe fn read_entry(ptr: *mut c_void, vtbl: *const InArchiveVtbl, index: u32) -
 }
 
 /// 归档对象的关闭与释放顺序固定：先 `Close`，再 `Release`。
-struct ArchiveGuard {
+pub(super) struct ArchiveGuard {
     ptr: *mut c_void,
     vtbl: *const InArchiveVtbl,
 }
@@ -284,7 +301,7 @@ impl Drop for ArchiveGuard {
 }
 
 /// 文件流的引用计数由 7z.dll 与我们一起持有，退出时必须显式释放一次。
-struct StreamGuard(*mut c_void);
+pub(super) struct StreamGuard(*mut c_void);
 
 impl Drop for StreamGuard {
     fn drop(&mut self) {
@@ -357,6 +374,40 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert!(items[0].path.ends_with("a.txt"));
         assert_eq!(items[0].size, 5);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&src);
+    }
+
+    /// RAR4 与 RAR5 是两个处理器、扩展名都是 rar，只试第一个会打不开另一种。
+    #[test]
+    fn lists_rar5_despite_shared_extension() {
+        if !available() {
+            eprintln!("跳过：没找到 7z.dll");
+            return;
+        }
+        let rar = Path::new("C:\\Program Files\\WinRAR\\Rar.exe");
+        if !rar.is_file() {
+            eprintln!("跳过：没找到 Rar.exe");
+            return;
+        }
+        let dir = std::env::temp_dir().join("mio-native-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("r.txt");
+        std::fs::write(&src, b"rar").unwrap();
+        let path = dir.join("sample.rar");
+        let _ = std::fs::remove_file(&path);
+        let out = std::process::Command::new(rar)
+            .current_dir(&dir)
+            .args(["a", "-idq", "-m0", "sample.rar", "r.txt"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "创建 RAR 失败：{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        let items = list(&path).unwrap();
+        assert!(items.iter().any(|e| e.path.ends_with("r.txt")));
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(&src);
     }

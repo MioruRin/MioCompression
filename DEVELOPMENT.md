@@ -174,6 +174,11 @@ engine/
 
 `7z.dll` 随安装版和便携包分发，放在 exe 同目录；许可证文本放 `licenses/LICENSE-7-Zip.txt`。7-Zip 是 LGPL-2.1 并带 unRAR 限制条款，动态加载、保留可替换的 dll 文件即满足要求，不修改其源码。
 
+**分卷 RAR 的两个前提**
+
+- `IArchiveOpenVolumeCallback::GetProperty(kpidName)` 必须返回首卷文件名。返回空值不会立刻报错，但跨卷时 7-Zip 直接报数据错误，而且根本不会调用 `GetStream`，看上去像是「解码器不认分卷」。
+- `GetStream` 的 name 是普通的 null 结尾宽字符串，不是 BSTR。按 BSTR 的方式读指针前 4 字节当长度会越界，表现为进程直接崩在解压线程里。
+
 **调试提示**
 
 COM 调用失败只会返回 `E_FAIL` 之类的 HRESULT，没有堆栈。`hr_text` 输出十六进制码，对照 7-Zip 源码的常量排查；先确认 `available()` 为真，再看 `handlers()` 里有没有目标扩展名，最后才看 `Open` 是否返回 `S_OK`。
@@ -499,5 +504,6 @@ cargo run --offline --features shot
 - 7z 和 RAR 只能解压。加密 ZIP 的 AES 由 `zip` crate 处理，不做其它加密包。
 - 预览只解码 PNG 和 JPEG，GIF、WebP 交给系统缩略图或者显示元信息。
 - 检查更新只比版本号，不下载安装包，打开 Release 页由用户自己决定。
-- 0.2.0 引入 `7z.dll`，当前只接了加载、格式探测与列条目；7z 创建、RAR 分卷、ISO / CAB / LZH / ZPAQ 解压、分卷读写都在后续批次接入，在此之前这些格式仍按旧行为处理。
+- 0.2.0 引入 `7z.dll`，已接入加载、格式探测、列条目与 RAR 分卷解压；7z 创建、ISO / CAB / LZH / ZPAQ 解压、分卷读写仍在后续批次，未接入前这些格式按旧行为处理。
+- RAR 分卷解压依赖 `7z.dll` 的 `IArchiveOpenVolumeCallback`；加密分卷尚未接 `ICryptoGetTextPassword`，会提示改用 7-Zip 解出。单卷加密 RAR 仍由 `unrar` 处理。
 - 不提供裸 exe：程序依赖同目录的 `7z.dll`，只拿走一个 exe 会提示缺少引擎。
