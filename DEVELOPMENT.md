@@ -179,6 +179,10 @@ engine/
 - `IArchiveOpenVolumeCallback::GetProperty(kpidName)` 必须返回首卷文件名。返回空值不会立刻报错，但跨卷时 7-Zip 直接报数据错误，而且根本不会调用 `GetStream`，看上去像是「解码器不认分卷」。
 - `GetStream` 的 name 是普通的 null 结尾宽字符串，不是 BSTR。按 BSTR 的方式读指针前 4 字节当长度会越界，表现为进程直接崩在解压线程里。
 
+**密码提示**
+
+解压前先读条目的 `kpidEncrypted`：有加密条目且没给密码时直接返回 `Fail::NeedPassword`，界面据此弹密码框；带了密码仍然失败（结果码 9）则返回 `Fail::WrongPassword`，弹框会提示「密码不对」。这样 7-Zip 那个模糊的「数据错误」不会直接冒到界面上。
+
 **调试提示**
 
 COM 调用失败只会返回 `E_FAIL` 之类的 HRESULT，没有堆栈。`hr_text` 输出十六进制码，对照 7-Zip 源码的常量排查；先确认 `available()` 为真，再看 `handlers()` 里有没有目标扩展名，最后才看 `Open` 是否返回 `S_OK`。

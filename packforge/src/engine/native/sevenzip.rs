@@ -135,6 +135,8 @@ pub const HP_EXTENSION: u32 = 2;
 pub const KPID_PATH: u32 = 3;
 pub const KPID_IS_DIR: u32 = 6;
 pub const KPID_SIZE: u32 = 7;
+/// 条目是否加密。用来在解压前判断「该不该先弹密码框」。
+pub const KPID_ENCRYPTED: u32 = 15;
 
 pub type CreateObjectFn =
     unsafe extern "system" fn(*const Guid, *const Guid, *mut *mut c_void) -> Hresult;

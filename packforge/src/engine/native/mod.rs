@@ -54,6 +54,7 @@ pub struct Entry {
     pub path: String,
     pub is_dir: bool,
     pub size: u64,
+    pub encrypted: bool,
 }
 
 /// 引擎是否可用。界面和命令行用它决定提示文案。
@@ -275,7 +276,16 @@ unsafe fn read_entry(ptr: *mut c_void, vtbl: *const InArchiveVtbl, index: u32) -
         0
     };
 
-    Entry { path, is_dir, size }
+    let mut e = PropVariant::zeroed();
+    let encrypted =
+        get(ptr, index, KPID_ENCRYPTED, &mut e) == S_OK && e.vt == VT_BOOL && e.bool_val();
+
+    Entry {
+        path,
+        is_dir,
+        size,
+        encrypted,
+    }
 }
 
 /// 归档对象的关闭与释放顺序固定：先 `Close`，再 `Release`。

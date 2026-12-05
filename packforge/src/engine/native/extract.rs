@@ -298,6 +298,13 @@ pub fn extract_all(
         let target = target_for(out_dir, &layout, src);
         *out_dest = top_dir(out_dir, &layout, &target);
 
+        let has_password = password.map(|p| !p.is_empty()).unwrap_or(false);
+        if !has_password && items.iter().any(|e| e.encrypted && !e.is_dir) {
+            // 提前拦下：让界面直接弹密码框，而不是等 7-Zip 报一个模糊的数据错误。
+            // 这一步只读条目属性，不会写任何文件。
+            return Err(anyhow::Error::new(Fail::NeedPassword));
+        }
+
         // 目录条目 7-Zip 不会回调，提前建好
         for e in &items {
             if e.is_dir {
@@ -337,7 +344,7 @@ pub fn extract_all(
             return Err(crate::engine::error::bail_cancel());
         }
         if let Some(code) = sink.failed {
-            return Err(operation_error(code));
+            return Err(operation_error(code, has_password));
         }
         if hr != S_OK {
             return Err(anyhow!("解压失败：{}", hr_text(hr)));
@@ -349,12 +356,15 @@ pub fn extract_all(
     }
 }
 
-fn operation_error(code: i32) -> anyhow::Error {
+fn operation_error(code: i32, has_password: bool) -> anyhow::Error {
     match code {
         // SetOperationResult 的结果码与 7-Zip 的 NArchive::NExtract::NOperationResult 一致
         1 => anyhow!("不支持的压缩方法"),
+        2 => anyhow!("数据错误：条目已损坏，或密码不正确"),
         3 => anyhow!("CRC 校验失败：条目已损坏"),
         5 => anyhow!("数据提前结束：分卷可能不完整"),
+        // 带密码还失败，说明密码不对；没带密码则是需要输入
+        9 if has_password => anyhow::Error::new(Fail::WrongPassword),
         9 => anyhow::Error::new(Fail::NeedPassword),
         _ => anyhow!("解压失败：操作结果码 {code}"),
     }

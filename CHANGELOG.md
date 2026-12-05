@@ -15,6 +15,7 @@
   - 走 `7z.dll` 的 `IArchiveOpenVolumeCallback`，跨卷时由官方解码器主动索取下一卷
   - 支持 `.part1.rar`、`.part01.rar`、`.r00` 三种命名，单卷仍走原有 `unrar` 路径
   - 加密分卷（`-p` 与 `-hp`）通过 `ICryptoGetTextPassword` 取密码
+  - 无密码时先读 `kpidEncrypted` 预检，直接返回 `NeedPassword` 让界面弹框；密码错误返回 `WrongPassword`
 
 ### 变更
 
