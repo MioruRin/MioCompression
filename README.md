@@ -98,6 +98,8 @@
 
 ## 给开发者
 
+> 架构、模块地图、线程模型、构建打包与全部踩坑清单见 **[DEVELOPMENT.md](DEVELOPMENT.md)**（本文件的目录树停留在模块拆分之前）。
+
 ### 环境
 - Rust 稳定版（rustup）、Windows SDK（提供 `rc.exe` 用于 exe 图标）
 - 字体运行时从 `%WINDIR%\Fonts` 读取，不随包分发
