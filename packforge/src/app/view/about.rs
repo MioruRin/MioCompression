@@ -63,12 +63,12 @@ pub(super) fn about(app: &mut App, sk: &mut Sk) -> f32 {
     let busy = matches!(app.ui.update, crate::update::State::Checking);
     let label = if busy { "检查中…" } else { "检查更新" };
     let w1 = sk.btn_w(label, false, Btn::Ghost);
-    let b1 = sk.button(sk.rect(PAD_X, bcy - 16.0, w1, 32.0), label, None, Btn::Ghost);
-    if b1.clicked() && !busy {
+    let r_check = sk.button(sk.rect(PAD_X, bcy - 16.0, w1, 32.0), label, None, Btn::Ghost);
+    if r_check.clicked() && !busy {
         app.start_update(sk.ui.ctx());
     }
     if busy {
-        b1.on_hover_text("正在向 GitHub 询问最新版本…");
+        r_check.on_hover_text("正在向 GitHub 询问最新版本…");
     }
     let w2 = sk.btn_w("打开仓库", false, Btn::Ghost);
     let bx2 = PAD_X + w1 + 8.0;
