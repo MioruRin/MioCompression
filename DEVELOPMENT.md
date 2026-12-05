@@ -390,19 +390,22 @@ App::poll_job 每帧 try_recv，完成后切任务窗口到结果页
 - **开关与离线**：偏好 `update_check`（默认开）。关掉后**除手动点击外没有任何网络行为**，
   段标题右侧的备注会同步改成「已关闭自动检查 · 仅手动点击时联网」，用户能一眼确认状态。
 - 走系统 **WinHTTP**（`Win32_Networking_WinHttp`），不用 HTTP crate：离线依赖里没有 TLS 栈，
-  而 WinHTTP 自带 https、系统代理与证书链。请求必须带 `User-Agent`，否则 GitHub 直接 403。
-- 接口：`https://api.github.com/repos/MioruRin/MioCompression/releases/latest`，
-  手工取 `tag_name` 与 `html_url`（不引 serde）。
-- **403 不是本地故障**：GitHub 对未认证请求按**出口 IP** 限流（每小时 60 次），
-  家里 / 公司共用出口时可能被别人用光，表现为「刚打开就提示限流」。文案里写明次数，
-  让用户知道等一会儿或直接点「打开仓库」看 Release，而不是怀疑软件坏了。
+  而 WinHTTP 自带 https、系统代理与证书链。请求必须带 `User-Agent`，否则 GitHub 会拒绝。
+- **接口用网页端点，不用 API**：`GET https://github.com/MioruRin/MioCompression/releases/latest`，
+  关掉自动重定向（`WINHTTP_OPTION_REDIRECT_POLICY_NEVER`），从 302 的 `Location`
+  （`.../releases/tag/v0.2.0`）里取 tag；没有 `/tag/` 说明仓库还没发过版。
+  `Location` 是相对路径时补 `https://github.com` 前缀。
+- 为什么不用 `api.github.com`：未认证请求按**出口 IP** 限流（每小时 60 次），
+  家里 / 公司共用出口很容易被别人用光，用户看到的就是 403「限流」——明明有网却查不了。
+  网页端点只回一个 302，不消耗 API 配额，也省掉了 JSON 解析。API 版是历史实现，
+  出问题时的排查方式见 §11「网络」。
 - 版本比较只看前三段数字（`v0.2.0-beta` 也算有新东西），解析不出数字就当「已最新」，
   免得界面永远提示升级。
 - 状态机：`Idle → Checking → Latest / Newer{tag,url} / Failed(msg)`，`Checking` 期间按钮禁用。
 - 线程模型同 `app/integrate.rs`：起工作线程 + 结果通道，`App::poll_update` 每帧收；
   通道断开（线程 panic）要落到 `Failed`，不能让按钮永远停在「检查中」。
-- `cargo test --bins live_api -- --ignored` 会真的连一次接口：403（被限流）/ 404（没发过版）
-  都算通，用来区分「网络问题」和「解析问题」。
+- `cargo test --bins live_api -- --ignored` 会真的连一次接口：拿到 tag 或「仓库还没有发布版本」
+  都算通，用来区分「网络问题」和「解析问题」；正常情况约 1 秒内返回。
 
 ---
 
@@ -525,8 +528,11 @@ cargo run --offline --features shot
 
 ### 网络
 
-- GitHub 接口必须带 `User-Agent`；未认证 60 次/小时，超了是 403（界面会提示被限流）。
-- 仓库还没发 Release 时是 404，属于正常状态，不要当解析失败。
+- GitHub 的未认证 **API** 按出口 IP 限流（60 次/小时），超了就是 403——这不是本机故障，
+  共用出口（公司 / 校园 / 运营商 NAT）尤其容易撞上。所以检查更新改走网页
+  `/releases/latest` 的 302，不消耗 API 配额；若以后要加 API 调用，记得先想清楚配额。
+- 网页端点要求带 `User-Agent`，没有 UA 会被拒（API 与网页都一样）。
+- 仓库还没发 Release 时会 302 到 `/releases` 或 404，属于正常状态，不要当解析失败。
 
 ---
 
