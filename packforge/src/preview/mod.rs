@@ -191,7 +191,16 @@ pub fn load_stream(path: PathBuf, _password: Option<String>, tx: Sender<LoadMsg>
         let _ = tx.send(LoadMsg::Failed("这是一个文件夹，不是归档".into()));
         return;
     }
-    let det = match archive::sniff(&path) {
+    // `.001` 分卷先合并到临时文件；guard 要活到流式读取结束
+    let joined = match archive::join_volumes(&path, None) {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = tx.send(LoadMsg::Failed(format!("打不开：{e}")));
+            return;
+        }
+    };
+    let path = joined.as_ref().map(|j| j.path()).unwrap_or(path.as_path());
+    let det = match archive::sniff(path) {
         Ok(d) => d,
         Err(e) => {
             let _ = tx.send(LoadMsg::Failed(format!("打不开：{e}")));
@@ -199,11 +208,11 @@ pub fn load_stream(path: PathBuf, _password: Option<String>, tx: Sender<LoadMsg>
         }
     };
     match det.container {
-        Container::Csa => list::csa_stream(&path, &tx),
-        Container::Zip => list::zip_stream(&path, &tx),
-        Container::Rar => list::rar_stream(&path, &tx),
-        Container::SevenZ => list::sevenz_stream(&path, &tx),
-        Container::Stream => list::stream_msg(&path, det.algo, det.is_tar, &tx),
+        Container::Csa => list::csa_stream(path, &tx),
+        Container::Zip => list::zip_stream(path, &tx),
+        Container::Rar => list::rar_stream(path, &tx),
+        Container::SevenZ => list::sevenz_stream(path, &tx),
+        Container::Stream => list::stream_msg(path, det.algo, det.is_tar, &tx),
         Container::Unknown => {
             let _ = tx.send(LoadMsg::Failed("无法识别的归档格式".into()));
         }
@@ -246,7 +255,15 @@ pub fn load_dir(path: PathBuf, dir: String, offset: usize, tx: Sender<DirMsg>) {
         let _ = tx.send(DirMsg::Failed("这是一个文件夹，不是归档".into()));
         return;
     }
-    let det = match archive::sniff(&path) {
+    let joined = match archive::join_volumes(&path, None) {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = tx.send(DirMsg::Failed(format!("打不开：{e}")));
+            return;
+        }
+    };
+    let path = joined.as_ref().map(|j| j.path()).unwrap_or(path.as_path());
+    let det = match archive::sniff(path) {
         Ok(d) => d,
         Err(e) => {
             let _ = tx.send(DirMsg::Failed(format!("打不开：{e}")));
@@ -254,12 +271,12 @@ pub fn load_dir(path: PathBuf, dir: String, offset: usize, tx: Sender<DirMsg>) {
         }
     };
     match det.container {
-        Container::Zip => list::zip_dir(&path, &dir, offset, &tx),
-        Container::Rar => list::rar_dir(&path, &dir, offset, &tx),
-        Container::SevenZ => list::sevenz_dir(&path, &dir, offset, &tx),
+        Container::Zip => list::zip_dir(path, &dir, offset, &tx),
+        Container::Rar => list::rar_dir(path, &dir, offset, &tx),
+        Container::SevenZ => list::sevenz_dir(path, &dir, offset, &tx),
         // 没有逐文件目录的容器：直接给说明，不走分页
         Container::Csa | Container::Stream | Container::Unknown => {
-            let msg = match load(&path) {
+            let msg = match load(path) {
                 Preview::Info { lines, note } => DirMsg::Info { lines, note },
                 Preview::Failed(e) => DirMsg::Failed(e),
                 Preview::List { files, bytes, .. } => DirMsg::Page {

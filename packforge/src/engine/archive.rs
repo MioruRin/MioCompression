@@ -164,8 +164,116 @@ pub fn base_stem(path: &Path) -> String {
     }
 }
 
-pub fn unique_path(p: PathBuf) -> PathBuf {
-    if !p.exists() {
+/// `.7z.001` / `.001` 这类字节切分分卷合并后的临时文件。
+///
+/// Drop 时连同临时目录一起删掉，调用方只需要把结果活到解压/列目录结束。
+pub struct VolumeJoin {
+    dir: PathBuf,
+    path: PathBuf,
+}
+
+impl VolumeJoin {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for VolumeJoin {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// 判断是不是 `name.001` / `name.002` 形式的分卷，并按序收集现有卷。
+fn split_parts(path: &Path) -> Option<Vec<PathBuf>> {
+    let name = path.file_name()?.to_str()?;
+    let (stem, ext) = name.rsplit_once('.')?;
+    if stem.is_empty() || ext.len() != 3 || !ext.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let dir = path.parent()?;
+    let mut parts = Vec::new();
+    for i in 1u32..=9999 {
+        let p = dir.join(format!("{stem}.{i:03}"));
+        if p.is_file() {
+            parts.push(p);
+        } else {
+            break;
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts)
+    }
+}
+
+/// 把 `.001` / `.002`… 按字节顺序拼回一个临时文件；不是分卷时返回 `None`。
+///
+/// 7-Zip 的分卷就是归档字节流的顺序切分，拼回去就是一个完整归档，
+/// 之后的 7z / ZIP 解析与普通文件完全一致。临时文件保留原基础名（`vol.7z`），
+/// 这样解压后的顶层目录名不会变成临时文件名。
+pub fn join_volumes(path: &Path, prog: Option<&Progress>) -> Result<Option<VolumeJoin>> {
+    let Some(parts) = split_parts(path) else {
+        return Ok(None);
+    };
+    let first_name = parts[0]
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let stem = first_name.strip_suffix(".001").unwrap_or(&first_name);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!(
+        "miocompression-join-{}-{stamp}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir)?;
+    let joined = VolumeJoin {
+        path: dir.join(stem),
+        dir,
+    };
+
+    let total: u64 = parts
+        .iter()
+        .filter_map(|p| fs::metadata(p).ok())
+        .map(|m| m.len())
+        .sum();
+    if let Some(p) = prog {
+        p.set_total_floor(p.done() + total);
+        p.set_phase("合并分卷…");
+    }
+    let mut w = BufWriter::with_capacity(1 << 20, File::create(joined.path())?);
+    let mut buf = vec![0u8; 1 << 20];
+    for part in &parts {
+        if let Some(p) = prog {
+            check(p)?;
+        }
+        let mut r = BufReader::with_capacity(1 << 20, File::open(part)?);
+        loop {
+            if let Some(p) = prog {
+                check(p)?;
+            }
+            let n = r.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            w.write_all(&buf[..n])?;
+            if let Some(p) = prog {
+                p.add_done(n as u64);
+            }
+        }
+    }
+    w.flush()?;
+    if let Some(p) = prog {
+        p.clear_current();
+    }
+    Ok(Some(joined))
+}
+
+pub fn unique_path(p: PathBuf) -> PathBuf {    if !p.exists() {
         return p;
     }
     let stem = p
@@ -572,6 +680,9 @@ pub fn extract_entries(
     conflicts: &Conflicts,
 ) -> Result<Outcome> {
     fs::create_dir_all(dest)?;
+    // 分卷先合并，预览窗口的「解压选中项」也能直接用 `.001`
+    let joined = join_volumes(path, Some(prog))?;
+    let path = joined.as_ref().map(|j| j.path()).unwrap_or(path);
     let det = sniff(path)?;
     let want: std::collections::HashSet<String> =
         names.iter().map(|n| n.replace('\\', "/")).collect();
@@ -771,6 +882,9 @@ pub fn extract(
     top: &mut PathBuf,
 ) -> Result<Outcome> {
     fs::create_dir_all(out_dir)?;
+    // `.7z.001` / `.001` 分卷先拼成临时完整文件，后面走普通归档路径
+    let joined = join_volumes(path, Some(prog))?;
+    let path = joined.as_ref().map(|j| j.path()).unwrap_or(path);
     let det = sniff(path)?;
     if det.container == Container::Unknown {
         return Err(anyhow::anyhow!("无法识别的归档格式：{}", path.display()));
@@ -1183,6 +1297,76 @@ mod entry_tests {
         assert_eq!(fs::read(root.join("out/a/03.jpg")).unwrap(), b"AAA");
         assert_eq!(fs::read(root.join("out/b/03.jpg")).unwrap(), b"BBB");
         assert!(!root.join("out/skip.txt").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// `.7z.001` 分卷：先合并再走普通解压，内容和单文件一致；预览也能列目录。
+    #[test]
+    fn extracts_split_7z_from_first_volume() {
+        if !crate::engine::native::available() {
+            eprintln!("跳过：没找到 7z.dll");
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("mio-vol-extract-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let src = root.join("payload.bin");
+        let data = vec![5u8; 200_000];
+        fs::write(&src, &data).unwrap();
+
+        let single = root.join("vol.7z");
+        crate::engine::native::create_7z(
+            &[src],
+            &single,
+            0,
+            2,
+            None,
+            &Progress::new(),
+        )
+        .unwrap();
+        let first = root.join("vol.7z.001");
+        split_volumes(&single, &first, 64 * 1024, &Progress::new()).unwrap();
+        assert!(root.join("vol.7z.002").is_file(), "没有切出第二卷");
+
+        // 预览：分卷也应能列出条目
+        match crate::preview::load(&first) {
+            crate::preview::Preview::List { files, .. } => assert!(files >= 1),
+            crate::preview::Preview::Failed(e) => panic!("预览分卷失败：{e}"),
+            crate::preview::Preview::Info { .. } => panic!("预览分卷没有目录"),
+        }
+
+        let out = root.join("out");
+        fs::create_dir_all(&out).unwrap();
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+        let conflicts = Conflicts::with_policy(ConflictAct::Skip);
+        let mut top = PathBuf::new();
+        let res = extract(
+            &pool,
+            &first,
+            &out,
+            &Progress::new(),
+            None,
+            &conflicts,
+            &mut top,
+        )
+        .unwrap();
+        assert!(res.files >= 1);
+
+        fn find(dir: &Path) -> Option<PathBuf> {
+            for e in fs::read_dir(dir).ok()?.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if let Some(f) = find(&p) {
+                        return Some(f);
+                    }
+                } else if p.file_name().map(|n| n == "payload.bin").unwrap_or(false) {
+                    return Some(p);
+                }
+            }
+            None
+        }
+        let got = find(&out).expect("解压后没找到 payload.bin");
+        assert_eq!(fs::read(got).unwrap(), data);
         let _ = fs::remove_dir_all(&root);
     }
 }

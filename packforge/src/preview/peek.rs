@@ -191,6 +191,9 @@ fn entry_file(dir: &Path, name: &str) -> Option<std::path::PathBuf> {
 // ---------------------------------------------------------------------------
 
 fn read_entry(path: &Path, item: &Item, password: Option<&str>, cap: u64) -> Option<Vec<u8>> {
+    // 分卷：双击预览时临时合并；guard 活到本次读取结束
+    let joined = archive::join_volumes(path, None).ok().flatten();
+    let path = joined.as_ref().map(|j| j.path()).unwrap_or(path);
     let det = archive::sniff(path).ok()?;
     match det.container {
         Container::Zip => zip_bytes(path, item.index, password, cap),
