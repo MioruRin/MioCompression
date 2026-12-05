@@ -1,0 +1,1523 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>MioCompression · 界面重构预览</title>
+<style>
+/* ===== 基础变量 ===== */
+:root{
+  --bg:#0e1116; --surface:#141a22; --card:#171e27; --card2:#1b232e; --border:#2a3442;
+  --text:#e6edf7; --text2:#a8b6c9; --text3:#6f7f95;
+  --accent:#4c9aff; --accent2:#2f6fd0; --ok:#3ddc84; --warn:#f5b942; --err:#ff6b6b;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{
+  background:#080b10;
+  background-image:
+    radial-gradient(1100px 620px at 50% -8%, rgba(76,154,255,.10), transparent 68%),
+    radial-gradient(880px 520px at 92% 102%, rgba(61,220,132,.05), transparent 70%);
+  color:var(--text);
+  font-family:"MiSans","Microsoft YaHei UI","Segoe UI",sans-serif;
+  font-size:13px; line-height:1.5;
+  padding:34px 0 90px;
+  -webkit-font-smoothing:antialiased;
+}
+.mono{font-family:"Cascadia Mono","JetBrains Mono",monospace;font-variant-numeric:tabular-nums}
+svg.i{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+svg.i.sm{width:12px;height:12px}
+.wrap{width:1180px;margin:0 auto}
+
+/* ===== 页面顶部 ===== */
+.page-top{display:flex;flex-direction:column;gap:16px;margin-bottom:30px}
+.brand{display:flex;align-items:center;gap:11px}
+.blogo{width:26px;height:26px;border-radius:8px;background:linear-gradient(160deg,#4c9aff,#2f6fd0);
+  display:grid;place-items:center;color:#07121e;box-shadow:0 0 0 1px rgba(255,255,255,.1) inset,0 6px 18px rgba(47,111,208,.35)}
+.brand h1{font-size:16.5px;font-weight:600;margin:0;letter-spacing:.2px}
+.brand .meta{color:var(--text3);font-size:12px;margin-left:2px}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{height:30px;padding:0 15px;border-radius:999px;border:1px solid var(--border);background:var(--card);
+  color:var(--text2);font-size:12.5px;font-family:inherit;cursor:pointer;transition:.16s;display:inline-flex;align-items:center;gap:7px}
+.chip:hover{background:var(--card2);color:var(--text);border-color:#3a4a5e}
+.chip.on{background:rgba(76,154,255,.14);border-color:rgba(76,154,255,.55);color:#cfe2ff;box-shadow:0 0 0 3px rgba(76,154,255,.07)}
+.chip i{font-style:normal;color:var(--text3);font-size:11px}
+.chip.on i{color:#8fbfff}
+
+/* ===== 每个窗口的说明头 ===== */
+.mock{margin-bottom:46px}
+.mock.hide{display:none}
+.mhead{display:flex;align-items:flex-start;gap:12px;margin-bottom:13px;width:1180px}
+.mnum{font-family:"Cascadia Mono","JetBrains Mono",monospace;font-size:11.5px;font-weight:600;color:#8fbfff;
+  border:1px solid rgba(76,154,255,.32);background:rgba(76,154,255,.08);padding:4px 8px;border-radius:7px;margin-top:2px;letter-spacing:.4px}
+.mhead h2{font-size:15px;font-weight:600;margin:0 0 5px;letter-spacing:.2px}
+.mhead p{margin:0;color:var(--text3);font-size:12.5px;line-height:1.75;max-width:980px}
+
+/* ===== 窗口外壳 ===== */
+.win{width:1180px;height:760px;background:var(--bg);border:1px solid var(--border);border-radius:18px;
+  box-shadow:0 26px 70px rgba(0,0,0,.6),0 1px 0 rgba(255,255,255,.035) inset;
+  display:flex;flex-direction:column;overflow:hidden;position:relative}
+.win.sm{width:560px;height:380px}
+
+/* 标题栏 */
+.tb{height:44px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;
+  padding:0 10px 0 12px;border-bottom:1px solid rgba(42,52,66,.75);background:linear-gradient(180deg,#131a22,#10161d)}
+.tb-l{display:flex;align-items:center;gap:9px;min-width:0}
+.tlogo{width:20px;height:20px;border-radius:6px;background:linear-gradient(160deg,#4c9aff,#2f6fd0);
+  display:grid;place-items:center;color:#07121e;box-shadow:0 0 0 1px rgba(255,255,255,.1) inset}
+.appname{font-size:12.5px;font-weight:600;letter-spacing:.2px;white-space:nowrap}
+.tb-sub{font-size:11.5px;color:var(--text3);margin-left:2px}
+.tb-r{display:flex;align-items:center;gap:2px}
+.wbtn{width:28px;height:24px;display:grid;place-items:center;border-radius:6px;color:var(--text3);
+  background:transparent;border:0;cursor:pointer;transition:.14s}
+.wbtn:hover{background:#222c38;color:var(--text)}
+.wbtn.close:hover{background:#e0484a;color:#fff}
+
+/* 标签栏 */
+.tabs{height:48px;flex-shrink:0;display:flex;align-items:center;gap:4px;padding:0 16px;
+  border-bottom:1px solid var(--border);background:var(--surface)}
+.tab{padding:7px 14px;border-radius:8px;color:var(--text2);font-size:12.5px;cursor:pointer;transition:.15s}
+.tab:hover{background:#1a222c;color:var(--text)}
+.tab.on{background:rgba(76,154,255,.13);color:#cfe2ff;box-shadow:0 0 0 1px rgba(76,154,255,.28) inset}
+.tabs-r{margin-left:auto;display:flex;align-items:center;gap:7px;color:var(--text3);font-size:11.5px}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 7px rgba(61,220,132,.75)}
+.dot.amber{background:var(--warn);box-shadow:0 0 7px rgba(245,185,66,.7)}
+
+/* 内容区（1000px 居中） */
+.pane{flex:1;min-height:0;padding:16px 90px 0;display:flex;flex-direction:column;overflow:hidden}
+.ph{margin-bottom:12px;flex-shrink:0}
+.ph h1{font-size:20px;font-weight:600;margin:0 0 3px;letter-spacing:.3px}
+.ph p{margin:0;color:var(--text3);font-size:12px}
+
+/* 格式卡 */
+.fmts{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;flex-shrink:0}
+.fmt{position:relative;border:1px solid var(--border);background:var(--card);border-radius:12px;padding:9px 11px;cursor:pointer;transition:.15s}
+.fmt:hover{border-color:#3a4a5e;background:var(--card2)}
+.fmt b{display:block;font-size:12.5px;font-weight:600}
+.fmt span{display:block;color:var(--text3);font-size:11px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fmt.on{border-color:rgba(76,154,255,.65);background:rgba(76,154,255,.09);box-shadow:0 0 0 3px rgba(76,154,255,.07)}
+.fmt.on b{color:#dbeaff}
+.fmt .tick{position:absolute;right:8px;top:8px;width:14px;height:14px;border-radius:50%;background:var(--accent);
+  display:grid;place-items:center;color:#07121e;margin:0}
+.fmt.compact{padding:7px 10px}
+.fmt.compact span{margin-top:1px}
+
+/* 两栏 */
+.cols{flex:1;min-height:0;display:grid;grid-template-columns:600px 360px;gap:20px;margin:14px 0}
+.cols.even{grid-template-columns:1fr 380px}
+.col{display:flex;flex-direction:column;gap:10px;min-height:0;overflow:hidden}
+
+/* 卡片 */
+.card{background:var(--card);border:1px solid var(--border);border-radius:14px;overflow:hidden;
+  display:flex;flex-direction:column;min-height:0;box-shadow:0 1px 0 rgba(255,255,255,.02) inset}
+.card-h{height:40px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:0 12px;font-size:12.5px;font-weight:600}
+.card-b{padding:0 12px 12px;display:flex;flex-direction:column;gap:9px}
+
+/* 折叠卡 */
+.coll{background:var(--card);border:1px solid var(--border);border-radius:14px;overflow:hidden;flex-shrink:0}
+.coll-h{height:40px;display:flex;align-items:center;gap:8px;padding:0 12px;cursor:pointer;user-select:none;transition:.15s}
+.coll-h:hover{background:#1a222c}
+.coll-h .t{font-size:12.5px;font-weight:600;white-space:nowrap}
+.coll-h .sub{font-size:11px;color:var(--text3);margin-left:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sumchip{margin-left:auto;font-size:11px;color:var(--text2);background:#1e2836;border:1px solid var(--border);
+  padding:2px 9px;border-radius:999px;white-space:nowrap;font-family:"Cascadia Mono","JetBrains Mono",monospace}
+.chev{margin-left:8px;color:var(--text3);display:grid;place-items:center;transition:transform .18s}
+.coll.open .sumchip{display:none}
+.coll.open .chev{margin-left:auto;transform:rotate(180deg)}
+.coll-b{display:none;padding:0 12px 12px}
+.coll.open .coll-b{display:block}
+
+/* 文件列表 */
+.flist{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;padding:0 6px}
+.frow{display:flex;align-items:center;gap:9px;height:34px;padding:0 6px;border-radius:8px;flex-shrink:0}
+.frow:hover{background:#1a222c}
+.fic{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;flex-shrink:0;
+  background:#1f2833;color:var(--text2)}
+.fic.img{background:rgba(76,154,255,.13);color:#8fd1ff}
+.fic.aud{background:rgba(170,120,255,.13);color:#c3a6ff}
+.fic.lnk{background:rgba(245,185,66,.13);color:#f3cd7e}
+.fic.arc{background:rgba(61,220,132,.11);color:#8ff0b8}
+.fname{font-size:12px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fpath{font-size:10.5px;color:var(--text3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fsize{margin-left:auto;color:var(--text3);font-size:11px;flex-shrink:0;
+  font-family:"Cascadia Mono","JetBrains Mono",monospace}
+.fdel{width:20px;height:20px;border-radius:5px;display:grid;place-items:center;color:var(--text3);
+  border:0;background:transparent;cursor:pointer;flex-shrink:0}
+.fdel:hover{background:rgba(255,107,107,.15);color:var(--err)}
+.fbts{display:flex;gap:8px;padding:2px 12px 10px;flex-shrink:0}
+.dropzone{margin:0 12px 12px;border:1px dashed #33414f;border-radius:11px;padding:10px;text-align:center;
+  color:var(--text3);font-size:11.5px;background:rgba(76,154,255,.025);flex-shrink:0;
+  display:flex;align-items:center;justify-content:center;gap:7px}
+.dropzone:hover{border-color:rgba(76,154,255,.5);color:var(--text2);background:rgba(76,154,255,.05)}
+
+/* 按钮 */
+.btn{height:30px;padding:0 13px;border-radius:9px;border:1px solid var(--border);background:#1e2732;color:var(--text);
+  font-size:12px;font-family:inherit;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  cursor:pointer;transition:.14s;white-space:nowrap}
+.btn:hover{background:#243040;border-color:#3a4a5e}
+.btn.ghost{background:transparent;color:var(--text2)}
+.btn.ghost:hover{background:#1c2530;color:var(--text);border-color:#35445a}
+.btn.pri{background:linear-gradient(180deg,#4c9aff,#2f6fd0);border-color:#3b7fd8;color:#07121e;font-weight:600}
+.btn.pri:hover{filter:brightness(1.09)}
+.btn.danger{background:transparent;border-color:rgba(255,107,107,.5);color:#ff9494}
+.btn.danger:hover{background:rgba(255,107,107,.13);border-color:rgba(255,107,107,.7)}
+.btn.lg{height:38px;padding:0 24px;font-size:13px;border-radius:10px}
+.btn.sm{height:26px;padding:0 9px;font-size:11.5px;border-radius:7px}
+.btn:disabled,.btn.off{opacity:.45;pointer-events:none}
+
+/* 表单元素 */
+.inp{height:30px;border-radius:8px;border:1px solid var(--border);background:#111820;color:var(--text);
+  padding:0 10px;font-size:12px;font-family:inherit;display:flex;align-items:center;width:100%;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.inp.mono{font-family:"Cascadia Mono","JetBrains Mono",monospace;font-size:11.5px;letter-spacing:.2px}
+.inp.focus{border-color:rgba(76,154,255,.6);box-shadow:0 0 0 3px rgba(76,154,255,.1)}
+.lbl{font-size:12px;color:var(--text2)}
+.lbl.sm{font-size:11.5px;color:var(--text3)}
+.pill{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;
+  background:#1e2836;border:1px solid var(--border);color:var(--text2);white-space:nowrap}
+.pill.blue{background:rgba(76,154,255,.14);border-color:rgba(76,154,255,.35);color:#a9cdff}
+.pill.ok{background:rgba(61,220,132,.12);border-color:rgba(61,220,132,.3);color:#8ff0b8}
+.pill.warn{background:rgba(245,185,66,.12);border-color:rgba(245,185,66,.32);color:#f3cd7e}
+.pill.err{background:rgba(255,107,107,.12);border-color:rgba(255,107,107,.32);color:#ffa3a3}
+.pill.mono{font-family:"Cascadia Mono","JetBrains Mono",monospace}
+.seg{display:inline-flex;background:#111820;border:1px solid var(--border);border-radius:9px;padding:2px;gap:2px}
+.seg > span{padding:4px 11px;border-radius:7px;font-size:11.5px;color:var(--text3);cursor:pointer;transition:.14s}
+.seg > span:hover{color:var(--text2)}
+.seg > span.on{background:#22303f;color:var(--text);box-shadow:0 0 0 1px #33455a inset}
+.sw{width:34px;height:19px;border-radius:999px;background:#2a3442;position:relative;flex-shrink:0;cursor:pointer;transition:.18s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:#8a97a8;transition:.18s}
+.sw.on{background:rgba(76,154,255,.34)}
+.sw.on::after{left:17px;background:var(--accent)}
+.ck{width:15px;height:15px;border-radius:4px;border:1px solid #3a4a5e;background:#111820;
+  display:grid;place-items:center;flex-shrink:0;color:#07121e;cursor:pointer}
+.ck.on{background:var(--accent);border-color:var(--accent)}
+.ck.radio{border-radius:50%}
+.slider{position:relative;flex:1;height:18px;display:flex;align-items:center;min-width:80px}
+.slider .track{height:4px;border-radius:99px;background:#2a3442;width:100%;position:relative}
+.slider .fill{position:absolute;left:0;top:0;bottom:0;border-radius:99px;background:linear-gradient(90deg,#2f6fd0,#4c9aff)}
+.slider .knob{position:absolute;top:50%;width:10px;height:10px;border-radius:50%;background:#eaf2ff;
+  border:3px solid var(--accent);transform:translate(-50%,-50%);box-shadow:0 0 0 3px rgba(76,154,255,.16)}
+.stepper{display:inline-flex;align-items:center;height:26px;border:1px solid var(--border);border-radius:7px;
+  background:#111820;font-size:11.5px;overflow:hidden}
+.stepper b{padding:0 9px;font-weight:600;font-family:"Cascadia Mono","JetBrains Mono",monospace}
+.stepper u{padding:0 8px;height:100%;display:grid;place-items:center;color:var(--text3);text-decoration:none;cursor:pointer}
+.stepper u:hover{background:#1e2732;color:var(--text)}
+.row{display:flex;align-items:center;gap:8px}
+.between{justify-content:space-between}
+.grow{flex:1;min-width:0}
+.divider{height:1px;background:rgba(42,52,66,.75);margin:2px 0}
+
+/* 底部操作条 */
+.abar{height:56px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;
+  margin:0 -90px;padding:0 90px;border-top:1px solid var(--border);background:rgba(20,26,34,.55)}
+.abar .sum{font-size:11.5px;color:var(--text3);display:flex;align-items:center;gap:6px}
+.abar .sum b{color:var(--text);font-weight:600}
+
+/* 设置卡内的行 */
+.srow{display:flex;align-items:center;gap:10px;height:34px;padding:0 12px}
+.srow:hover{background:#1a222c}
+.srow .k{font-size:12px;color:var(--text2)}
+.srow .v{margin-left:auto;display:flex;align-items:center;gap:8px}
+.note{font-size:11px;color:var(--text3);padding:0 12px 8px;line-height:1.6}
+
+/* ===== 小工具 ===== */
+.stack{display:flex;flex-direction:column;gap:8px}
+.link{font-size:11px;color:var(--text3);cursor:pointer;transition:.14s;background:none;border:0;font-family:inherit;padding:0}
+.link:hover{color:var(--accent)}
+.tick svg{width:9px;height:9px;stroke-width:3}
+.frow{height:36px}
+.algo-i{height:30px;display:flex;align-items:center;justify-content:center;border:1px solid var(--border);
+  border-radius:8px;background:#141b23;font-size:11.5px;color:var(--text2);cursor:pointer;transition:.14s}
+.algo-i:hover{border-color:#3a4a5e;color:var(--text);background:#19222c}
+.algo-i.on{border-color:rgba(76,154,255,.6);background:rgba(76,154,255,.11);color:#cfe2ff}
+
+/* ===== 操作窗口 ===== */
+.optabs{height:38px;flex-shrink:0;display:flex;align-items:center;gap:5px;padding:0 10px;
+  border-bottom:1px solid var(--border);background:#10161d}
+.otab{height:27px;display:flex;align-items:center;gap:7px;padding:0 9px;border-radius:8px;
+  font-size:11.5px;color:var(--text2);cursor:pointer;max-width:210px;border:1px solid transparent;transition:.14s}
+.otab:hover{background:#1a222c;color:var(--text)}
+.otab.on{background:rgba(76,154,255,.12);border-color:rgba(76,154,255,.3);color:#cfe2ff}
+.otab .nt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.otab .badge{height:15px;line-height:15px;padding:0 5px;border-radius:999px;font-size:9.5px;
+  background:rgba(245,185,66,.18);color:#f3cd7e;font-family:"Cascadia Mono","JetBrains Mono",monospace}
+.otab .x{color:var(--text3);font-size:11px}
+.otab.on .x{color:#8fbfff}
+.otab.add{padding:0 8px;color:var(--text3)}
+.otab.add:hover{background:#1a222c;color:var(--text)}
+.optabs .hint{margin-left:auto;font-size:10.5px;color:var(--text3);white-space:nowrap}
+.opbody{flex:1;min-height:0;display:grid;grid-template-columns:220px 1fr 260px}
+.side{border-right:1px solid var(--border);background:var(--surface);padding:12px 10px;
+  display:flex;flex-direction:column;gap:8px;min-height:0;overflow:hidden}
+.side-t{font-size:10.5px;color:var(--text3);letter-spacing:.7px;padding:0 7px 1px}
+.tree{display:flex;flex-direction:column;gap:1px}
+.tnode{display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;border-radius:8px;
+  font-size:12px;color:var(--text2);cursor:pointer;transition:.14s}
+.tnode:hover{background:#1c2530;color:var(--text)}
+.tnode.on{background:rgba(76,154,255,.12);color:#cfe2ff;box-shadow:inset 2px 0 0 var(--accent)}
+.tnode .cnt{margin-left:auto;font-size:10.5px;color:var(--text3);font-family:"Cascadia Mono","JetBrains Mono",monospace}
+.tnode.sub{padding-left:24px;font-size:11.5px}
+.side-info{margin-top:auto;border:1px solid var(--border);background:var(--card);border-radius:11px;padding:9px 10px}
+.kv{display:flex;justify-content:space-between;font-size:11px;color:var(--text3);padding:2.5px 0;gap:8px}
+.kv b{color:var(--text2);font-weight:500;font-family:"Cascadia Mono","JetBrains Mono",monospace;font-size:10.5px}
+.opmain{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.crumb{height:38px;flex-shrink:0;display:flex;align-items:center;gap:7px;padding:0 14px;
+  font-size:12px;color:var(--text3);border-bottom:1px solid rgba(42,52,66,.6)}
+.crumb b{color:var(--text);font-weight:500}
+.crumb .sp{color:#3d4b5c}
+.toolbar{height:46px;flex-shrink:0;display:flex;align-items:center;gap:7px;padding:0 12px;
+  border-bottom:1px solid rgba(42,52,66,.6)}
+.searchbox{margin-left:auto;height:28px;width:196px;border-radius:8px;border:1px solid var(--border);
+  background:#111820;display:flex;align-items:center;gap:7px;padding:0 9px;color:var(--text3);font-size:11.5px}
+.tbl{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.tr{display:grid;grid-template-columns:28px 1fr 92px 92px 118px;align-items:center;gap:6px;
+  height:36px;padding:0 12px;font-size:12px;border-bottom:1px solid rgba(42,52,66,.45);flex-shrink:0}
+.tr.th{height:30px;color:var(--text3);font-size:10.5px;background:#131a21;
+  border-bottom:1px solid var(--border);letter-spacing:.3px}
+.tr:hover{background:#1a222c}
+.tr.sel{background:rgba(76,154,255,.10);box-shadow:inset 3px 0 0 var(--accent)}
+.tr.sel:hover{background:rgba(76,154,255,.14)}
+.tr.hov{background:#1a222c}
+.tr .num{font-family:"Cascadia Mono","JetBrains Mono",monospace;font-size:11px;color:var(--text3);text-align:right}
+.tr .nm{display:flex;align-items:center;gap:8px;min-width:0}
+.tr .nm span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.detail{border-left:1px solid var(--border);background:var(--surface);padding:14px 12px;
+  display:flex;flex-direction:column;gap:10px;min-height:0;overflow:hidden}
+.dhead{display:flex;flex-direction:column;align-items:center;gap:9px;padding:6px 0 12px;
+  border-bottom:1px solid rgba(42,52,66,.7)}
+.dhead .big{width:44px;height:44px;border-radius:12px;background:rgba(61,220,132,.11);color:#8ff0b8;
+  display:grid;place-items:center}
+.dhead .big svg{width:22px;height:22px}
+.dname{font-size:12px;text-align:center;word-break:break-all;line-height:1.5;color:var(--text)}
+.statusbar{height:44px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;
+  padding:0 14px;border-top:1px solid var(--border);background:rgba(20,26,34,.65);font-size:11.5px;color:var(--text3)}
+.ctx{position:absolute;width:190px;background:#1b232e;border:1px solid #35445a;border-radius:11px;padding:5px;
+  box-shadow:0 20px 44px rgba(0,0,0,.62);font-size:12px;z-index:6}
+.ctx .it{display:flex;align-items:center;gap:8px;padding:6px 9px;border-radius:7px;color:var(--text2);cursor:pointer}
+.ctx .it:hover{background:#243040;color:var(--text)}
+.ctx .it.red{color:#ff9494}
+.ctx .it.red:hover{background:rgba(255,107,107,.13)}
+.ctx .sep{height:1px;background:var(--border);margin:4px 6px}
+.dragover{position:absolute;left:220px;right:0;top:82px;bottom:44px;border:2px dashed rgba(76,154,255,.75);
+  border-radius:12px;background:rgba(76,154,255,.07);display:grid;place-items:center;z-index:4;
+  box-shadow:inset 0 0 46px rgba(76,154,255,.08)}
+.dragover .txt{font-size:13px;color:#cfe2ff;display:flex;align-items:center;gap:9px}
+.ghost{position:absolute;right:26px;bottom:66px;background:#22303f;border:1px solid #3a4a5e;border-radius:10px;
+  padding:7px 11px;font-size:11.5px;color:var(--text);display:flex;align-items:center;gap:7px;
+  box-shadow:0 14px 30px rgba(0,0,0,.55);z-index:6}
+.dragtip{position:absolute;left:240px;bottom:66px;background:rgba(27,35,46,.96);border:1px dashed #3a4a5e;
+  border-radius:9px;padding:6px 10px;font-size:11px;color:var(--text3);z-index:6;display:flex;align-items:center;gap:7px}
+
+/* ===== 任务窗口 ===== */
+.stage{width:1180px;height:760px;border-radius:18px;border:1px solid var(--border);
+  background:linear-gradient(180deg,#0c1015,#090d12);display:flex;gap:20px;padding:30px 20px;
+  box-shadow:0 26px 70px rgba(0,0,0,.6),0 1px 0 rgba(255,255,255,.03) inset}
+.taskwin{width:560px;height:700px;background:var(--bg);border:1px solid var(--border);border-radius:16px;
+  display:flex;flex-direction:column;overflow:hidden;box-shadow:0 18px 42px rgba(0,0,0,.5)}
+.task-body{flex:1;min-height:0;padding:16px 18px;display:flex;flex-direction:column;gap:14px;overflow:hidden}
+.bigpct{font-family:"Cascadia Mono","JetBrains Mono",monospace;font-size:34px;font-weight:600;letter-spacing:-.5px;line-height:1}
+.prog{height:8px;border-radius:99px;background:#1e2836;overflow:hidden}
+.prog > i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#2fae6a,#3ddc84)}
+.prog.blue > i{background:linear-gradient(90deg,#2f6fd0,#4c9aff)}
+.tline{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--text3);
+  padding:6px 0;border-bottom:1px dashed rgba(42,52,66,.6)}
+.hashline{background:#111820;border:1px solid var(--border);border-radius:9px;padding:8px 10px}
+.hashline .hk{font-size:10.5px;color:var(--text3);margin-bottom:3px;letter-spacing:.4px}
+.hashline .hv{font-family:"Cascadia Mono","JetBrains Mono",monospace;font-size:10.5px;color:#a9cdff;
+  word-break:break-all;line-height:1.55}
+
+/* ===== 设置 ===== */
+.setbody{flex:1;min-height:0;display:grid;grid-template-columns:220px 1fr}
+.setnav{border-right:1px solid var(--border);background:var(--surface);padding:14px 10px;display:flex;flex-direction:column;gap:2px}
+.navi{display:flex;align-items:center;gap:9px;height:34px;padding:0 10px;border-radius:9px;
+  font-size:12.5px;color:var(--text2);cursor:pointer;transition:.14s}
+.navi:hover{background:#1c2530;color:var(--text)}
+.navi.on{background:rgba(76,154,255,.12);color:#cfe2ff;box-shadow:inset 2px 0 0 var(--accent)}
+.navi .badge{margin-left:auto;font-size:10px;color:var(--text3)}
+.setmain{display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:20px 26px;gap:12px}
+.srow{display:flex;align-items:center;gap:10px;height:34px;padding:0 12px}
+.srow:hover{background:#1a222c}
+.srow .k{font-size:12px;color:var(--text2)}
+.srow .v{margin-left:auto;display:flex;align-items:center;gap:8px}
+.note{font-size:11px;color:var(--text3);padding:0 12px 8px;line-height:1.6}
+.danger{border:1px solid rgba(255,107,107,.3);background:rgba(255,107,107,.05);border-radius:12px;
+  padding:11px 12px;display:flex;align-items:center;gap:12px;margin-top:auto}
+
+/* ===== 密码库 / 对话框 / Toast ===== */
+.pwbody{flex:1;min-height:0;display:grid;grid-template-columns:1fr 380px}
+.pwmain{padding:18px 22px;display:flex;flex-direction:column;min-height:0;overflow:hidden;gap:12px}
+.ptbl{border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--card)}
+.prow{display:grid;grid-template-columns:132px 118px 66px 104px 1fr;gap:8px;align-items:center;
+  height:38px;padding:0 12px;font-size:11.5px;border-bottom:1px solid rgba(42,52,66,.55)}
+.prow.ph{height:32px;color:var(--text3);font-size:10.5px;background:#131a21}
+.prow:last-child{border-bottom:0}
+.prow:hover{background:#1a222c}
+.prow .act{margin-left:auto;display:flex;gap:10px;color:var(--text3);font-size:11px}
+.prow .act span{cursor:pointer}
+.prow .act span:hover{color:var(--accent)}
+.prow .act span.del:hover{color:var(--err)}
+.pwside{border-left:1px solid var(--border);background:var(--surface);padding:14px 12px;
+  display:flex;flex-direction:column;gap:10px;min-height:0;overflow:hidden}
+.dlg{background:#1b232e;border:1px solid #35445a;border-radius:12px;box-shadow:0 20px 46px rgba(0,0,0,.6);
+  padding:12px 13px;display:flex;flex-direction:column;gap:10px}
+.dlg .dh{font-size:12.5px;font-weight:600;display:flex;align-items:center;justify-content:space-between}
+.dlg .df{display:flex;gap:8px;justify-content:flex-end}
+.toast{display:flex;align-items:flex-start;gap:9px;background:#1b232e;border:1px solid var(--border);
+  border-left:3px solid var(--accent);border-radius:10px;padding:8px 10px;box-shadow:0 12px 28px rgba(0,0,0,.45)}
+.toast.ok{border-left-color:var(--ok)}
+.toast .tt{font-size:11.5px;color:var(--text)}
+.toast .ts{font-size:10.5px;color:var(--text3);margin-top:1px}
+
+/* ===== 信息架构 ===== */
+.ia-strip{height:44px;flex-shrink:0;display:flex;align-items:center;gap:9px;padding:0 16px;
+  border-bottom:1px solid var(--border);background:var(--surface);font-size:12.5px;font-weight:600}
+.ia{flex:1;min-height:0;padding:18px 26px;display:flex;flex-direction:column;gap:14px;overflow:hidden}
+.ia-grid{display:grid;grid-template-columns:1fr 452px;gap:20px}
+.ia-card{border:1px solid var(--border);background:var(--card);border-radius:13px;padding:12px}
+.ia-tag{font-size:10.5px;color:var(--text3);letter-spacing:.8px;margin-bottom:7px}
+.ia-node{height:34px;border-radius:9px;border:1px solid var(--border);background:#141b23;
+  display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--text2)}
+.ia-node.hi{border-color:rgba(76,154,255,.5);background:rgba(76,154,255,.1);color:#cfe2ff}
+.ia-boxes{display:grid;grid-template-columns:repeat(4,1fr);gap:9px}
+.conn{width:1px;height:14px;background:#33414f;margin-left:66px}
+.mini{font-size:11px;padding:3px 9px;border-radius:999px;border:1px solid var(--border);
+  background:#1b232e;color:var(--text2);white-space:nowrap}
+.mini.on{border-color:rgba(76,154,255,.5);background:rgba(76,154,255,.12);color:#cfe2ff}
+.mini.r{border-color:rgba(255,107,107,.35);color:#ffa3a3}
+.mini-row{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+.flow{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px dashed rgba(42,52,66,.6);font-size:11.5px;color:var(--text2)}
+.flow:last-child{border-bottom:0}
+.flow .fno{width:20px;height:20px;border-radius:6px;background:#1e2836;display:grid;place-items:center;
+  font-size:10px;color:var(--text3);flex-shrink:0}
+.arrow{color:#4a5a6e;font-family:"Cascadia Mono","JetBrains Mono",monospace}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="page-top">
+    <div class="brand">
+      <span class="blogo"><svg class="i sm" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 16.5l9 5 9-5"/></svg></span>
+      <h1>MioCompression · 界面重构预览</h1>
+      <span class="meta">10 个界面 · 折叠优先 · 静态高保真稿</span>
+    </div>
+    <div class="chips">
+      <button class="chip on" data-filter="all">全部 <i>10</i></button>
+      <button class="chip" data-filter="main">主窗口 <i>4</i></button>
+      <button class="chip" data-filter="op">操作窗口 <i>2</i></button>
+      <button class="chip" data-filter="task">任务窗口 <i>1</i></button>
+      <button class="chip" data-filter="set">设置 <i>1</i></button>
+      <button class="chip" data-filter="dlg">对话框 <i>1</i></button>
+    </div>
+  </div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 16.5l9 5 9-5"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4-1.4"/></symbol>
+  <symbol id="i-min" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-max" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M4.5 12.5l4.5 4.5L19.5 6.5"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l2 2.2h7A1.5 1.5 0 0 1 19 9.7v7.8A1.5 1.5 0 0 1 17.5 19h-13A1.5 1.5 0 0 1 3 17.5z"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></symbol>
+  <symbol id="i-img" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.4"/><path d="M21 16l-5-5L6 20"/></symbol>
+  <symbol id="i-audio" viewBox="0 0 24 24"><path d="M9 18V6l10-2v11"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="15" r="3"/></symbol>
+  <symbol id="i-arc" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><path d="M10 12h4"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></symbol>
+  <symbol id="i-extract" viewBox="0 0 24 24"><path d="M12 3v11M7 10l5 5 5-5M4 20h16"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5l7.5 3v5.6c0 4.6-3.2 7.3-7.5 8.4-4.3-1.1-7.5-3.8-7.5-8.4V6.5z"/><path d="M9 12l2 2 4-4"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="8" r="4"/><path d="M11 11l9 9M17 17l2 2"/></symbol>
+  <symbol id="i-plusfolder" viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l2 2.2h7A1.5 1.5 0 0 1 19 9.7v7.8A1.5 1.5 0 0 1 17.5 19h-13A1.5 1.5 0 0 1 3 17.5z"/><path d="M11 12v5M8.5 14.5h5"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 5.5A1.5 1.5 0 0 0 13.5 4H5.5A1.5 1.5 0 0 0 4 5.5v8A1.5 1.5 0 0 0 5.5 15"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v4.5h-4.5"/></symbol>
+  <symbol id="i-drag" viewBox="0 0 24 24"><path d="M12 3v10M9 10l3 3 3-3M4 17l1 3h14l1-3"/></symbol>
+</defs></svg>
+
+<!-- ============ 01 主窗口 · 压缩页（默认折叠） ============ -->
+<section class="mock" data-cat="main">
+  <div class="mhead">
+    <div class="mnum">01</div>
+    <div>
+      <h2>主窗口 · 压缩页（默认折叠）</h2>
+      <p>日常压缩只做三件事：选格式、放文件、定输出。其余参数收进折叠卡，标题栏右侧用一行摘要说明当前值，点标题才展开。</p>
+      <p>窗口高度固定，内容不滚动；折叠状态下高级项几乎不占版面。</p>
+    </div>
+  </div>
+  <div class="win">
+    <div class="tb">
+      <div class="tb-l">
+        <span class="tlogo"><svg class="i sm"><use href="#i-layers"/></svg></span>
+        <span class="appname">MioCompression</span>
+        <span class="tb-sub">26.12.0</span>
+      </div>
+      <div class="tb-r">
+        <button class="wbtn"><svg class="i sm"><use href="#i-sun"/></svg></button>
+        <button class="wbtn"><svg class="i sm"><use href="#i-min"/></svg></button>
+        <button class="wbtn"><svg class="i sm"><use href="#i-max"/></svg></button>
+        <button class="wbtn close"><svg class="i sm"><use href="#i-close"/></svg></button>
+      </div>
+    </div>
+    <div class="tabs">
+      <div class="tab on">压缩</div><div class="tab">解压</div><div class="tab">设置</div>
+      <div class="tabs-r"><span class="dot"></span>16 线程 · 7z.dll 已就绪</div>
+    </div>
+    <div class="pane">
+      <div class="ph"><h1>压缩</h1><p>常用项一眼可见，高级项按需展开</p></div>
+      <div class="fmts">
+        <div class="fmt"><b>CSA</b><span>并行块 · 推荐</span></div>
+        <div class="fmt on"><b>ZIP</b><span>通用兼容</span><span class="tick"><svg class="i sm"><use href="#i-check"/></svg></span></div>
+        <div class="fmt"><b>7z</b><span>高压缩比</span></div>
+        <div class="fmt"><b>TAR</b><span>打包后再压</span></div>
+        <div class="fmt"><b>单文件流</b><span>stdin / stdout</span></div>
+      </div>
+      <div class="cols">
+        <div class="col">
+          <div class="card grow">
+            <div class="card-h"><span>待压缩文件 · 6 项</span><span class="mono" style="font-size:11.5px;font-weight:400;color:var(--text3)">2.4 GB</span></div>
+            <div class="flist">
+              <div class="frow">
+                <span class="fic img"><svg class="i sm"><use href="#i-img"/></svg></span>
+                <span class="grow" style="min-width:0"><span class="fname" style="display:block">textures/pbr/rock_01.png</span><span class="fpath" style="display:block">素材 / textures / pbr</span></span>
+                <span class="fsize">8.4 MB</span>
+                <button class="fdel"><svg class="i sm"><use href="#i-x"/></svg></button>
+              </div>
+              <div class="frow">
+                <span class="fic aud"><svg class="i sm"><use href="#i-audio"/></svg></span>
+                <span class="grow" style="min-width:0"><span class="fname" style="display:block">audio/ambience/forest.ogg</span><span class="fpath" style="display:block">素材 / audio / ambience</span></span>
+                <span class="fsize">12.7 MB</span>
+                <button class="fdel"><svg class="i sm"><use href="#i-x"/></svg></button>
+              </div>
+              <div class="frow">
+                <span class="fic lnk"><svg class="i sm"><use href="#i-file"/></svg></span>
+                <span class="grow" style="min-width:0"><span class="fname" style="display:block">1145\MioCompression.lnk</span><span class="fpath" style="display:block">桌面 / 1145</span></span>
+                <span class="fsize">1.2 KB</span>
+                <button class="fdel"><svg class="i sm"><use href="#i-x"/></svg></button>
+              </div>
+              <div class="frow">
+                <span class="fic arc"><svg class="i sm"><use href="#i-arc"/></svg></span>
+                <span class="grow" style="min-width:0"><span class="fname" style="display:block">客户资料/2026-Q4.zip</span><span class="fpath" style="display:block">桌面 / 客户资料</span></span>
+                <span class="fsize">486 MB</span>
+                <button class="fdel"><svg class="i sm"><use href="#i-x"/></svg></button>
+              </div>
+              <div class="frow">
+                <span class="fic img"><svg class="i sm"><use href="#i-img"/></svg></span>
+                <span class="grow" style="min-width:0"><span class="fname" style="display:block">素材库/ui-kit/icons.svg</span><span class="fpath" style="display:block">素材库 / ui-kit</span></span>
+                <span class="fsize">320 KB</span>
+                <button class="fdel"><svg class="i sm"><use href="#i-x"/></svg></button>
+              </div>
+              <div class="frow">
+                <span class="fic"><svg class="i sm"><use href="#i-file"/></svg></span>
+                <span class="grow" style="min-width:0"><span class="fname" style="display:block">build/artifacts/app-release.exe</span><span class="fpath" style="display:block">项目 / build / artifacts</span></span>
+                <span class="fsize">1.9 GB</span>
+                <button class="fdel"><svg class="i sm"><use href="#i-x"/></svg></button>
+              </div>
+            </div>
+            <div class="fbts">
+              <button class="btn ghost"><svg class="i sm"><use href="#i-plus"/></svg>添加文件</button>
+              <button class="btn ghost"><svg class="i sm"><use href="#i-plusfolder"/></svg>添加文件夹</button>
+            </div>
+            <div class="dropzone"><svg class="i sm"><use href="#i-drag"/></svg>拖入文件或文件夹</div>
+          </div>
+        </div>
+        <div class="col">
+          <div class="card">
+            <div class="card-h"><span>输出</span><span class="pill blue mono">ZIP</span></div>
+            <div class="card-b">
+              <div>
+                <div class="lbl sm" style="margin-bottom:4px">输出到</div>
+                <div class="inp mono"><svg class="i sm" style="margin-right:7px;color:var(--text3)"><use href="#i-folder"/></svg>C:\Users\mioru\Desktop\输出</div>
+              </div>
+              <div>
+                <div class="lbl sm" style="margin-bottom:4px">文件名</div>
+                <div class="inp mono focus">backup_2026-12-06.zip</div>
+              </div>
+              <div class="row between">
+                <span class="lbl sm">预计大小</span>
+                <span class="mono" style="font-size:12px">1.8 GB <span style="color:var(--text3)">/ 2.4 GB</span></span>
+              </div>
+            </div>
+          </div>
+          <div class="coll">
+            <div class="coll-h"><span class="t">压缩参数</span><span class="sumchip">等级 6 · 16 线程 · 分卷 关</span><span class="chev"><svg class="i sm"><use href="#i-chev"/></svg></span></div>
+            <div class="coll-b">
+              <div class="row" style="padding:4px 0 10px;gap:12px">
+                <span class="lbl" style="width:56px">压缩等级</span>
+                <div class="slider"><div class="track"><div class="fill" style="width:66%"></div><div class="knob" style="left:66%"></div></div></div>
+                <span class="mono" style="width:12px;text-align:right">6</span>
+              </div>
+              <div class="row between" style="padding:3px 0"><span class="lbl">线程</span><span class="stepper"><u>−</u><b>16</b><u>+</u></span></div>
+              <div class="row between" style="padding:3px 0"><span class="lbl">并行块</span><span class="sw on"></span></div>
+            </div>
+          </div>
+          <div class="coll">
+            <div class="coll-h"><span class="t">高级选项</span><span class="sumchip">密码 / 分卷 / 固实 · 5 项</span><span class="chev"><svg class="i sm"><use href="#i-chev"/></svg></span></div>
+            <div class="coll-b">
+              <div class="row between" style="padding:2px 0 8px"><span class="lbl">压缩包密码</span><span class="inp mono" style="width:150px;color:var(--text3)">未设置</span></div>
+              <div class="row between" style="padding:2px 0"><span class="lbl">分卷</span><span class="seg"><span class="on">关</span><span>100M</span><span>1G</span></span></div>
+            </div>
+          </div>
+          <div class="row" style="justify-content:flex-end"><button class="link" data-expand-all>全部展开</button></div>
+        </div>
+      </div>
+      <div class="abar">
+        <div class="sum">预计 <b class="mono">1.8 GB</b> · 原 <b class="mono" style="font-weight:400;color:var(--text3)">2.4 GB</b></div>
+        <button class="btn pri lg"><svg class="i sm"><use href="#i-arc"/></svg>开始压缩</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 02 主窗口 · 压缩页（展开高级） ============ -->
+<section class="mock" data-cat="main">
+  <div class="mhead">
+    <div class="mnum">02</div>
+    <div>
+      <h2>主窗口 · 压缩页（已展开高级）</h2>
+      <p>点开「压缩参数」后，等级、线程、并行块、校验与算法网格就地展开；密码、分卷、7z 专用项用两张并排小卡收束，不会变成长表单。</p>
+      <p>此时右上角摘要变成「已展开 3 组」，收起即恢复一行摘要。</p>
+    </div>
+  </div>
+  <div class="win">
+    <div class="tb">
+      <div class="tb-l">
+        <span class="tlogo"><svg class="i sm"><use href="#i-layers"/></svg></span>
+        <span class="appname">MioCompression</span>
+        <span class="tb-sub">26.12.0</span>
+      </div>
+      <div class="tb-r">
+        <button class="wbtn"><svg class="i sm"><use href="#i-sun"/></svg></button>
+        <button class="wbtn"><svg class="i sm"><use href="#i-min"/></svg></button>
+        <button class="wbtn"><svg class="i sm"><use href="#i-max"/></svg></button>
+        <button class="wbtn close"><svg class="i sm"><use href="#i-close"/></svg></button>
+      </div>
+    </div>
+    <div class="tabs">
+      <div class="tab on">压缩</div><div class="tab">解压</div><div class="tab">设置</div>
+      <div class="tabs-r"><span class="dot"></span>16 线程 · 7z.dll 已就绪</div>
+    </div>
+    <div class="pane">
+      <div class="ph row between">
+        <div><h1>压缩</h1><p>常用项一眼可见，高级项按需展开</p></div>
+        <span class="pill blue">已展开 3 组</span>
+      </div>
+      <div class="fmts">
+        <div class="fmt compact"><b>CSA</b><span>并行块 · 推荐</span></div>
+        <div class="fmt compact on"><b>ZIP</b><span>通用兼容</span><span class="tick"><svg class="i sm"><use href="#i-check"/></svg></span></div>
+        <div class="fmt compact"><b>7z</b><span>高压缩比</span></div>
+        <div class="fmt compact"><b>TAR</b><span>打包后再压</span></div>
+        <div class="fmt compact"><b>单文件流</b><span>stdin / stdout</span></div>
+      </div>
+      <div class="cols even">
+        <div class="col">
+          <div class="coll open">
+            <div class="coll-h"><span class="t">压缩参数</span><span class="chev"><svg class="i sm"><use href="#i-chev"/></svg></span></div>
+            <div class="coll-b">
+              <div class="row" style="padding:6px 0 12px;gap:12px">
+                <span class="lbl" style="width:60px">压缩等级</span>
+                <div class="slider"><div class="track"><div class="fill" style="width:66%"></div><div class="knob" style="left:66%"></div></div></div>
+                <span class="mono" style="font-size:12px;width:28px;text-align:right">6 / 9</span>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 22px">
+                <div class="row between"><span class="lbl">线程</span><span class="stepper"><u>−</u><b>16</b><u>+</u></span></div>
+                <div class="row between"><span class="lbl">并行块</span><span class="sw on"></span></div>
+                <div class="row between"><span class="lbl">写入校验</span><span class="sw"></span></div>
+                <div class="row between"><span class="lbl">低内存模式</span><span class="sw"></span></div>
+              </div>
+            </div>
+          </div>
+          <div class="coll open">
+            <div class="coll-h"><span class="t">算法</span><span class="sub">当前 Deflate · 兼容性优先</span><span class="chev"><svg class="i sm"><use href="#i-chev"/></svg></span></div>
+            <div class="coll-b">
+              <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px">
+                <div class="algo-i">LZ4</div><div class="algo-i">Snappy</div><div class="algo-i">Zstd</div><div class="algo-i">Brotli</div>
+                <div class="algo-i on">Deflate</div><div class="algo-i">BZip2</div><div class="algo-i">LZMA2</div><div class="algo-i">Store</div>
+              </div>
+              <div style="font-size:10.5px;color:var(--text3);margin-top:8px">Store 仅打包不压缩；LZMA2 体积最小但更吃 CPU。</div>
+            </div>
+          </div>
+        </div>
+        <div class="col">
+          <div class="coll open">
+            <div class="coll-h"><span class="t">密码</span><span class="pill" style="margin-left:auto">未设置</span><span class="chev" style="margin-left:8px"><svg class="i sm"><use href="#i-chev"/></svg></span></div>
+            <div class="coll-b">
+              <div class="stack">
+                <div class="inp mono" style="justify-content:space-between;color:var(--text3)">••••••••••<svg class="i sm"><use href="#i-eye"/></svg></div>
+                <label class="row between"><span class="row" style="gap:7px"><span class="ck on"><svg class="i sm"><use href="#i-check"/></svg></span><span class="lbl sm">显示明文</span></span><span class="lbl sm">8 位以上</span></label>
+                <label class="row" style="gap:7px"><span class="ck"></span><span class="lbl sm">存入密码库</span></label>
+              </div>
+            </div>
+          </div>
+          <div class="coll open">
+            <div class="coll-h"><span class="t">分卷</span><span class="pill" style="margin-left:auto">关</span><span class="chev" style="margin-left:8px"><svg class="i sm"><use href="#i-chev"/></svg></span></div>
+            <div class="coll-b">
+              <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px">
+                <div class="algo-i on">关</div><div class="algo-i">100M</div><div class="algo-i">500M</div><div class="algo-i">1G</div>
+                <div class="algo-i">2G</div><div class="algo-i">4G</div><div class="algo-i">自定义</div>
+              </div>
+            </div>
+          </div>
+          <div class="coll open">
+            <div class="coll-h"><span class="t">7z 选项</span><span class="pill" style="margin-left:auto">仅 7z</span><span class="chev" style="margin-left:8px"><svg class="i sm"><use href="#i-chev"/></svg></span></div>
+            <div class="coll-b">
+              <div class="row between" style="padding:2px 0 8px"><span class="lbl">固实压缩</span><span class="sw on"></span></div>
+              <div class="row between"><span class="lbl">字典</span><span class="seg"><span>32M</span><span class="on">64M</span><span>128M</span></span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="abar">
+        <div class="sum">预计 <b class="mono">1.8 GB</b> · 原 <b class="mono" style="font-weight:400;color:var(--text3)">2.4 GB</b></div>
+        <button class="btn pri lg"><svg class="i sm"><use href="#i-arc"/></svg>开始压缩</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 03 主窗口 · 解压页 ============ -->
+<section class="mock" data-cat="main">
+  <div class="mhead">
+    <div class="mnum">03</div>
+    <div>
+      <h2>主窗口 · 解压页</h2>
+      <p>与压缩页同样的骨架：归档列表、输出位置、密码、解压选项。加密归档会带锁标记，分卷归档带分卷标记。</p>
+      <p>勾选「记住密码」后才出现备注输入，备注用于密码库里区分不同归档。</p>
+    </div>
+  </div>
+  <div class="win">
+    <div class="tb">
+      <div class="tb-l">
+        <span class="tlogo"><svg class="i sm"><use href="#i-layers"/></svg></span>
+        <span class="appname">MioCompression</span>
+        <span class="tb-sub">26.12.0</span>
+      </div>
+      <div class="tb-r">
+        <button class="wbtn"><svg class="i sm"><use href="#i-sun"/></svg></button>
+        <button class="wbtn"><svg class="i sm"><use href="#i-min"/></svg></button>
+        <button class="wbtn"><svg class="i sm"><use href="#i-max"/></svg></button>
+        <button class="wbtn close"><svg class="i sm"><use href="#i-close"/></svg></button>
+      </div>
+    </div>
+    <div class="tabs">
+      <div class="tab">压缩</div><div class="tab on">解压</div><div class="tab">设置</div>
+      <div class="tabs-r"><span class="dot"></span>16 线程 · 7z.dll 已就绪</div>
+    </div>
+    <div class="pane">
+      <div class="ph"><h1>解压</h1><p>选择归档，确认输出位置与密码</p></div>
+      <div class="cols">
+        <div class="col">
+          <div class="card grow">
+            <div class="card-h"><span>待解压归档 · 3 项</span><span class="mono" style="font-size:11.5px;font-weight:400;color:var(--text3)">2.6 GB</span></div>
+            <div class="flist">
+              <div class="frow" style="height:48px">
+                <span class="fic arc"><svg class="i sm"><use href="#i-arc"/></svg></span>
+                <span class="grow" style="min-width:0"><span class="fname" style="display:block">客户资料/2026-Q4.zip</span><span class="fpath" style="display:block">ZIP · 486 MB · 无密码</span></span>
+                <span class="pill ok">就绪</span>
+                <button class="fdel"><svg class="i sm"><use href="#i-x"/></svg></button>
+              </div>
+              <div class="frow" style="height:48px">
+                <span class="fic lnk"><svg class="i sm"><use href="#i-arc"/></svg></span>
+                <span class="grow" style="min-width:0"><span class="fname" style="display:block">备份/系统镜像.7z.001</span><span class="fpath" style="display:block">7z · 2.0 GB · 分卷 3 卷</span></span>
+                <span class="pill warn">分卷</span>
+                <button class="fdel"><svg class="i sm"><use href="#i-x"/></svg></button>
+              </div>
+              <div class="frow" style="height:48px">
+                <span class="fic img"><svg class="i sm"><use href="#i-arc"/></svg></span>
+                <span class="grow" style="min-width:0"><span class="fname" style="display:block">项目/交付包.zip</span><span class="fpath" style="display:block">ZIP · 128 MB · 需要密码</span></span>
+                <span class="pill err"><svg class="i sm"><use href="#i-lock"/></svg>加密</span>
+                <button class="fdel"><svg class="i sm"><use href="#i-x"/></svg></button>
+              </div>
+              <div class="frow" style="height:48px;opacity:.6">
+                <span class="fic"><svg class="i sm"><use href="#i-file"/></svg></span>
+                <span class="grow" style="min-width:0"><span class="fname" style="display:block">拖入 .zip / .7z / .tar / .csa</span><span class="fpath" style="display:block">也可从资源管理器直接拖到窗口</span></span>
+              </div>
+            </div>
+            <div class="dropzone"><svg class="i sm"><use href="#i-drag"/></svg>拖入归档文件</div>
+          </div>
+        </div>
+        <div class="col">
+          <div class="card">
+            <div class="card-h"><span>输出</span><span class="pill blue mono">解压到</span></div>
+            <div class="card-b">
+              <div>
+                <div class="lbl sm" style="margin-bottom:4px">输出到</div>
+                <div class="inp mono"><svg class="i sm" style="margin-right:7px;color:var(--text3)"><use href="#i-folder"/></svg>C:\Users\mioru\Downloads</div>
+              </div>
+              <div class="row between">
+                <span class="lbl sm">为每个归档建子文件夹</span>
+                <span class="sw on"></span>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-h"><span>密码</span><span class="pill warn">1 个归档需要密码</span></div>
+            <div class="card-b">
+              <div class="inp mono focus" style="justify-content:space-between">••••••••••<svg class="i sm"><use href="#i-eye"/></svg></div>
+              <div class="row between">
+                <label class="row" style="gap:7px"><span class="ck on"><svg class="i sm"><use href="#i-check"/></svg></span><span class="lbl sm">显示明文</span></label>
+                <label class="row" style="gap:7px"><span class="ck on"><svg class="i sm"><use href="#i-check"/></svg></span><span class="lbl sm">记住密码</span></label>
+              </div>
+              <div>
+                <div class="lbl sm" style="margin-bottom:4px">备注 <span style="color:var(--err)">必填</span></div>
+                <div class="inp" style="color:var(--text3)">必填，例如：工作备份</div>
+              </div>
+            </div>
+          </div>
+          <div class="coll">
+            <div class="coll-h"><span class="t">解压选项</span><span class="sumchip">同名 覆盖 · 打开文件夹 开</span><span class="chev"><svg class="i sm"><use href="#i-chev"/></svg></span></div>
+            <div class="coll-b">
+              <div class="row between" style="padding:2px 0 8px"><span class="lbl">同名冲突</span><span class="seg"><span>跳过</span><span class="on">覆盖</span><span>重命名</span></span></div>
+              <div class="row between"><span class="lbl">解压后打开文件夹</span><span class="sw on"></span></div>
+            </div>
+          </div>
+          <button class="link" data-expand-all style="align-self:flex-end">全部展开</button>
+        </div>
+      </div>
+      <div class="abar">
+        <div class="sum">3 个归档 · 共 <b class="mono">2.6 GB</b> · 预计解压 <b class="mono">11.2s</b></div>
+        <button class="btn pri lg"><svg class="i sm"><use href="#i-extract"/></svg>开始解压</button>
+      </div>
+    </div>
+  </div>
+</section>
+<!-- ============ 04 操作窗口（浏览 + 操作合一） ============ -->
+<section class="mock" data-cat="op">
+  <div class="mhead">
+    <div class="mnum">04</div>
+    <div>
+      <h2>操作窗口 · 浏览与操作合一</h2>
+      <p>单窗口多标签：双击归档、Ctrl+O、或从快捷模式点「打开操作窗口」，都在同一扇窗里新增或聚焦标签，不会开出一排重复窗口。</p>
+      <p>删除、重命名等改动先进暂存区，底部显示「3 个待应用改动」，点「应用改动」才真正重写归档。</p>
+    </div>
+  </div>
+  <div class="win">
+    <div class="tb">
+      <div class="tb-l">
+        <span class="tlogo"><svg class="i sm"><use href="#i-arc"/></svg></span>
+        <span class="appname">操作</span>
+        <span class="tb-sub">· Desktop.zip</span>
+        <span class="pill" style="margin-left:4px">已打开</span>
+      </div>
+      <div class="tb-r">
+        <button class="wbtn"><svg class="i sm"><use href="#i-min"/></svg></button>
+        <button class="wbtn close"><svg class="i sm"><use href="#i-close"/></svg></button>
+      </div>
+    </div>
+    <div class="optabs">
+      <div class="otab on"><svg class="i sm"><use href="#i-arc"/></svg><span class="nt">Desktop.zip</span><span class="badge">3</span><span class="x">×</span></div>
+      <div class="otab"><svg class="i sm"><use href="#i-arc"/></svg><span class="nt">备份 2026-11.7z</span><span class="x">×</span></div>
+      <div class="otab"><svg class="i sm"><use href="#i-arc"/></svg><span class="nt">素材.rar</span><span class="x">×</span></div>
+      <div class="otab add"><svg class="i sm"><use href="#i-plus"/></svg></div>
+      <span class="hint">Ctrl+O 打开归档 · 重复唤起只新增或聚焦标签</span>
+    </div>
+    <div class="opbody">
+      <div class="side">
+        <div class="side-t">归档结构</div>
+        <div class="tree">
+          <div class="tnode"><svg class="i sm" style="color:var(--text3)"><use href="#i-arc"/></svg>Desktop.zip<span class="cnt">128</span></div>
+          <div class="tnode sub on"><svg class="i sm"><use href="#i-folder"/></svg>1145<span class="cnt">24</span></div>
+          <div class="tnode sub"><svg class="i sm"><use href="#i-folder"/></svg>图片<span class="cnt">56</span></div>
+          <div class="tnode sub"><svg class="i sm"><use href="#i-folder"/></svg>文档<span class="cnt">31</span></div>
+          <div class="tnode sub"><svg class="i sm"><use href="#i-folder"/></svg>其他<span class="cnt">17</span></div>
+        </div>
+        <div class="side-info">
+          <div class="side-t" style="padding:0 0 5px">压缩包信息</div>
+          <div class="kv"><span>格式</span><b>ZIP</b></div>
+          <div class="kv"><span>归档大小</span><b>2.4 MB</b></div>
+          <div class="kv"><span>项目</span><b>128 项</b></div>
+          <div class="kv"><span>加密</span><b>无密码</b></div>
+          <div class="kv"><span>修改时间</span><b>11-30 09:15</b></div>
+        </div>
+      </div>
+      <div class="opmain">
+        <div class="crumb"><b>Desktop.zip</b><span class="sp">/</span><b>1145</b><span style="margin-left:auto;font-size:11px">24 项</span></div>
+        <div class="toolbar">
+          <button class="btn pri"><svg class="i sm"><use href="#i-extract"/></svg>解压</button>
+          <button class="btn ghost"><svg class="i sm"><use href="#i-shield"/></svg>校验</button>
+          <button class="btn ghost"><svg class="i sm"><use href="#i-plus"/></svg>添加文件</button>
+          <button class="btn danger"><svg class="i sm"><use href="#i-trash"/></svg>删除</button>
+          <button class="btn ghost" style="padding:0 8px"><svg class="i sm"><use href="#i-more"/></svg></button>
+          <div class="searchbox"><svg class="i sm"><use href="#i-search"/></svg>在归档内搜索</div>
+        </div>
+        <div class="tbl">
+          <div class="tr th"><span></span><span>名称</span><span class="num">大小</span><span class="num">压缩后</span><span>修改时间</span></div>
+          <div class="tr">
+            <span class="ck"></span>
+            <span class="nm"><span class="fic" style="background:rgba(76,154,255,.12);color:#8fd1ff"><svg class="i sm"><use href="#i-folder"/></svg></span><span>图片</span></span>
+            <span class="num">—</span><span class="num">—</span>
+            <span class="mono" style="font-size:11px;color:var(--text3)">2026-11-28 14:02</span>
+          </div>
+          <div class="tr">
+            <span class="ck"></span>
+            <span class="nm"><span class="fic lnk"><svg class="i sm"><use href="#i-file"/></svg></span><span>1145\MioCompression.lnk</span></span>
+            <span class="num">1.2 KB</span><span class="num">0.4 KB</span>
+            <span class="mono" style="font-size:11px;color:var(--text3)">2026-11-30 09:15</span>
+          </div>
+          <div class="tr">
+            <span class="ck"></span>
+            <span class="nm"><span class="fic img"><svg class="i sm"><use href="#i-img"/></svg></span><span>截图_2026-12-01_143012.png</span></span>
+            <span class="num">2.1 MB</span><span class="num">2.0 MB</span>
+            <span class="mono" style="font-size:11px;color:var(--text3)">2026-12-01 14:30</span>
+          </div>
+          <div class="tr">
+            <span class="ck"></span>
+            <span class="nm"><span class="fic"><svg class="i sm"><use href="#i-file"/></svg></span><span>客户资料 2026-Q4.docx</span></span>
+            <span class="num">348 KB</span><span class="num">96 KB</span>
+            <span class="mono" style="font-size:11px;color:var(--text3)">2026-11-26 10:08</span>
+          </div>
+          <div class="tr sel">
+            <span class="ck on"><svg class="i sm"><use href="#i-check"/></svg></span>
+            <span class="nm"><span class="fic arc"><svg class="i sm"><use href="#i-arc"/></svg></span><span>归档 2026-11-20.7z</span></span>
+            <span class="num">12.3 MB</span><span class="num">11.9 MB</span>
+            <span class="mono" style="font-size:11px;color:var(--text3)">2026-11-20 18:44</span>
+          </div>
+          <div class="tr sel">
+            <span class="ck on"><svg class="i sm"><use href="#i-check"/></svg></span>
+            <span class="nm"><span class="fic img"><svg class="i sm"><use href="#i-img"/></svg></span><span>图标集/icons.svg</span></span>
+            <span class="num">42 KB</span><span class="num">12 KB</span>
+            <span class="mono" style="font-size:11px;color:var(--text3)">2026-11-29 08:20</span>
+          </div>
+          <div class="tr">
+            <span class="ck"></span>
+            <span class="nm"><span class="fic"><svg class="i sm"><use href="#i-file"/></svg></span><span>说明.txt</span></span>
+            <span class="num">2.4 KB</span><span class="num">1.1 KB</span>
+            <span class="mono" style="font-size:11px;color:var(--text3)">2026-11-30 09:15</span>
+          </div>
+          <div style="flex:1;min-height:40px;display:grid;place-items:center;border:1px dashed #2f3d4d;border-radius:10px;margin:10px 12px;color:var(--text3);font-size:11.5px">把文件拖进这个窗口即可加入归档</div>
+        </div>
+      </div>
+      <div class="detail">
+        <div class="dhead">
+          <div class="big"><svg class="i"><use href="#i-arc"/></svg></div>
+          <div class="dname">归档 2026-11-20.7z</div>
+          <span class="pill warn">已暂存 · 待删除</span>
+        </div>
+        <div class="kv"><span>类型</span><b>7z 归档</b></div>
+        <div class="kv"><span>原始大小</span><b>12.3 MB</b></div>
+        <div class="kv"><span>压缩后</span><b>11.9 MB</b></div>
+        <div class="kv"><span>压缩率</span><b>3.3%</b></div>
+        <div class="kv"><span>修改时间</span><b>2026-11-20 18:44</b></div>
+        <div class="kv" style="align-items:flex-start"><span>包内路径</span><b style="text-align:right;word-break:break-all">Desktop.zip / 1145 / 归档 2026-11-20.7z</b></div>
+        <div style="margin-top:auto;display:flex;flex-direction:column;gap:8px">
+          <button class="btn"><svg class="i sm"><use href="#i-extract"/></svg>解压此文件</button>
+          <button class="btn danger"><svg class="i sm"><use href="#i-trash"/></svg>删除</button>
+        </div>
+      </div>
+    </div>
+    <div class="statusbar">
+      <span>已选 <b style="color:var(--text2)">2 项</b> · 12.4 MB</span>
+      <span class="row" style="gap:8px">
+        <span class="pill warn">3 个待应用改动</span>
+        <button class="btn pri sm">应用改动</button>
+        <button class="btn ghost sm">放弃</button>
+      </span>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 05 操作窗口 · 右键菜单与拖拽 ============ -->
+<section class="mock" data-cat="op">
+  <div class="mhead">
+    <div class="mnum">05</div>
+    <div>
+      <h2>操作窗口 · 右键菜单与拖拽反馈</h2>
+      <p>右键菜单只做归档内的动作：解压、删除、重命名、属性；删除始终先进暂存，绝不立即破坏原文件。</p>
+      <p>拖入时整块主区给出虚线蓝框提示；拖出到资源管理器等价于解压到目标位置，方向相反、结果一致。</p>
+      <p>标签页是同一窗口的不同归档：切换标签不重开窗口，暂存改动也按标签各自独立。</p>
+    </div>
+  </div>
+  <div class="win">
+    <div class="tb">
+      <div class="tb-l">
+        <span class="tlogo"><svg class="i sm"><use href="#i-arc"/></svg></span>
+        <span class="appname">操作</span>
+        <span class="tb-sub">· Desktop.zip</span>
+        <span class="pill warn" style="margin-left:4px">拖动中</span>
+      </div>
+      <div class="tb-r">
+        <button class="wbtn"><svg class="i sm"><use href="#i-min"/></svg></button>
+        <button class="wbtn close"><svg class="i sm"><use href="#i-close"/></svg></button>
+      </div>
+    </div>
+    <div class="optabs">
+      <div class="otab on"><svg class="i sm"><use href="#i-arc"/></svg><span class="nt">Desktop.zip</span><span class="badge">3</span><span class="x">×</span></div>
+      <div class="otab"><svg class="i sm"><use href="#i-arc"/></svg><span class="nt">备份 2026-11.7z</span><span class="x">×</span></div>
+      <div class="otab"><svg class="i sm"><use href="#i-arc"/></svg><span class="nt">素材.rar</span><span class="x">×</span></div>
+      <div class="otab add"><svg class="i sm"><use href="#i-plus"/></svg></div>
+      <span class="hint">同一窗口 · 3 个归档标签</span>
+    </div>
+    <div class="opbody">
+      <div class="side">
+        <div class="side-t">归档结构</div>
+        <div class="tree">
+          <div class="tnode"><svg class="i sm" style="color:var(--text3)"><use href="#i-arc"/></svg>Desktop.zip<span class="cnt">128</span></div>
+          <div class="tnode sub on"><svg class="i sm"><use href="#i-folder"/></svg>1145<span class="cnt">24</span></div>
+          <div class="tnode sub"><svg class="i sm"><use href="#i-folder"/></svg>图片<span class="cnt">56</span></div>
+          <div class="tnode sub"><svg class="i sm"><use href="#i-folder"/></svg>文档<span class="cnt">31</span></div>
+          <div class="tnode sub"><svg class="i sm"><use href="#i-folder"/></svg>其他<span class="cnt">17</span></div>
+        </div>
+        <div class="side-info">
+          <div class="side-t" style="padding:0 0 5px">压缩包信息</div>
+          <div class="kv"><span>格式</span><b>ZIP</b></div>
+          <div class="kv"><span>归档大小</span><b>2.4 MB</b></div>
+          <div class="kv"><span>项目</span><b>128 项</b></div>
+          <div class="kv"><span>加密</span><b>无密码</b></div>
+        </div>
+      </div>
+      <div class="opmain">
+        <div class="crumb"><b>Desktop.zip</b><span class="sp">/</span><b>1145</b><span style="margin-left:auto;font-size:11px">24 项</span></div>
+        <div class="toolbar">
+          <button class="btn pri"><svg class="i sm"><use href="#i-extract"/></svg>解压</button>
+          <button class="btn ghost"><svg class="i sm"><use href="#i-shield"/></svg>校验</button>
+          <button class="btn ghost"><svg class="i sm"><use href="#i-plus"/></svg>添加文件</button>
+          <button class="btn danger"><svg class="i sm"><use href="#i-trash"/></svg>删除</button>
+          <button class="btn ghost" style="padding:0 8px"><svg class="i sm"><use href="#i-more"/></svg></button>
+          <div class="searchbox"><svg class="i sm"><use href="#i-search"/></svg>在归档内搜索</div>
+        </div>
+        <div class="tbl">
+          <div class="tr th"><span></span><span>名称</span><span class="num">大小</span><span class="num">压缩后</span><span>修改时间</span></div>
+          <div class="tr">
+            <span class="ck"></span>
+            <span class="nm"><span class="fic" style="background:rgba(76,154,255,.12);color:#8fd1ff"><svg class="i sm"><use href="#i-folder"/></svg></span><span>图片</span></span>
+            <span class="num">—</span><span class="num">—</span>
+            <span class="mono" style="font-size:11px;color:var(--text3)">2026-11-28 14:02</span>
+          </div>
+          <div class="tr">
+            <span class="ck"></span>
+            <span class="nm"><span class="fic lnk"><svg class="i sm"><use href="#i-file"/></svg></span><span>1145\MioCompression.lnk</span></span>
+            <span class="num">1.2 KB</span><span class="num">0.4 KB</span>
+            <span class="mono" style="font-size:11px;color:var(--text3)">2026-11-30 09:15</span>
+          </div>
+          <div class="tr sel">
+            <span class="ck on"><svg class="i sm"><use href="#i-check"/></svg></span>
+            <span class="nm"><span class="fic img"><svg class="i sm"><use href="#i-img"/></svg></span><span>截图_2026-12-01_143012.png</span></span>
+            <span class="num">2.1 MB</span><span class="num">2.0 MB</span>
+            <span class="mono" style="font-size:11px;color:var(--text3)">2026-12-01 14:30</span>
+          </div>
+          <div class="tr hov">
+            <span class="ck"></span>
+            <span class="nm"><span class="fic"><svg class="i sm"><use href="#i-file"/></svg></span><span>客户资料 2026-Q4.docx</span></span>
+            <span class="num">348 KB</span><span class="num">96 KB</span>
+            <span class="mono" style="font-size:11px;color:var(--text3)">2026-11-26 10:08</span>
+          </div>
+          <div class="tr">
+            <span class="ck"></span>
+            <span class="nm"><span class="fic arc"><svg class="i sm"><use href="#i-arc"/></svg></span><span>归档 2026-11-20.7z</span></span>
+            <span class="num">12.3 MB</span><span class="num">11.9 MB</span>
+            <span class="mono" style="font-size:11px;color:var(--text3)">2026-11-20 18:44</span>
+          </div>
+          <div class="tr">
+            <span class="ck"></span>
+            <span class="nm"><span class="fic img"><svg class="i sm"><use href="#i-img"/></svg></span><span>图标集/icons.svg</span></span>
+            <span class="num">42 KB</span><span class="num">12 KB</span>
+            <span class="mono" style="font-size:11px;color:var(--text3)">2026-11-29 08:20</span>
+          </div>
+          <div class="tr">
+            <span class="ck"></span>
+            <span class="nm"><span class="fic"><svg class="i sm"><use href="#i-file"/></svg></span><span>说明.txt</span></span>
+            <span class="num">2.4 KB</span><span class="num">1.1 KB</span>
+            <span class="mono" style="font-size:11px;color:var(--text3)">2026-11-30 09:15</span>
+          </div>
+        </div>
+      </div>
+      <div class="detail">
+        <div class="dhead">
+          <div class="big" style="background:rgba(76,154,255,.12);color:#8fd1ff"><svg class="i"><use href="#i-img"/></svg></div>
+          <div class="dname">截图_2026-12-01_143012.png</div>
+          <span class="pill blue">已选 1 项</span>
+        </div>
+        <div class="kv"><span>类型</span><b>PNG 图片</b></div>
+        <div class="kv"><span>原始大小</span><b>2.1 MB</b></div>
+        <div class="kv"><span>压缩后</span><b>2.0 MB</b></div>
+        <div class="kv"><span>压缩率</span><b>4.8%</b></div>
+        <div class="kv"><span>修改时间</span><b>2026-12-01 14:30</b></div>
+        <div style="margin-top:auto;display:flex;flex-direction:column;gap:8px">
+          <button class="btn"><svg class="i sm"><use href="#i-extract"/></svg>解压此文件</button>
+          <button class="btn danger"><svg class="i sm"><use href="#i-trash"/></svg>删除</button>
+        </div>
+      </div>
+    </div>
+    <div class="dragover" style="right:260px">
+      <div class="txt"><svg class="i"><use href="#i-drag"/></svg>松开以加入压缩包</div>
+    </div>
+    <div class="ctx" style="left:648px;top:360px">
+      <div class="it"><svg class="i sm"><use href="#i-extract"/></svg>解压到…</div>
+      <div class="it"><svg class="i sm"><use href="#i-extract"/></svg>解压到此处</div>
+      <div class="sep"></div>
+      <div class="it red"><svg class="i sm"><use href="#i-trash"/></svg>删除此文件</div>
+      <div class="it"><svg class="i sm"><use href="#i-file"/></svg>重命名</div>
+      <div class="sep"></div>
+      <div class="it"><svg class="i sm"><use href="#i-more"/></svg>属性</div>
+    </div>
+    <div class="dragtip"><svg class="i sm"><use href="#i-drag"/></svg>拖出到资源管理器 = 解压到目标位置</div>
+    <div class="ghost" style="right:284px;bottom:64px"><svg class="i sm"><use href="#i-file"/></svg>3 个文件</div>
+    <div class="statusbar">
+      <span>已选 <b style="color:var(--text2)">1 项</b> · 2.1 MB</span>
+      <span class="row" style="gap:8px">
+        <span class="pill warn">3 个待应用改动</span>
+        <button class="btn pri sm">应用改动</button>
+        <button class="btn ghost sm">放弃</button>
+      </span>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 06 快捷模式 ============ -->
+<section class="mock" data-cat="main">
+  <div class="mhead">
+    <div class="mnum">06</div>
+    <div>
+      <h2>快捷模式（轻量入口）</h2>
+      <p>从右键菜单、托盘或「拖到托盘图标」唤起，只有一个投递区、一个格式分段、两个按钮。</p>
+      <p>它只做一件事：把东西快速压成一个包。要看归档内容、要删要改，点「打开操作窗口」或按 Ctrl+O，交给那一扇窗。</p>
+    </div>
+  </div>
+  <div class="win sm">
+    <div class="tb">
+      <div class="tb-l">
+        <span class="tlogo"><svg class="i sm"><use href="#i-layers"/></svg></span>
+        <span class="appname">MioCompression</span>
+        <span class="tb-sub">· 快捷</span>
+      </div>
+      <div class="tb-r"><button class="wbtn close"><svg class="i sm"><use href="#i-close"/></svg></button></div>
+    </div>
+    <div style="flex:1;min-height:0;padding:14px 16px;display:flex;flex-direction:column;gap:11px;overflow:hidden">
+      <div style="flex:1;min-height:0;border:1.5px dashed #35445a;border-radius:14px;background:rgba(76,154,255,.035);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px">
+        <span style="width:38px;height:38px;border-radius:12px;background:rgba(76,154,255,.12);color:#8fd1ff;display:grid;place-items:center">
+          <svg class="i" style="width:18px;height:18px"><use href="#i-drag"/></svg>
+        </span>
+        <span style="font-size:12.5px;color:var(--text2)">拖入文件或文件夹</span>
+        <span style="font-size:11px;color:var(--text3)">自动以当天日期命名，输出到桌面</span>
+      </div>
+      <div class="row between">
+        <span class="lbl sm">输出格式</span>
+        <span class="seg"><span class="on">ZIP</span><span>7z</span><span>CSA</span></span>
+      </div>
+      <div class="row" style="gap:8px">
+        <button class="btn ghost grow">打开操作窗口</button>
+        <button class="btn pri grow">开始压缩</button>
+      </div>
+      <div style="text-align:center;font-size:10.5px;color:var(--text3)">Ctrl+O 或上方按钮打开操作窗口 · 拖入压缩包会直接在那里打开</div>
+    </div>
+  </div>
+</section>
+<!-- ============ 07 任务窗口 ============ -->
+<section class="mock" data-cat="task">
+  <div class="mhead">
+    <div class="mnum">07</div>
+    <div>
+      <h2>任务窗口（保留现有结构）</h2>
+      <p>左为解压任务，右为校验任务，共用同一套骨架：大号百分比、进度条、一行摘要、几行文件状态、底部动作。</p>
+      <p>任务窗口只承接执行与结果，不做浏览、不设参数；校验任务的哈希按所选归档文件计算，分卷归档即当前这一卷。</p>
+      <p>完成页的「查看内容」带着这个归档打开操作窗口，只是聚焦或新增一个标签，不用再选一次文件。</p>
+    </div>
+  </div>
+  <div class="stage">
+    <div class="taskwin">
+      <div class="tb">
+        <div class="tb-l">
+          <span class="tlogo" style="background:linear-gradient(160deg,#3ddc84,#2aa864);color:#04140b"><svg class="i sm"><use href="#i-extract"/></svg></span>
+          <span class="appname">解压任务</span>
+          <span class="tb-sub">· Desktop.zip</span>
+        </div>
+        <div class="tb-r">
+          <button class="wbtn"><svg class="i sm"><use href="#i-min"/></svg></button>
+          <button class="wbtn close"><svg class="i sm"><use href="#i-close"/></svg></button>
+        </div>
+      </div>
+      <div class="task-body">
+        <div class="row between">
+          <div>
+            <div class="bigpct">100%</div>
+            <div class="lbl sm" style="margin-top:5px">已结束 · 用时 12.4s</div>
+          </div>
+          <span class="pill ok"><svg class="i sm"><use href="#i-check"/></svg>完成</span>
+        </div>
+        <div class="prog"><i style="width:100%"></i></div>
+        <div class="row between">
+          <span class="lbl sm">3.2 GB → 3.2 GB</span>
+          <span class="lbl sm mono">128 文件 · 12.4s</span>
+        </div>
+        <div class="divider"></div>
+        <div class="stack" style="gap:0">
+          <div class="tline"><svg class="i sm" style="color:var(--ok)"><use href="#i-check"/></svg><span>图片/</span><span style="margin-left:auto" class="mono">56 项</span></div>
+          <div class="tline"><svg class="i sm" style="color:var(--ok)"><use href="#i-check"/></svg><span>1145\MioCompression.lnk</span><span style="margin-left:auto" class="mono">1.2 KB</span></div>
+          <div class="tline"><svg class="i sm" style="color:var(--ok)"><use href="#i-check"/></svg><span>截图_2026-12-01_143012.png</span><span style="margin-left:auto" class="mono">2.1 MB</span></div>
+          <div class="tline" style="border-bottom:0"><svg class="i sm" style="color:var(--ok)"><use href="#i-check"/></svg><span>归档 2026-11-20.7z</span><span style="margin-left:auto" class="mono">12.3 MB</span></div>
+        </div>
+        <div style="margin-top:auto;display:flex;flex-direction:column;gap:10px">
+          <div class="kv"><span>输出位置</span><b>C:\Users\mioru\Downloads\Desktop</b></div>
+          <div class="row" style="gap:8px">
+            <button class="btn ghost"><svg class="i sm"><use href="#i-shield"/></svg>校验</button>
+            <button class="btn ghost"><svg class="i sm"><use href="#i-arc"/></svg>查看内容</button>
+            <button class="btn ghost"><svg class="i sm"><use href="#i-folder"/></svg>打开文件夹</button>
+            <button class="btn" style="margin-left:auto">关闭</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="taskwin">
+      <div class="tb">
+        <div class="tb-l">
+          <span class="tlogo" style="background:linear-gradient(160deg,#4c9aff,#2f6fd0);color:#06121f"><svg class="i sm"><use href="#i-shield"/></svg></span>
+          <span class="appname">校验任务</span>
+          <span class="tb-sub">· Desktop.zip</span>
+        </div>
+        <div class="tb-r">
+          <button class="wbtn"><svg class="i sm"><use href="#i-min"/></svg></button>
+          <button class="wbtn close"><svg class="i sm"><use href="#i-close"/></svg></button>
+        </div>
+      </div>
+      <div class="task-body">
+        <div class="row between">
+          <div>
+            <div class="bigpct">100%</div>
+            <div class="lbl sm" style="margin-top:5px">已结束 · 用时 2.1s</div>
+          </div>
+          <span class="pill ok"><svg class="i sm"><use href="#i-check"/></svg>校验通过</span>
+        </div>
+        <div class="prog blue"><i style="width:100%"></i></div>
+        <div class="row between">
+          <span class="lbl sm">校验通过 · 128 个文件</span>
+          <span class="lbl sm mono">2.4 GB</span>
+        </div>
+        <div class="divider"></div>
+        <div class="stack">
+          <div class="hashline">
+            <div class="hk">SHA-256</div>
+            <div class="hv">9f2c4b1e7d3a58f0c6b2e94d1a7c3f85be0492d7c6a1f38e5b907d24c8a3e6f1</div>
+          </div>
+          <div class="hashline">
+            <div class="hk">BLAKE3</div>
+            <div class="hv">3ad8c0f1e6b7425d98c3a1f07be64d2c5a8f39012e7d4b6c8a1f5e30d9c7b24e</div>
+          </div>
+        </div>
+        <div class="note" style="padding:0;line-height:1.7">哈希按所选归档文件计算；分卷归档即当前这一卷。</div>
+        <div style="margin-top:auto;display:flex;justify-content:flex-end">
+          <button class="btn">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 08 设置 ============ -->
+<section class="mock" data-cat="set">
+  <div class="mhead">
+    <div class="mnum">08</div>
+    <div>
+      <h2>设置（原「更多」全部并入）</h2>
+      <p>左侧固定七项导航，右侧当前页；常规、文件操作、外观、系统集成、引擎、密码库、关于与更新都在这里，不再藏进「更多」菜单。</p>
+      <p>设置页同样用折叠卡，默认只展开当前最重要的一组；危险操作单独沉底。</p>
+    </div>
+  </div>
+  <div class="win">
+    <div class="tb">
+      <div class="tb-l">
+        <span class="tlogo"><svg class="i sm"><use href="#i-layers"/></svg></span>
+        <span class="appname">设置</span>
+        <span class="tb-sub">· MioCompression</span>
+      </div>
+      <div class="tb-r">
+        <button class="wbtn"><svg class="i sm"><use href="#i-sun"/></svg></button>
+        <button class="wbtn"><svg class="i sm"><use href="#i-min"/></svg></button>
+        <button class="wbtn"><svg class="i sm"><use href="#i-max"/></svg></button>
+        <button class="wbtn close"><svg class="i sm"><use href="#i-close"/></svg></button>
+      </div>
+    </div>
+    <div class="setbody">
+      <div class="setnav">
+        <div class="side-t" style="padding:0 10px 7px">设置</div>
+        <div class="navi"><svg class="i sm"><use href="#i-layers"/></svg>常规</div>
+        <div class="navi on"><svg class="i sm"><use href="#i-folder"/></svg>文件操作</div>
+        <div class="navi"><svg class="i sm"><use href="#i-sun"/></svg>外观</div>
+        <div class="navi"><svg class="i sm"><use href="#i-shield"/></svg>系统集成</div>
+        <div class="navi"><svg class="i sm"><use href="#i-arc"/></svg>引擎<span class="badge">7z.dll</span></div>
+        <div class="navi"><svg class="i sm"><use href="#i-key"/></svg>密码库<span class="badge">5</span></div>
+        <div class="navi"><svg class="i sm"><use href="#i-refresh"/></svg>关于与更新</div>
+        <div style="margin-top:auto;padding:8px 10px 0;font-size:10.5px;color:var(--text3)">版本 26.12.0 · 已是最新</div>
+      </div>
+      <div class="setmain">
+        <div class="ph" style="margin-bottom:2px"><h1 style="font-size:18px">设置 / 文件操作</h1><p>决定解压、压缩、改写归档时的默认动作</p></div>
+        <div class="coll open">
+          <div class="coll-h"><span class="t">默认行为</span><span class="sumchip">4 项</span><span class="chev"><svg class="i sm"><use href="#i-chev"/></svg></span></div>
+          <div class="coll-b" style="padding:0 0 8px">
+            <div class="srow"><span class="k">解压后打开文件夹</span><span class="v"><span class="sw on"></span></span></div>
+            <div class="srow"><span class="k">同名冲突</span><span class="v"><span class="seg"><span>跳过</span><span class="on">覆盖</span><span>重命名</span></span></span></div>
+            <div class="srow"><span class="k">压缩后删除源文件</span><span class="v"><span class="sw"></span></span></div>
+            <div class="srow"><span class="k">默认输出位置</span><span class="v"><span class="inp mono" style="width:250px">C:\Users\mioru\Desktop\输出</span><button class="btn sm ghost">浏览</button></span></div>
+          </div>
+        </div>
+        <div class="coll open">
+          <div class="coll-h"><span class="t">归档操作</span><span class="sumchip">3 项</span><span class="chev"><svg class="i sm"><use href="#i-chev"/></svg></span></div>
+          <div class="coll-b" style="padding:0 0 8px">
+            <div class="srow"><span class="k">删除时重写归档</span><span class="v"><span class="sw on"></span></span></div>
+            <div class="srow"><span class="k">追加时保留原压缩方法</span><span class="v"><span class="sw on"></span></span></div>
+            <div class="srow"><span class="k">应用前备份 .bak</span><span class="v"><span class="sw on"></span></span></div>
+            <div class="note">开启后重写归档会先生成临时文件，成功再替换原文件，并额外保留一份 .bak。</div>
+          </div>
+        </div>
+        <div class="coll open">
+          <div class="coll-h"><span class="t">性能</span><span class="sumchip">线程 16 · 内存 8 GB</span><span class="chev"><svg class="i sm"><use href="#i-chev"/></svg></span></div>
+          <div class="coll-b" style="padding:0 0 8px">
+            <div class="srow"><span class="k" style="width:70px">线程</span><div class="slider" style="max-width:320px"><div class="track"><div class="fill" style="width:50%"></div><div class="knob" style="left:50%"></div></div></div><span class="mono" style="font-size:11.5px;margin-left:8px">16 / 32</span></div>
+            <div class="srow"><span class="k">内存上限</span><span class="v"><span class="seg"><span>2G</span><span>4G</span><span class="on">8G</span><span>不限</span></span></span></div>
+          </div>
+        </div>
+        <div class="danger">
+          <div>
+            <div style="font-size:12px;color:#ffb4b4">清空密码库</div>
+            <div style="font-size:10.5px;color:var(--text3);margin-top:2px">删除本机保存的全部密码，不可恢复</div>
+          </div>
+          <button class="btn danger" style="margin-left:auto"><svg class="i sm"><use href="#i-key"/></svg>清空密码库</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 09 密码库 + 对话框 + Toast ============ -->
+<section class="mock" data-cat="dlg">
+  <div class="mhead">
+    <div class="mnum">09</div>
+    <div>
+      <h2>密码库 · 对话框 · Toast</h2>
+      <p>密码库是设置里的一个子页，表格按备注区分；添加密码必须有备注，否则无法在解压时自动匹配。</p>
+      <p>删除永远是暂存：弹窗明确写出「只在你点应用改动后写入」，原归档在重写完成前保持不变。右上角 Toast 只做轻提示，不打断操作。</p>
+    </div>
+  </div>
+  <div class="win">
+    <div class="tb">
+      <div class="tb-l">
+        <span class="tlogo"><svg class="i sm"><use href="#i-key"/></svg></span>
+        <span class="appname">设置</span>
+        <span class="tb-sub">· 密码库</span>
+      </div>
+      <div class="tb-r">
+        <button class="wbtn"><svg class="i sm"><use href="#i-min"/></svg></button>
+        <button class="wbtn"><svg class="i sm"><use href="#i-max"/></svg></button>
+        <button class="wbtn close"><svg class="i sm"><use href="#i-close"/></svg></button>
+      </div>
+    </div>
+    <div class="pwbody">
+      <div class="pwmain">
+        <div class="ph row between">
+          <div><h1>密码库</h1><p>记住的密码按备注区分，解压时自动匹配</p></div>
+          <button class="btn pri"><svg class="i sm"><use href="#i-plus"/></svg>添加密码</button>
+        </div>
+        <div class="ptbl">
+          <div class="prow ph"><span>备注</span><span>密码</span><span>使用次数</span><span>最近使用</span><span></span></div>
+          <div class="prow">
+            <span style="color:var(--text)">季度备份</span>
+            <span class="mono" style="color:var(--text3)">••••••••</span>
+            <span class="mono">12</span>
+            <span class="mono" style="color:var(--text3)">2026-12-01</span>
+            <span class="act"><span>填入</span><span>显示</span><span>编辑</span><span class="del">删除</span></span>
+          </div>
+          <div class="prow">
+            <span style="color:var(--text)">客户 A</span>
+            <span class="mono" style="color:var(--text3)">••••••</span>
+            <span class="mono">4</span>
+            <span class="mono" style="color:var(--text3)">2026-11-26</span>
+            <span class="act"><span>填入</span><span>显示</span><span>编辑</span><span class="del">删除</span></span>
+          </div>
+          <div class="prow">
+            <span style="color:var(--text)">家庭照片</span>
+            <span class="mono" style="color:var(--text3)">••••••••••</span>
+            <span class="mono">1</span>
+            <span class="mono" style="color:var(--text3)">2026-10-18</span>
+            <span class="act"><span>填入</span><span>显示</span><span>编辑</span><span class="del">删除</span></span>
+          </div>
+          <div class="prow">
+            <span style="color:var(--text)">工作备份</span>
+            <span class="mono" style="color:var(--text3)">••••••</span>
+            <span class="mono">9</span>
+            <span class="mono" style="color:var(--text3)">2026-11-30</span>
+            <span class="act"><span>填入</span><span>显示</span><span>编辑</span><span class="del">删除</span></span>
+          </div>
+          <div class="prow">
+            <span style="color:var(--text)">旧项目</span>
+            <span class="mono" style="color:var(--text3)">•••••</span>
+            <span class="mono">2</span>
+            <span class="mono" style="color:var(--text3)">2026-08-04</span>
+            <span class="act"><span>填入</span><span>显示</span><span>编辑</span><span class="del">删除</span></span>
+          </div>
+        </div>
+        <div style="font-size:11px;color:var(--text3)">密码经 Windows DPAPI 加密后保存在本机，不上传、不联网。</div>
+      </div>
+      <div class="pwside">
+        <div class="toast ok">
+          <svg class="i sm" style="color:var(--ok);margin-top:2px"><use href="#i-check"/></svg>
+          <div><div class="tt">已加入暂存 · 3 个文件</div><div class="ts">点「应用改动」后写入归档</div></div>
+        </div>
+        <div class="toast">
+          <svg class="i sm" style="color:var(--accent);margin-top:2px"><use href="#i-extract"/></svg>
+          <div><div class="tt">已解压 12 项到 下载</div><div class="ts">Desktop.zip / 1145</div></div>
+        </div>
+        <div class="toast">
+          <svg class="i sm" style="color:var(--accent);margin-top:2px"><use href="#i-shield"/></svg>
+          <div><div class="tt">校验通过 · SHA-256 已复制</div><div class="ts">128 个文件 · 2.4 GB</div></div>
+        </div>
+        <div class="dlg">
+          <div class="dh"><span>添加密码</span><svg class="i sm" style="color:var(--text3)"><use href="#i-close"/></svg></div>
+          <div>
+            <div class="lbl sm" style="margin-bottom:4px">密码</div>
+            <div class="inp mono focus" style="justify-content:space-between">••••••••••<svg class="i sm"><use href="#i-eye"/></svg></div>
+          </div>
+          <div>
+            <div class="lbl sm" style="margin-bottom:4px">备注 <span style="color:var(--err)">必填</span></div>
+            <div class="inp" style="color:var(--text3)">例如：工作备份</div>
+          </div>
+          <label class="row" style="gap:7px"><span class="ck"></span><span class="lbl sm">显示明文</span></label>
+          <div class="df"><button class="btn ghost sm">取消</button><button class="btn pri sm">保存</button></div>
+        </div>
+        <div class="dlg">
+          <div class="dh"><span>从压缩包删除 3 个文件？</span></div>
+          <div style="font-size:11.5px;color:var(--text2);line-height:1.7">改动只在你点“应用改动”后写入；原归档在重写完成前保持不变。</div>
+          <div class="df"><button class="btn ghost sm">取消</button><button class="btn danger sm">删除</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 10 信息架构与主流程 ============ -->
+<section class="mock" data-cat="none">
+  <div class="mhead">
+    <div class="mnum">10</div>
+    <div>
+      <h2>信息架构与主流程</h2>
+      <p>三层分工：主窗口负责「发起任务」，操作窗口负责「管理归档」，任务窗口只负责「执行与结果」，彼此不抢职责。</p>
+      <p>三条交互流都指向同一个原则：任何写操作先进暂存，应用时才重写归档；读操作（解压、拖出）从不改动原文件。</p>
+    </div>
+  </div>
+  <div class="win">
+    <div class="ia-strip">
+      <svg class="i sm" style="color:var(--accent)"><use href="#i-layers"/></svg>信息架构与主流程
+      <span style="margin-left:auto;font-size:11px;font-weight:400;color:var(--text3)">发起 / 管理 / 执行 三层分离</span>
+    </div>
+    <div class="ia">
+      <div class="ia-grid">
+        <div>
+          <div class="ia-card">
+            <div class="ia-tag">入口层</div>
+            <div class="ia-boxes">
+              <div class="ia-node">主窗口</div>
+              <div class="ia-node">快捷模式</div>
+              <div class="ia-node">Ctrl+O</div>
+              <div class="ia-node">任务完成页</div>
+            </div>
+          </div>
+          <div class="conn"></div>
+          <div class="ia-card">
+            <div class="ia-tag">主窗口 · 发起任务</div>
+            <div class="ia-node hi" style="justify-content:space-between;padding:0 12px">
+              <span>主窗口</span>
+              <span class="mini-row" style="justify-content:flex-end">
+                <span class="mini on">压缩</span><span class="mini">解压</span><span class="mini">设置</span>
+              </span>
+            </div>
+          </div>
+          <div class="conn"></div>
+          <div class="ia-card">
+            <div class="ia-tag">设置子页</div>
+            <div class="mini-row" style="justify-content:flex-start">
+              <span class="mini">常规</span><span class="mini on">文件操作</span><span class="mini">外观</span>
+              <span class="mini">系统集成</span><span class="mini">引擎</span><span class="mini">密码库</span><span class="mini">关于与更新</span>
+            </div>
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:10px">
+          <div class="ia-card">
+            <div class="ia-tag">独立窗口 · 管理归档</div>
+            <div class="ia-node hi" style="justify-content:flex-start;padding:0 12px;gap:9px">
+              <span>操作窗口</span><span class="mini">单窗口多标签</span>
+            </div>
+            <div class="mini-row" style="justify-content:flex-start;margin-top:8px">
+              <span class="mini">浏览</span><span class="mini">解压</span><span class="mini">校验</span>
+              <span class="mini">追加</span><span class="mini">删除</span><span class="mini">拖拽</span>
+            </div>
+            <div style="font-size:10.5px;color:var(--text3);margin-top:8px;line-height:1.6">改动先进暂存，应用时才重写归档；所有入口只新增或聚焦标签，不重复开窗</div>
+          </div>
+          <div class="ia-card">
+            <div class="ia-tag">独立窗口 · 执行与结果</div>
+            <div class="ia-node" style="justify-content:flex-start;padding:0 12px;gap:9px">
+              <span>任务窗口</span><span class="mini">只读结果</span>
+            </div>
+            <div class="mini-row" style="justify-content:flex-start;margin-top:8px">
+              <span class="mini">进度</span><span class="mini">结果</span><span class="mini">校验</span>
+            </div>
+            <div style="font-size:10.5px;color:var(--text3);margin-top:8px;line-height:1.6">不提供浏览与参数，关闭即散</div>
+          </div>
+        </div>
+      </div>
+      <div class="ia-card">
+        <div class="ia-tag">三条交互流</div>
+        <div class="flow">
+          <span class="fno">1</span><span class="mini">拖入文件</span><span class="arrow">→</span>
+          <span class="mini">暂存改动</span><span class="arrow">→</span>
+          <span class="mini on">应用（重写归档）</span>
+          <span style="color:var(--text3);margin-left:auto">原归档在重写完成前保持不变</span>
+        </div>
+        <div class="flow">
+          <span class="fno">2</span><span class="mini">拖出到资源管理器</span><span class="arrow">→</span>
+          <span class="mini on">解压到目标位置</span>
+          <span style="color:var(--text3);margin-left:auto">只读操作，不改归档</span>
+        </div>
+        <div class="flow">
+          <span class="fno">3</span><span class="mini">右键「删除此文件」</span><span class="arrow">→</span>
+          <span class="mini r">暂存</span><span class="arrow">→</span>
+          <span class="mini">应用改动后才写入</span>
+          <span style="color:var(--text3);margin-left:auto">不立即破坏</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+  // 顶部筛选 chip
+  var chips = document.querySelectorAll('.chip[data-filter]');
+  chips.forEach(function (chip) {
+    chip.addEventListener('click', function () {
+      chips.forEach(function (c) { c.classList.toggle('on', c === chip); });
+      var f = chip.dataset.filter;
+      document.querySelectorAll('.mock').forEach(function (m) {
+        var cat = m.dataset.cat || 'none';
+        var show = (f === 'all') || (cat === f);
+        m.classList.toggle('hide', !show);
+      });
+    });
+  });
+
+  // 折叠卡：点标题栏展开 / 收起
+  document.querySelectorAll('.coll-h').forEach(function (h) {
+    h.addEventListener('click', function () {
+      h.closest('.coll').classList.toggle('open');
+    });
+  });
+
+  // 「全部展开 / 全部收起」
+  document.querySelectorAll('[data-expand-all]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var win = btn.closest('.win');
+      var cards = Array.prototype.slice.call(win.querySelectorAll('.coll'));
+      var anyClosed = cards.some(function (c) { return !c.classList.contains('open'); });
+      cards.forEach(function (c) { c.classList.toggle('open', anyClosed); });
+      btn.textContent = anyClosed ? '全部收起' : '全部展开';
+    });
+  });
+  // 给每张界面加锚点，方便单独截图 / 分享
+  document.querySelectorAll('.mock').forEach(function (m, i) { m.id = 's' + (i + 1); });
+  if (location.hash) {
+    var target = document.querySelector(location.hash);
+    if (target) target.scrollIntoView();
+  }
+</script>
+</div>
+</body>
+</html>

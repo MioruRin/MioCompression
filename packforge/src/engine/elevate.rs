@@ -96,6 +96,8 @@ impl JobSpec {
             match self.mode {
                 super::Mode::Compress => "compress",
                 super::Mode::Extract => "extract",
+                // 校验是只读任务，不会提权；写出来只为 match 完整
+                super::Mode::Verify => "verify",
             },
         );
         line("fmt", self.format.code());

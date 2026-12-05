@@ -1,6 +1,7 @@
 //! 压缩页
 
 use super::*;
+use crate::engine::algo::Algo;
 
 pub(super) fn compress(app: &mut App, sk: &mut Sk) -> f32 {
     let p = sk.pal.clone();
@@ -37,41 +38,56 @@ pub(super) fn compress(app: &mut App, sk: &mut Sk) -> f32 {
     // ---- 输出格式 ----
     let fmt_desc = match app.opt.format {
         Format::Csa => "自研容器 · 分块并行 · 可选校验",
-        Format::Zip => "通用兼容 · 多线程压缩 · 可设 AES-256 密码",
+        Format::Zip => "通用兼容 · 并行 Deflate · 可设 AES-256 密码",
         Format::SevenZ => "7-Zip 原生格式 · 官方 LZMA2 · 可设 AES-256 密码",
-        Format::Tar => "仅打包不压缩 · 适合再交给别的工具",
+        Format::Tar => "容器只打包 · 算法负责压缩：Store 产出 .tar，其余 .tar.zst 等",
         Format::Raw => "无目录 · 单文件压缩流",
     };
     sk.sec(y, "输出格式", Some((fmt_desc, p.text3)));
     seg_card(app, sk, y + 12.0);
     y += 12.0 + 52.0 + 24.0;
 
-    // ---- 压缩密码：ZIP 与 7z 都带标准 AES-256 加密，别的格式不出这张卡 ----
-    if matches!(app.opt.format, Format::Zip | Format::SevenZ) {
-        pw_pane(app, sk, y);
-        y += 80.0 + 24.0;
+    // ---- 压缩密码：只有 ZIP 与 7z 带标准 AES-256 加密 ----
+    // 其它格式还留着密码时也要把卡片画出来：开始按钮正被这条密码挡着，
+    // 卡片一藏，用户就找不到地方清空它。
+    let pw_capable = matches!(app.opt.format, Format::Zip | Format::SevenZ);
+    let pw_left = !app.pw.comp_pw.trim().is_empty() || !app.pw.comp_pw2.trim().is_empty();
+    if pw_capable || pw_left {
+        y += pw_pane(app, sk, y) + 24.0;
     }
 
-    // ---- 压缩算法：7z 固定 LZMA2，算法网格不出现，避免选了别的却静默不用 ----
-    if app.opt.format == Format::SevenZ {
-        sk.sec(y, "压缩算法", Some(("LZMA2 · 由系统 7z.dll 编码", p.text3)));
-        y += 12.0 + 24.0;
-    } else {
-        let tail = format!("{} · 等级 {} · {}", app.opt.algo.label(), app.opt.level, app.opt.algo.desc());
-        sk.sec(y, "压缩算法", Some((&tail, p.text3)));
-        algo_grid(app, sk, y + 12.0);
-        y += 12.0 + 96.0 + 24.0;
+    // ---- 压缩算法：ZIP 固定 Deflate、7z 固定 LZMA2，不画算法网格，只给一行说明。
+    // 网格里摆着选不动的选项，比不画更糟：用户会以为选了就生效。
+    match app.opt.format {
+        Format::SevenZ => {
+            sk.sec(y, "压缩算法", Some(("LZMA2 · 由系统 7z.dll 编码", p.text3)));
+            y += 12.0 + 24.0;
+        }
+        Format::Zip => {
+            sk.sec(
+                y,
+                "压缩算法",
+                Some(("Deflate · 内置并行编码 · 等级 0–9", p.text3)),
+            );
+            y += 12.0 + 24.0;
+        }
+        _ => {
+            let tail = format!(
+                "{} · 等级 {} · {}",
+                app.opt.algo.label(),
+                app.opt.level,
+                app.opt.algo.desc()
+            );
+            sk.sec(y, "压缩算法", Some((&tail, p.text3)));
+            y += 12.0 + algo_grid(app, sk, y + 12.0) + 24.0;
+        }
     }
 
-    // ---- 参数 / 输出 ----
-    param_pane(app, sk, y);
+    // ---- 参数卡：只画当前格式与算法真正支持的项 ----
+    // 左列按需叠卡（性能 + 格式选项），右列输出卡固定高度，页面按较高的一侧收尾。
+    let left = param_cards(app, sk, y);
     out_pane(app, sk, y);
-    // 7z 多两行（固实 / 字典），左边参数卡更高
-    y += if app.opt.format == Format::SevenZ {
-        264.0
-    } else {
-        180.0
-    };
+    y += left.max(180.0);
     y
 }
 
@@ -382,7 +398,7 @@ pub(super) fn seg_card(app: &mut App, sk: &mut Sk, y: f32) {
         (Format::Csa, "自研 .csa", "分块并行", Ic::Archive),
         (Format::Zip, "ZIP", "通用兼容", Ic::Zip),
         (Format::SevenZ, "7z", "高压缩比", Ic::Archive),
-        (Format::Tar, "TAR", "仅打包", Ic::Layers),
+        (Format::Tar, "TAR", "打包 + 压缩", Ic::Layers),
         (Format::Raw, "单文件流", "无目录", Ic::Stream),
     ];
     let sw = DW / items.len() as f32;
@@ -452,21 +468,30 @@ pub(super) fn seg_card(app: &mut App, sk: &mut Sk, y: f32) {
             sk.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if resp.clicked() {
-            app.opt.format = *f;
+            app.set_format(*f);
         }
     }
     sk.stroke(r, 12.0, p.border, 1.0);
 }
 
-/// 压缩算法：一整张卡 + 4×2 网格，只留发丝线
-pub(super) fn algo_grid(app: &mut App, sk: &mut Sk, y: f32) {
+/// 压缩算法：一整张卡 + 4 列网格，只留发丝线。返回卡片高度。
+///
+/// `Store` 不给单文件流：没有压缩流可言，放进网格只会让「开始」被拦下。
+pub(super) fn algo_grid(app: &mut App, sk: &mut Sk, y: f32) -> f32 {
     let p = sk.pal.clone();
-    let r = sk.rect(0.0, y, DW, 96.0);
+    let algos: &[Algo] = if app.opt.format == Format::Raw {
+        &Algo::STREAM
+    } else {
+        &Algo::ALL
+    };
+    const COLS: usize = 4;
+    let rows = algos.len().div_ceil(COLS);
+    let h = rows as f32 * 48.0;
+    let r = sk.rect(0.0, y, DW, h);
     sk.fill(r, 12.0, p.card);
-    let algos = crate::engine::algo::Algo::ALL;
     for (i, a) in algos.iter().enumerate() {
-        let col = i % 4;
-        let row = i / 4;
+        let col = i % COLS;
+        let row = i / COLS;
         let cx = col as f32 * 250.0;
         let cy = y + row as f32 * 48.0;
         let cr = sk.rect(cx, cy, 250.0, 48.0);
@@ -476,13 +501,18 @@ pub(super) fn algo_grid(app: &mut App, sk: &mut Sk, y: f32) {
         let on = app.opt.algo == *a;
         let hv = widgets::anim_bool(sk.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.1);
         // 贴到卡片边缘的格子必须跟着卡片外圆角走：选中填色是直角的，
-        // 压到 12px 圆角上会在拐角露出一个尖角。
-        let last_row = (algos.len() - 1) / 4 == row;
+        // 压到 12px 圆角上会在拐角露出一个尖角。最后一格不一定在第 4 列。
+        let last_row = row + 1 == rows;
+        let last_col = if last_row {
+            (algos.len() - 1) % COLS
+        } else {
+            COLS - 1
+        };
         let cc = CornerRadius {
             nw: if col == 0 && row == 0 { 11 } else { 0 },
-            ne: if col == 3 && row == 0 { 11 } else { 0 },
+            ne: if col == last_col && row == 0 { 11 } else { 0 },
             sw: if col == 0 && last_row { 11 } else { 0 },
-            se: if col == 3 && last_row { 11 } else { 0 },
+            se: if col == last_col && last_row { 11 } else { 0 },
         };
         if on {
             sk.painter().rect_filled(cr, cc, p.sel);
@@ -501,11 +531,11 @@ pub(super) fn algo_grid(app: &mut App, sk: &mut Sk, y: f32) {
                 p.divider,
             );
         }
-        if row == 1 {
+        if row > 0 && col == 0 {
             sk.painter().rect_filled(
                 Rect::from_min_size(
-                    Pos2::new(sk.x(cx), sk.y(cy)),
-                    Vec2::new(sk.w(250.0), 1.0),
+                    Pos2::new(sk.x(0.0), sk.y(cy)),
+                    Vec2::new(sk.w(DW), 1.0),
                 ),
                 CornerRadius::ZERO,
                 p.divider,
@@ -523,7 +553,7 @@ pub(super) fn algo_grid(app: &mut App, sk: &mut Sk, y: f32) {
             Align2::LEFT_CENTER,
             cname,
             theme::ui(10.0),
-            if on { p.text3 } else { p.text3 },
+            p.text3,
         );
         // 两根 3px 指标条
         for (k, (lb, v)) in [("速度", sp), ("压缩", ra)].iter().enumerate() {
@@ -561,156 +591,280 @@ pub(super) fn algo_grid(app: &mut App, sk: &mut Sk, y: f32) {
             sk.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if resp.clicked() {
-            app.opt.algo = *a;
-            app.opt.level = a.default_level();
+            app.set_algo(*a);
         }
     }
     sk.stroke(r, 12.0, p.border, 1.0);
+    h
 }
 
-pub(super) fn param_pane(app: &mut App, sk: &mut Sk, y: f32) {
-    let p = sk.pal.clone();
-    let sevenz = app.opt.format == Format::SevenZ;
-    // 只有 7z 与 ZIP 支持分卷：7z 是 `.001` 字节切分，ZIP 是 WinZip `.z01…zip`
-    let splittable = sevenz || app.opt.format == Format::Zip;
-    sk.card(0.0, y, 490.0, if sevenz { 264.0 } else { 180.0 });
-    sk.text(18.0, y + 19.0, Align2::LEFT_CENTER, "压缩参数", theme::ui(11.5), p.text3);
+/// 参数卡组：左列按需叠卡，返回这一列占用的总高度。
+///
+/// 规则（见 DEVELOPMENT.md「控件与版式规范」）：
+/// * 当前格式与算法真正支持的参数才画卡，不支持就整项不画；
+/// * 支持但此刻不可调（固定等级的算法）保留滑杆，右端固定显示「—」；
+/// * 编码器由格式固定时（ZIP / 7z）不画算法网格，改画一行说明。
+fn param_cards(app: &mut App, sk: &mut Sk, y: f32) -> f32 {
+    let mut h = perf_card(app, sk, y);
+    let opt_y = y + h + 12.0;
+    let opt_h = match app.opt.format {
+        Format::Csa => csa_opts(app, sk, opt_y),
+        Format::Zip => split_card(app, sk, opt_y),
+        Format::SevenZ => sevenz_opts(app, sk, opt_y),
+        // TAR 只打包、单文件流没有容器选项：这一列不画第二张卡
+        Format::Tar | Format::Raw => 0.0,
+    };
+    if opt_h > 0.0 {
+        h += 12.0 + opt_h;
+    }
+    h
+}
 
-    // 列：标签 / 拉杆 / 数值。拉杆和数值都贴到卡片的标准右边距，
-    // 数值单独一列右对齐，「自动」不再挤在拉杆尾巴上
+/// 左列参数卡的统一骨架：卡内小标题 + 按行数推高度。
+/// 首行中心 46，之后每行 36，末行到卡底 26（与旧参数卡同一套度量）。
+fn param_card(sk: &mut Sk, y: f32, rows: usize, title: &str) -> f32 {
+    let p = sk.pal.clone();
+    let last_cy = y + 46.0 + rows.saturating_sub(1) as f32 * 36.0;
+    sk.card_auto(0.0, y, 490.0, last_cy);
+    sk.text(18.0, y + 19.0, Align2::LEFT_CENTER, title, theme::ui(11.5), p.text3);
+    last_cy - y + crate::layout::TAIL_DY
+}
+
+/// 等级 + 线程。线程只在真正影响编码时出现（见 `Format::uses_threads`）。
+fn perf_card(app: &mut App, sk: &mut Sk, y: f32) -> f32 {
+    let p = sk.pal.clone();
+    let threads = app.opt.format.uses_threads(app.opt.algo);
+    let h = param_card(sk, y, 1 + threads as usize, "压缩参数");
+
+    // 列：标签 / 拉杆 / 数值
     let lx = 18.0;
     let tx = 58.0;
-    let sx = 442.0;
     let vx = 472.0;
 
-    // 等级：7z 固定 LZMA2，按 0..=9 给，不跟着所选算法走
-    let (lo, hi) = if sevenz {
-        (0, 9)
-    } else {
-        app.opt.algo.level_range()
-    };
-    let has_level = sevenz || app.opt.algo.has_level();
+    // 等级：范围按格式给（ZIP / 7z 固定 0–9），不借用算法的 0..0
+    let (lo, hi) = app.opt.format.level_range(app.opt.algo);
+    let has_level = app.opt.format.has_level(app.opt.algo);
     let lv_cy = y + 46.0;
     sk.text(lx, lv_cy, Align2::LEFT_CENTER, "等级", theme::ui(12.0), p.text2);
-    let mut lv = app.opt.level;
-    let sr = sk.rect(tx, lv_cy - 2.0, sx - tx, 4.0);
-    if sk.slider(sr, &mut lv, lo, hi).changed() {
-        app.opt.level = lv;
-    } else if !has_level {
-        app.opt.level = lo;
-    }
+    let mut lv = if has_level {
+        app.opt.level.clamp(lo, hi)
+    } else {
+        lo
+    };
+    let sr = sk.rect(tx, lv_cy - 2.0, 442.0 - tx, 4.0);
+    sk.slider(sr, &mut lv, lo, hi);
+    app.opt.level = lv;
     sk.text(
         vx,
         lv_cy,
         Align2::RIGHT_CENTER,
-        if has_level {
-            app.opt.level.to_string()
-        } else {
-            "—".into()
-        },
+        if has_level { lv.to_string() } else { "—".into() },
         theme::mono(11.0),
         p.accent,
     );
 
-    // 线程
-    let th_cy = y + 82.0;
-    sk.text(lx, th_cy, Align2::LEFT_CENTER, "线程", theme::ui(12.0), p.text2);
-    let mut th = app.opt.threads as i32;
-    let sr = sk.rect(tx, th_cy - 2.0, sx - tx, 4.0);
-    if sk.slider(sr, &mut th, 1, app.sys.hw.logical.max(1) as i32).changed() {
-        app.opt.threads = th.max(1) as usize;
-    }
-    sk.text(vx, th_cy, Align2::RIGHT_CENTER, app.opt.threads.to_string(), theme::mono(11.0), p.accent);
-
-    // 7z / ZIP 没有「分块」概念，这一行换成分卷大小；其余格式仍是 .csa 分块
-    let row_cy = y + 118.0;
-    if splittable {
-        sk.text(lx, row_cy, Align2::LEFT_CENTER, "分卷", theme::ui(12.0), p.text2);
-        let sel = match app.opt.vol_mb {
-            0 => 0,
-            10 => 1,
-            50 => 2,
-            100 => 3,
-            _ => 4,
-        };
-        if let Some(i) = sk.seg(
-            tx,
-            row_cy - 14.0,
-            &["关", "10M", "50M", "100M", "500M"],
-            sel,
-            34.0,
-            "vol",
-        ) {
-            app.opt.vol_mb = [0, 10, 50, 100, 500][i];
+    if threads {
+        let th_cy = y + 82.0;
+        sk.text(lx, th_cy, Align2::LEFT_CENTER, "线程", theme::ui(12.0), p.text2);
+        let mut th = app.opt.threads as i32;
+        let sr = sk.rect(tx, th_cy - 2.0, 332.0, 4.0);
+        if sk.slider(sr, &mut th, 1, app.sys.hw.logical.max(1) as i32).changed() {
+            app.opt.threads = th.max(1) as usize;
         }
-    } else {
-        sk.text(lx, row_cy, Align2::LEFT_CENTER, "分块", theme::ui(12.0), p.text2);
-        let sel = match app.opt.block_mb {
-            1 => 0,
-            2 => 1,
-            4 => 2,
-            8 => 3,
-            _ => 4,
-        };
-        if let Some(i) = sk.seg(
-            tx,
-            row_cy - 14.0,
-            &["1M", "2M", "4M", "8M", "16M"],
-            sel,
-            34.0,
-            "blk",
-        ) {
-            app.opt.block_mb = [1, 2, 4, 8, 16][i];
-        }
-        // 「自动」挪到这一行右端：线程那行的拉杆就能一直拉到标准右边距
-        let auto = sk.rect(vx - 46.0, row_cy - 12.0, 46.0, 24.0);
+        // 「自动」放在数值左边，拉杆就够短，不会和数字挤在一起
+        let auto = sk.rect(398.0, th_cy - 12.0, 50.0, 24.0);
         if sk.button(auto, "自动", None, Btn::Card).clicked() {
             app.opt.threads =
                 crate::engine::sys::recommended_threads().min(app.sys.hw.logical.max(1));
         }
-    }
-
-    // 校验独立一行：分块那行本来就挤，BLAKE3 挪下来才和上面的分块块对齐
-    let vf_cy = y + 154.0;
-    let vf_label = if sevenz { "头加密" } else { "校验" };
-    sk.text(lx, vf_cy, Align2::LEFT_CENTER, vf_label, theme::ui(12.0), p.text2);
-    if sevenz {
-        // -hp：文件名等头信息一起加密，必须有密码才生效
-        if sk.switch(tx, vf_cy, app.opt.head_encrypt).clicked() {
-            app.opt.head_encrypt = !app.opt.head_encrypt;
-        }
-        sk.text(tx + 40.0, vf_cy, Align2::LEFT_CENTER, "加密文件名", theme::ui(11.5), p.text2);
-        let hint = if app.pw.comp_pw.trim().is_empty() {
-            "需先设置密码"
-        } else {
-            "-hp · 头信息也加密"
-        };
-        sk.text(tx + 128.0, vf_cy, Align2::LEFT_CENTER, hint, theme::ui(11.0), p.text3);
-    } else {
-        if sk.switch(tx, vf_cy, app.opt.verify).clicked() {
-            app.opt.verify = !app.opt.verify;
-        }
-        sk.text(tx + 40.0, vf_cy, Align2::LEFT_CENTER, "BLAKE3", theme::ui(11.5), p.text2);
-    }
-
-    // 固实 / 字典只有 7z 有：单独两行，不和分卷、头加密挤在一起
-    if sevenz {
-        let so_cy = y + 190.0;
-        sk.text(lx, so_cy, Align2::LEFT_CENTER, "固实", theme::ui(12.0), p.text2);
-        if sk.switch(tx, so_cy, app.opt.solid).clicked() {
-            app.opt.solid = !app.opt.solid;
-        }
         sk.text(
-            tx + 40.0,
-            so_cy,
-            Align2::LEFT_CENTER,
-            "多文件共享字典",
-            theme::ui(11.5),
-            p.text2,
+            vx,
+            th_cy,
+            Align2::RIGHT_CENTER,
+            app.opt.threads.to_string(),
+            theme::mono(11.0),
+            p.accent,
         );
+    }
+    h
+}
 
-        let dic_cy = y + 226.0;
-        sk.text(lx, dic_cy, Align2::LEFT_CENTER, "字典", theme::ui(12.0), p.text2);
+/// CSA 专属：分块大小与 BLAKE3 校验（其它格式的引擎不读这两个参数）。
+fn csa_opts(app: &mut App, sk: &mut Sk, y: f32) -> f32 {
+    let p = sk.pal.clone();
+    let h = param_card(sk, y, 2, "分块与校验");
+    let lx = 18.0;
+    let tx = 58.0;
+
+    let blk_cy = y + 46.0;
+    sk.text(lx, blk_cy, Align2::LEFT_CENTER, "分块", theme::ui(12.0), p.text2);
+    let sel = match app.opt.block_mb {
+        1 => 0,
+        2 => 1,
+        4 => 2,
+        8 => 3,
+        _ => 4,
+    };
+    if let Some(i) = sk.seg(
+        tx,
+        blk_cy - 14.0,
+        &["1M", "2M", "4M", "8M", "16M"],
+        sel,
+        34.0,
+        "blk",
+    ) {
+        app.opt.block_mb = [1, 2, 4, 8, 16][i];
+    }
+
+    let vf_cy = y + 82.0;
+    sk.text(lx, vf_cy, Align2::LEFT_CENTER, "校验", theme::ui(12.0), p.text2);
+    if sk.switch(tx, vf_cy, app.opt.verify).clicked() {
+        app.opt.verify = !app.opt.verify;
+    }
+    sk.text(tx + 40.0, vf_cy, Align2::LEFT_CENTER, "BLAKE3", theme::ui(11.5), p.text2);
+    h
+}
+
+/// 分卷预设（值 MB / 标签），ZIP 与 7z 共用六档；之后是「自定义」。
+///
+/// 「4G」取 4000 MB 而不是 4096 MB：ZIP 的 WinZip 分卷按 32 位卷内偏移校验，
+/// 单卷上限是 4 GiB−1 字节；4096 MB 正好等于 2^32，会超出一字节被拒。
+/// 4000 MB = 4.0 GB（十进制），给 ZIP 留出余量，7z 也用同一档，避免两个格式的
+/// 同名档位对应不同大小。
+const VOLS: &[(u32, &str)] = &[
+    (0, "关"),
+    (100, "100M"),
+    (500, "500M"),
+    (1024, "1G"),
+    (2048, "2G"),
+    (4000, "4G"),
+];
+const VOL_CUSTOM: usize = VOLS.len();
+
+fn vol_seg(app: &mut App, sk: &mut Sk, x: f32, cy: f32, id: &str) {
+    let mut labels: Vec<&str> = VOLS.iter().map(|p| p.1).collect();
+    labels.push("自定义");
+    let preset = VOLS.iter().position(|p| p.0 == app.opt.vol_mb);
+    let sel = if app.vol_custom {
+        VOL_CUSTOM
+    } else {
+        preset.unwrap_or(0)
+    };
+    if let Some(i) = sk.seg(x, cy - 14.0, &labels, sel, 34.0, id) {
+        if i == VOL_CUSTOM {
+            app.vol_custom = true;
+            // 从预设切过来时先填当前值，输入框不会是空的
+            if app.vol_text.trim().is_empty() {
+                app.vol_text = if app.opt.vol_mb > 0 {
+                    app.opt.vol_mb.to_string()
+                } else {
+                    "500".into()
+                };
+            }
+            if let Ok(v) = app.vol_text.trim().parse::<u32>() {
+                if (1..=app.opt.format.vol_max_mb()).contains(&v) {
+                    app.opt.vol_mb = v;
+                }
+            }
+        } else {
+            app.vol_custom = false;
+            app.opt.vol_mb = VOLS[i].0;
+            app.vol_text = if VOLS[i].0 == 0 {
+                String::new()
+            } else {
+                VOLS[i].0.to_string()
+            };
+        }
+    }
+}
+
+/// 自定义分卷输入行：输入 MB，实时夹到当前格式允许的范围。
+/// 输入不合法时保留上一次的有效值，并在右侧给出范围提示。
+fn vol_custom_row(app: &mut App, sk: &mut Sk, x: f32, cy: f32) {
+    let p = sk.pal.clone();
+    sk.text(18.0, cy, Align2::LEFT_CENTER, "自定义", theme::ui(12.0), p.text2);
+    let _ = sk.edit_field(
+        x,
+        cy - 17.0,
+        110.0,
+        34.0,
+        &mut app.vol_text,
+        "例如 800",
+        true,
+        &[],
+    );
+    sk.text(x + 118.0, cy, Align2::LEFT_CENTER, "MB", theme::ui(11.5), p.text2);
+    let max = app.opt.format.vol_max_mb();
+    match app.vol_text.trim().parse::<u32>() {
+        Ok(v) if (1..=max).contains(&v) => {
+            app.opt.vol_mb = v;
+            sk.text(
+                x + 154.0,
+                cy,
+                Align2::LEFT_CENTER,
+                format!("单卷 {v} MB"),
+                theme::ui(11.0),
+                p.text3,
+            );
+        }
+        _ => {
+            sk.text(
+                x + 154.0,
+                cy,
+                Align2::LEFT_CENTER,
+                format!("请输入 1–{max} MB"),
+                theme::ui(11.0),
+                p.warn,
+            );
+        }
+    }
+}
+
+/// ZIP 专属：WinZip 分卷（`.z01…zip`）。
+fn split_card(app: &mut App, sk: &mut Sk, y: f32) -> f32 {
+    let p = sk.pal.clone();
+    let custom = app.vol_custom;
+    let h = param_card(sk, y, 1 + custom as usize, "分卷");
+    let cy = y + 46.0;
+    sk.text(18.0, cy, Align2::LEFT_CENTER, "大小", theme::ui(12.0), p.text2);
+    vol_seg(app, sk, 58.0, cy, "vol");
+    if custom {
+        vol_custom_row(app, sk, 58.0, y + 82.0);
+    }
+    h
+}
+
+/// 7z 专属：分卷、固实、字典。头加密跟密码走，画在密码卡里。
+fn sevenz_opts(app: &mut App, sk: &mut Sk, y: f32) -> f32 {
+    let p = sk.pal.clone();
+    let custom = app.vol_custom;
+    let h = param_card(sk, y, 3 + custom as usize, "7z 选项");
+    let lx = 18.0;
+    let tx = 58.0;
+    let vx = 472.0;
+
+    let vol_cy = y + 46.0;
+    sk.text(lx, vol_cy, Align2::LEFT_CENTER, "分卷", theme::ui(12.0), p.text2);
+    vol_seg(app, sk, tx, vol_cy, "vol");
+
+    let mut row = 82.0;
+    if custom {
+        vol_custom_row(app, sk, tx, y + row);
+        row += 36.0;
+    }
+
+    let so_cy = y + row;
+    sk.text(lx, so_cy, Align2::LEFT_CENTER, "固实", theme::ui(12.0), p.text2);
+    if sk.switch(tx, so_cy, app.opt.solid).clicked() {
+        app.opt.solid = !app.opt.solid;
+    }
+    sk.text(tx + 40.0, so_cy, Align2::LEFT_CENTER, "多文件共享字典", theme::ui(11.5), p.text2);
+
+    let dic_cy = y + row + 36.0;
+    sk.text(lx, dic_cy, Align2::LEFT_CENTER, "字典", theme::ui(12.0), p.text2);
+    // 等级 0 是 7-Zip 的 Copy 方法，官方处理器不接受字典参数：
+    // 保留行位，数值固定「—」，不画一个拖了也不生效的滑杆。
+    if app.opt.level > 0 {
         let mut d = match app.opt.dict_mb {
             16 => 4,
             32 => 5,
@@ -718,7 +872,7 @@ pub(super) fn param_pane(app: &mut App, sk: &mut Sk, y: f32) {
             128 => 7,
             _ => 8,
         };
-        let sr = sk.rect(tx, dic_cy - 2.0, sx - tx, 4.0);
+        let sr = sk.rect(tx, dic_cy - 2.0, 442.0 - tx, 4.0);
         if sk.slider(sr, &mut d, 4, 8).changed() {
             app.opt.dict_mb = 1u32 << d as u32; // 4..=8 → 16..=256 MB
         }
@@ -730,7 +884,18 @@ pub(super) fn param_pane(app: &mut App, sk: &mut Sk, y: f32) {
             theme::mono(11.0),
             p.accent,
         );
+    } else {
+        sk.text(
+            130.0,
+            dic_cy,
+            Align2::LEFT_CENTER,
+            "等级 0 不用字典",
+            theme::ui(11.0),
+            p.text3,
+        );
+        sk.text(vx, dic_cy, Align2::RIGHT_CENTER, "—", theme::mono(11.0), p.text3);
     }
+    h
 }
 
 pub(super) fn out_pane(app: &mut App, sk: &mut Sk, y: f32) {
@@ -790,7 +955,14 @@ pub(super) fn out_pane(app: &mut App, sk: &mut Sk, y: f32) {
         "选好文件后显示预计大小与耗时".to_string()
     } else {
         let name = app.out_file_name();
-        let out = (total as f64 * 0.62) as u64;
+        // 仅存储 / ZIP、7z 的 0 级都几乎不缩小，别按 0.62 报一个假数字
+        let plain = app.opt.algo == Algo::Store
+            || (matches!(app.opt.format, Format::Zip | Format::SevenZ) && app.opt.level == 0);
+        let out = if plain {
+            total
+        } else {
+            (total as f64 * 0.62) as u64
+        };
         let secs = total as f64 / (app.opt.threads.max(1) as f64 * 9.0e6);
         format!(
             "{name} · 压缩后约 {} · 预计 {}",
@@ -804,16 +976,23 @@ pub(super) fn out_pane(app: &mut App, sk: &mut Sk, y: f32) {
 
 /// 压缩密码：密码 + 确认两个框，列位置与解压页「解压密码 / 解压到」对齐。
 /// 两次输入不一致时，开始按钮不可点，原因写在悬停提示里（见 `App::start_blocker`）。
-pub(super) fn pw_pane(app: &mut App, sk: &mut Sk, y: f32) {
+///
+/// 7z 多一行「加密文件名」（`-hp`）：它只对加密包有意义，所以跟着密码卡走，
+/// 不单独占一张卡。返回卡片高度。
+pub(super) fn pw_pane(app: &mut App, sk: &mut Sk, y: f32) -> f32 {
     let p = sk.pal.clone();
+    let sevenz = app.opt.format == Format::SevenZ;
     // 卡高 80：标题中心线 21（11.5 号字约 15 高，字顶离卡顶约 13.5），
-    // 输入框 33～67，框底到卡底 13——上下留白一致。
-    sk.card(0.0, y, DW, 80.0);
+    // 输入框 33～67，框底到卡底 13——上下留白一致。7z 再加一行。
+    let h = if sevenz { 124.0 } else { 80.0 };
+    sk.card(0.0, y, DW, h);
 
-    let pw = app.pw.comp_pw.trim();
-    let pw2 = app.pw.comp_pw2.trim();
     // 两边都输了才比较：输入到一半不打扰
-    let mismatch = !pw.is_empty() && !pw2.is_empty() && pw != pw2;
+    let pw_empty = app.pw.comp_pw.trim().is_empty();
+    let pw2_empty = app.pw.comp_pw2.trim().is_empty();
+    let mismatch = !pw_empty
+        && !pw2_empty
+        && app.pw.comp_pw.trim() != app.pw.comp_pw2.trim();
 
     sk.text(18.0, y + 21.0, Align2::LEFT_CENTER, "压缩密码", theme::ui(11.5), p.text3);
     sk.text(
@@ -824,18 +1003,18 @@ pub(super) fn pw_pane(app: &mut App, sk: &mut Sk, y: f32) {
         theme::ui(11.5),
         if mismatch { p.err } else { p.text3 },
     );
-    let pw_hint = if app.opt.format == Format::SevenZ && app.opt.head_encrypt {
-        "AES-256 · 文件名也加密"
-    } else {
-        "留空则不加密 · AES-256"
-    };
+    let supports = matches!(app.opt.format, Format::Zip | Format::SevenZ);
     sk.text(
         DW - 18.0,
         y + 21.0,
         Align2::RIGHT_CENTER,
-        pw_hint,
+        if supports {
+            "留空则不加密 · AES-256"
+        } else {
+            "当前格式不支持加密，请清空密码"
+        },
         theme::ui(11.5),
-        p.text3,
+        if supports { p.text3 } else { p.warn },
     );
 
     let acts: &[&str] = if app.pw.comp_show_pw { &["隐藏"] } else { &["显示"] };
@@ -861,6 +1040,22 @@ pub(super) fn pw_pane(app: &mut App, sk: &mut Sk, y: f32) {
         app.pw.comp_show_pw,
         &[],
     );
+
+    if sevenz {
+        sk.hair(18.0, y + 80.0, DW - 36.0);
+        let cy = y + 102.0;
+        if sk.switch(18.0, cy, app.opt.head_encrypt).clicked() {
+            app.opt.head_encrypt = !app.opt.head_encrypt;
+        }
+        sk.text(58.0, cy, Align2::LEFT_CENTER, "加密文件名", theme::ui(11.5), p.text2);
+        let hint = if pw_empty {
+            "需先设置密码"
+        } else {
+            "-hp · 头信息也一起加密"
+        };
+        sk.text(130.0, cy, Align2::LEFT_CENTER, hint, theme::ui(11.0), p.text3);
+    }
+    h
 }
 
 /// 压缩输出的主文件名（不含扩展名）。任务窗口的准备页也要显示「将生成什么」，一并复用。

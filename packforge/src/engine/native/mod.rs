@@ -12,7 +12,7 @@ mod extract;
 mod sevenzip;
 mod write;
 
-pub use extract::{extract_all, extract_selected, list_entries};
+pub use extract::{extract_all, extract_selected, list_entries, test_archive};
 pub use write::create_7z;
 
 use std::ffi::c_void;

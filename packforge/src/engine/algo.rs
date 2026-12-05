@@ -7,7 +7,7 @@
 //! 块级接口是一切并行化能力的来源：即使某个编码器本身是单线程的
 //! （如 liblzma / libbz2），把输入切成独立的块就能让它们在多个核上并行执行。
 
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use std::io::{Read, Write};
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -32,6 +32,17 @@ impl Algo {
         Algo::Bzip2,
         Algo::Xz,
         Algo::Store,
+    ];
+
+    /// 带压缩流的算法：单文件流与「仅存储」不兼容，算法网格用这一组。
+    pub const STREAM: [Algo; 7] = [
+        Algo::Lz4,
+        Algo::Snappy,
+        Algo::Zstd,
+        Algo::Brotli,
+        Algo::Deflate,
+        Algo::Bzip2,
+        Algo::Xz,
     ];
 
     pub fn id(self) -> u8 {
@@ -163,11 +174,6 @@ impl Algo {
             Algo::Bzip2 => 9,
             Algo::Xz => 6,
         }
-    }
-
-    pub fn has_level(self) -> bool {
-        let (a, b) = self.level_range();
-        a != b
     }
 
     /// 编码器本身是否内置多线程（目前仅 Zstd）
@@ -360,17 +366,4 @@ pub fn algo_from_name(s: &str) -> Option<Algo> {
         "xz" | "lzma" | "lzma2" => Some(Algo::Xz),
         _ => None,
     }
-}
-
-pub fn require_level(algo: Algo, level: i32) -> Result<i32> {
-    let (lo, hi) = algo.level_range();
-    if algo.has_level() && !(lo..=hi).contains(&level) {
-        return Err(anyhow!(
-            "{} 的压缩等级必须在 {}..={} 之间",
-            algo.label(),
-            lo,
-            hi
-        ));
-    }
-    Ok(level.clamp(lo, hi))
 }

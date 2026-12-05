@@ -111,13 +111,51 @@ impl App {
         self.begin_job(opts, mode);
     }
 
+    /// 对单个归档做完整性校验 + 哈希。预览窗口和任务结果页共用。
+    pub(super) fn start_verify(&mut self, src: PathBuf) {
+        // 7z.dll 打不开 CSA；解压过程本身会逐块验哈希，这里不假装能测
+        if let Ok(d) = crate::engine::archive::sniff(&src) {
+            if d.container == crate::engine::archive::Container::Csa {
+                self.toast("CSA 容器暂不支持独立校验；解压时会逐块验证", true);
+                return;
+            }
+        }
+        let pw = self.pw.password.clone();
+        let opts = JobOptions {
+            mode: Mode::Verify,
+            format: self.opt.format,
+            algo: self.opt.algo,
+            level: self.opt.level,
+            block_mb: self.opt.block_mb,
+            volume_mb: self.opt.vol_mb,
+            head_encrypt: self.opt.head_encrypt,
+            solid: self.opt.solid,
+            dict_mb: self.opt.dict_mb,
+            threads: self.opt.threads.max(1),
+            verify: false,
+            inputs: vec![src],
+            out_dir: self.resolve_out(),
+            out_name: None,
+            password: if pw.trim().is_empty() {
+                None
+            } else {
+                Some(pw)
+            },
+            entries: None,
+        };
+        self.begin_job(opts, Mode::Verify);
+    }
+
     /// 起一个任务并把界面切到进度页。`start` 与预览窗口的「解压选中项」共用这一条：
     /// 两条路都要弹同一扇任务窗口，界面状态（横幅、结果、冲突闸门）必须一致。
     pub(super) fn begin_job(&mut self, opts: JobOptions, mode: Mode) {
         // 快捷模式：准备页收起，切到进度页
         self.taskwin.setup = false;
+        let src = opts.inputs.first().cloned();
         let job = engine::start(opts);
         self.task.run_is_extract = mode == Mode::Extract;
+        self.task.run_is_verify = mode == Mode::Verify;
+        self.task.src = src;
         self.task.prog = Some(job.prog.clone());
         self.task.gate = Some(job.conflicts.clone());
         self.task.conflict = None;
@@ -140,7 +178,11 @@ impl App {
         self.task.log.clear();
         self.task.log.push(format!(
             "开始{} · {} 线程 · {}",
-            if mode == Mode::Compress { "压缩" } else { "解压" },
+            match mode {
+                Mode::Compress => "压缩",
+                Mode::Extract => "解压",
+                Mode::Verify => "校验",
+            },
             self.opt.threads,
             self.opt.algo.label()
         ));
@@ -214,7 +256,17 @@ impl App {
         // 密码只有在解压真正成功后才证明是对的，此时才入库
         let pw = self.pw.password.trim().to_string();
         if self.pw.save_pw && !pw.is_empty() && self.task.run_is_extract {
-            if self.pw.vault.remember(&pw) {
+            // 备注默认取归档文件名：自动收集时也要保证库里的每一条都能认出来
+            let note = if self.pw.save_note.trim().is_empty() {
+                self.list()
+                    .first()
+                    .and_then(|p| p.file_name())
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "解压密码".into())
+            } else {
+                self.pw.save_note.trim().to_string()
+            };
+            if self.pw.vault.remember(&pw, &note) {
                 self.task.log.push(format!(
                     "已存入常用密码库（{} 个）",
                     self.pw.vault.entries.len()
@@ -224,6 +276,8 @@ impl App {
                 self.task.log.push("该密码已在常用密码库中，已刷新使用记录".into());
                 self.toast_job("操作完成", false);
             }
+            // 备注是这次归档的用途；下一次换归档要重新写，避免张冠李戴
+            self.pw.save_note.clear();
         } else {
             self.toast_job("操作完成", false);
         }
@@ -279,6 +333,7 @@ impl App {
                 self.ui.page = Page::Extract;
                 self.pw.pw_ask = Some(PwAsk {
                     pw: self.pw.password.clone(),
+                    note: self.pw.save_note.clone(),
                     reveal: false,
                     save: self.pw.save_pw,
                     error: if empty {

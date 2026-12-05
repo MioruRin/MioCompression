@@ -12,6 +12,7 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
         app.pw.pw_edit = Some(super::PwEdit {
             idx: None,
             pw: String::new(),
+            note: String::new(),
             reveal: true,
             error: None,
         });
@@ -48,6 +49,7 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
             app.pw.pw_edit = Some(super::PwEdit {
                 idx: None,
                 pw: String::new(),
+                note: String::new(),
                 reveal: true,
                 error: None,
             });
@@ -76,8 +78,12 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
             };
             sk.text(48.0, ry + ROW_H / 2.0, Align2::LEFT_CENTER, shown, theme::mono(12.5), if reveal { p.accent } else { p.text2 });
 
-            let src = "解压密码";
-            sk.text_clip(250.0, ry + ROW_H / 2.0, 380.0, src, theme::ui(11.5), p.text3);
+            let note = if e.note.trim().is_empty() {
+                "未备注".to_string()
+            } else {
+                e.note.clone()
+            };
+            sk.text_clip(250.0, ry + ROW_H / 2.0, 380.0, &note, theme::ui(11.5), p.text3);
             let used = if e.uses == 0 {
                 "从未".to_string()
             } else {
@@ -240,6 +246,7 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
                     app.pw.pw_edit = Some(super::PwEdit {
                         idx: Some(i),
                         pw: e.password.clone(),
+                        note: e.note.clone(),
                         reveal: true,
                         error: None,
                     });

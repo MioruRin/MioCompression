@@ -45,6 +45,8 @@ struct Sink<'a> {
     last: u64,
     failed: Option<i32>,
     aborted: bool,
+    /// 测试模式：不落盘，只让 7z.dll 校验数据与 CRC
+    test: bool,
 }
 
 #[repr(C)]
@@ -439,6 +441,93 @@ pub fn list_entries(src: &Path, password: Option<&str>) -> Result<Vec<Entry>> {
     unsafe { read_items(arch.ptr, arch.vtbl) }
 }
 
+/// 用 7z.dll 的测试模式整包校验：只读数据、验 CRC，不往磁盘写任何条目。
+pub fn test_archive(src: &Path, password: Option<&str>, prog: &Progress) -> Result<Outcome> {
+    if !super::available() {
+        bail!("缺少原生引擎 7z.dll：校验这种归档需要它，请使用完整的安装版或便携包");
+    }
+    let src = real_src(src);
+    let src = src.as_path();
+    let dir = src.parent().unwrap_or_else(|| Path::new("."));
+    let name = src
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let volume = VolumeCb {
+        vtbl: &VOLUME_VTBL,
+        refs: 1,
+        dir,
+        name,
+    };
+    let volume_ptr = &volume as *const VolumeCb as *mut VolumeCb;
+    let crypto = CryptoCb {
+        vtbl: &CRYPTO_VTBL,
+        refs: 1,
+        password: password.unwrap_or("").to_string(),
+    };
+    let crypto_ptr = &crypto as *const CryptoCb as *mut CryptoCb;
+    let open_cb = OpenCb {
+        vtbl: &OPEN_VTBL,
+        refs: 1,
+        volume: volume_ptr,
+        crypto: crypto_ptr,
+    };
+    let open_ptr = &open_cb as *const OpenCb as *mut c_void;
+    let (arch, _stream, _handler) = unsafe { super::open_with(src, open_ptr)? };
+
+    unsafe {
+        let items = read_items(arch.ptr, arch.vtbl)?;
+        let has_password = password.map(|p| !p.is_empty()).unwrap_or(false);
+        let encrypted = items.iter().any(|e| !e.is_dir && e.encrypted);
+        if !has_password && encrypted {
+            return Err(anyhow::Error::new(Fail::NeedPassword));
+        }
+        let total: u64 = items.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
+        prog.set_total_floor(prog.done() + total);
+        prog.set_phase("7-Zip 校验中…");
+
+        // 测试模式不会触发同名询问，给一个永不提问的闸门即可
+        let conflicts = Conflicts::with_policy(ConflictAct::Skip);
+        let mut sink = Sink {
+            items: &items,
+            target: PathBuf::new(),
+            prog,
+            conflicts: &conflicts,
+            row: None,
+            files: 0,
+            bytes: 0,
+            last: 0,
+            failed: None,
+            aborted: false,
+            test: true,
+        };
+        let cb = ExtractCb {
+            vtbl: &EXTRACT_VTBL,
+            refs: 1,
+            sink: &mut sink as *mut Sink,
+            crypto: crypto_ptr,
+        };
+        let cb_ptr = &cb as *const ExtractCb as *mut c_void;
+
+        // 第 4 个参数 1 = NExtract::NMode::kTest
+        let hr = ((*arch.vtbl).extract)(arch.ptr, std::ptr::null(), u32::MAX, 1, cb_ptr);
+        prog.clear_current();
+        if sink.aborted || hr == E_ABORT {
+            return Err(crate::engine::error::bail_cancel());
+        }
+        if let Some(code) = sink.failed {
+            return Err(operation_error(code, has_password));
+        }
+        if hr != S_OK {
+            return Err(anyhow!("校验失败：{}", hr_text(hr)));
+        }
+        Ok(Outcome {
+            files: sink.files,
+            bytes: sink.bytes,
+        })
+    }
+}
+
 /// `indices` 为 `None` 时解全部；否则只解这些下标（7-Zip 的 `Extract` 原生支持）。
 unsafe fn run_extract(
     arch: &super::ArchiveGuard,
@@ -484,6 +573,7 @@ unsafe fn run_extract(
         last: 0,
         failed: None,
         aborted: false,
+        test: false,
     };
     let cb = ExtractCb {
         vtbl: &EXTRACT_VTBL,
@@ -639,6 +729,15 @@ unsafe extern "system" fn get_stream(
     }
     // ask：0 = 解压，1 = 测试，2 = 跳过
     if ask != 0 {
+        // 测试模式也要记住条目，SetOperationResult 才能累计文件数、字节数，
+        // 并在 CRC / 数据错误时把结果码带出去
+        if s.test {
+            if let Some(item) = s.items.get(index as usize) {
+                if !item.is_dir {
+                    s.row = Some((u64::MAX, PathBuf::new(), item.size));
+                }
+            }
+        }
         return S_OK;
     }
     let Some(item) = s.items.get(index as usize) else {
@@ -707,12 +806,18 @@ unsafe extern "system" fn set_operation_result(this: *mut c_void, result: i32) -
         if result == 0 {
             s.files += 1;
             s.bytes += size;
-            s.prog.set_row(row, RowState::Done, "");
+            if row != u64::MAX {
+                s.prog.set_row(row, RowState::Done, "");
+            }
         } else {
-            // 失败时清掉半截文件，避免留下损坏产物
-            let _ = fs::remove_file(&dest);
+            // 失败时清掉半截文件，避免留下损坏产物；测试模式没有产物可删
+            if !s.test {
+                let _ = fs::remove_file(&dest);
+            }
             s.failed = Some(result);
-            s.prog.set_row(row, RowState::Failed, "解出失败");
+            if row != u64::MAX {
+                s.prog.set_row(row, RowState::Failed, "解出失败");
+            }
         }
     }
     S_OK

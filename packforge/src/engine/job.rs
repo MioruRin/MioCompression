@@ -22,6 +22,8 @@ use super::progress::{Progress, RowState};
 pub enum Mode {
     Compress,
     Extract,
+    /// 只校验归档并计算哈希，不写任何文件
+    Verify,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -56,6 +58,57 @@ impl Format {
             Format::SevenZ => "7z",
             Format::Tar => "tar",
             Format::Raw => "raw",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Format::Csa => "CSA",
+            Format::Zip => "ZIP",
+            Format::SevenZ => "7z",
+            Format::Tar => "TAR",
+            Format::Raw => "单文件流",
+        }
+    }
+
+    /// 该格式实际可调的压缩等级范围。
+    ///
+    /// ZIP 与 7z 的编码器由格式固定（Deflate / LZMA2），等级只按 0–9 给；
+    /// 不能借用当前所选算法的范围：LZ4 / Snappy / Store 的范围是 0..0，
+    /// 借用会把 ZIP 压成 0 级、把 7z 夹成 Copy 仅存储。
+    pub fn level_range(self, algo: Algo) -> (i32, i32) {
+        match self {
+            Format::Zip | Format::SevenZ => (0, 9),
+            Format::Csa | Format::Tar | Format::Raw => algo.level_range(),
+        }
+    }
+
+    /// 等级是否可调。固定等级的算法返回 false，界面保留滑杆但右端显示「—」。
+    pub fn has_level(self, algo: Algo) -> bool {
+        let (lo, hi) = self.level_range(algo);
+        lo != hi
+    }
+
+    /// 线程数是否会真的改变编码行为。
+    ///
+    /// CSA / ZIP / 7z 的并行来自分块池、并行 Deflate 与 7-Zip 的 `mt`；
+    /// TAR 与单文件流只有原生多线程的编码器（当前是 Zstd）吃线程参数，
+    /// 其余编码器的流式封装都是单线程——这种时候不画线程行，免得给了假开关。
+    pub fn uses_threads(self, algo: Algo) -> bool {
+        match self {
+            Format::Csa | Format::Zip | Format::SevenZ => true,
+            Format::Tar | Format::Raw => algo.native_mt(),
+        }
+    }
+
+    /// 自定义分卷允许的单卷上限（MB）。
+    ///
+    /// ZIP 的 WinZip 分卷按 32 位卷内偏移校验，4 GiB 会多出一字节，卡在 4095 MB；
+    /// 7z 的 `.001` 是纯字节切分，给到 64 GB 足够覆盖常见场景。
+    pub fn vol_max_mb(self) -> u32 {
+        match self {
+            Format::Zip => 4095,
+            _ => 65_536,
         }
     }
 }
@@ -102,6 +155,8 @@ pub struct Summary {
     /// 解压时每个包的顶级目录，与输入包一一对应（见 `archive::top_dir`）；
     /// 压缩时为空。单个包解压完「打开文件夹」进这里，多个包则退回 `dest`。
     pub tops: Vec<PathBuf>,
+    /// 校验任务算出的哈希（名称 + 十六进制值），其它任务为 None
+    pub hashes: Option<Vec<(String, String)>>,
 }
 
 /// 解压一个包的结果：各容器自己数出来的文件数与字节数，
@@ -196,9 +251,19 @@ fn run_job(
         .build()
         .context("创建线程池失败")?;
 
-    // 压缩等级只对压缩任务有意义；解压时算法与等级均由归档头部决定，不能校验
+    // 压缩等级只对压缩任务有意义；解压时算法与等级均由归档头部决定，不能校验。
+    // 范围按「格式」给：ZIP / 7z 的编码器固定，不能借用所选算法的 0..0 把等级夹成 0。
     let level = if opts.mode == Mode::Compress {
-        super::algo::require_level(opts.algo, opts.level)?
+        let (lo, hi) = opts.format.level_range(opts.algo);
+        if opts.format.has_level(opts.algo) && !(lo..=hi).contains(&opts.level) {
+            return Err(Fail::other(format!(
+                "{} 的压缩等级必须在 {}..={} 之间",
+                opts.format.label(),
+                lo,
+                hi
+            )));
+        }
+        opts.level.clamp(lo, hi)
     } else {
         opts.level
     };
@@ -209,6 +274,7 @@ fn run_job(
     let dest = opts.out_dir.clone();
     // 每个解压的包各记一个「完成后要打开的目录」，由 archive::extract 回填
     let mut tops: Vec<PathBuf> = Vec::new();
+    let mut hashes: Option<Vec<(String, String)>> = None;
 
     match opts.mode {
         Mode::Compress => {
@@ -463,6 +529,30 @@ fn run_job(
                 }
             }
         }
+        Mode::Verify => {
+            let src = opts
+                .inputs
+                .first()
+                .context("没有选择要校验的归档")?
+                .clone();
+            let report = crate::engine::verify::test_and_hash(
+                &src,
+                opts.password.as_deref().filter(|s| !s.is_empty()),
+                prog,
+            )?;
+            in_bytes = report.bytes;
+            out_bytes = report.bytes;
+            files = report.files;
+            hashes = Some(vec![
+                ("SHA-256".to_string(), report.sha256),
+                ("BLAKE3".to_string(), report.blake3),
+            ]);
+            prog.set_files(1, 1);
+            let _ = tx.send(Event::Log(format!(
+                "✔ 校验通过：{} 个文件，哈希已计算",
+                files
+            )));
+        }
         Mode::Extract => {
             for (i, input) in opts.inputs.iter().enumerate() {
                 check(prog)?;
@@ -531,6 +621,7 @@ fn run_job(
         seconds: t0.elapsed().as_secs_f64(),
         dest,
         tops,
+        hashes,
     })
 }
 
@@ -591,5 +682,85 @@ mod name_tests {
     fn empty_name_falls_back_to_input_stem() {
         let (_dir, out) = case("auto", None);
         assert!(out.join("in.zip").is_file(), "留空没有回落到输入名");
+    }
+}
+
+/// 参数归属：等级与线程必须按「格式」判定，不能借用当前所选算法的范围。
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+
+    #[test]
+    fn zip_and_7z_use_their_own_level_range() {
+        for f in [Format::Zip, Format::SevenZ] {
+            // 旧实现借用 algo.level_range()：Store / LZ4 的 0..0 会把等级夹成 0
+            assert_eq!(f.level_range(Algo::Store), (0, 9), "{f:?}");
+            assert_eq!(f.level_range(Algo::Lz4), (0, 9), "{f:?}");
+            assert!(f.has_level(Algo::Store), "{f:?}");
+        }
+        assert_eq!(Format::Csa.level_range(Algo::Store), (0, 0));
+        assert!(!Format::Csa.has_level(Algo::Store));
+        assert_eq!(Format::Raw.level_range(Algo::Zstd), (1, 22));
+    }
+
+    #[test]
+    fn threads_only_where_they_change_encoding() {
+        assert!(Format::Csa.uses_threads(Algo::Snappy));
+        assert!(Format::Zip.uses_threads(Algo::Lz4));
+        assert!(Format::SevenZ.uses_threads(Algo::Store));
+        // 流式封装只有 Zstd 吃线程；其余编码器单线程，界面不画线程行
+        assert!(Format::Tar.uses_threads(Algo::Zstd));
+        assert!(!Format::Tar.uses_threads(Algo::Lz4));
+        assert!(Format::Raw.uses_threads(Algo::Zstd));
+        assert!(!Format::Raw.uses_threads(Algo::Brotli));
+    }
+
+    #[test]
+    fn custom_volume_limits_follow_format() {
+        // ZIP 的 32 位卷内偏移放不下 4 GiB，自定义上限卡在 4095 MB；7z 没有这个限制
+        assert_eq!(Format::Zip.vol_max_mb(), 4095);
+        assert_eq!(Format::SevenZ.vol_max_mb(), 65_536);
+    }
+
+    #[test]
+    fn zip_level_is_not_clamped_by_algo() {
+        let dir = std::env::temp_dir().join("mio-zip-level");
+        let _ = std::fs::remove_dir_all(&dir);
+        let input = dir.join("in");
+        std::fs::create_dir_all(&input).unwrap();
+        std::fs::write(input.join("a.txt"), vec![b'x'; 400_000]).unwrap();
+        let out = dir.join("out");
+        let opts = JobOptions {
+            mode: Mode::Compress,
+            format: Format::Zip,
+            // 选了没有等级概念的算法，等级仍按 ZIP 的 0–9 生效
+            algo: Algo::Store,
+            level: 7,
+            block_mb: 4,
+            volume_mb: 0,
+            head_encrypt: false,
+            solid: true,
+            dict_mb: 16,
+            threads: 2,
+            verify: false,
+            inputs: vec![input],
+            out_dir: out.clone(),
+            out_name: None,
+            password: None,
+            entries: None,
+        };
+        let job = start(opts);
+        loop {
+            match job.rx.recv_timeout(std::time::Duration::from_secs(120)) {
+                Ok(Event::Log(_)) => {}
+                Ok(Event::Finished(r)) => {
+                    r.unwrap_or_else(|e| panic!("ZIP 任务失败：{e}"));
+                    break;
+                }
+                Err(e) => panic!("任务没在 120s 内结束: {e}"),
+            }
+        }
+        let len = std::fs::metadata(out.join("in.zip")).unwrap().len();
+        assert!(len < 100_000, "ZIP 被夹成 0 级后没有真正压缩：{len} 字节");
     }
 }

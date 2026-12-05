@@ -121,15 +121,16 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
     }
     // MIO_DEMO_VAULT：往内存里的密码库塞几条示例（只在这一帧的内存里，不落盘）
     if env_os("MIO_DEMO_VAULT") {
-        for (pw, uses) in [
-            ("MiO-2026-archive", 12u32),
-            ("yellow-river#77", 5),
-            ("backup-passphrase", 3),
-            ("one-time-code-9f2a", 1),
-            ("temp-upload-0831", 1),
+        for (pw, note, uses) in [
+            ("MiO-2026-archive", "季度备份", 12u32),
+            ("yellow-river#77", "客户 A", 5),
+            ("backup-passphrase", "家庭照片", 3),
+            ("one-time-code-9f2a", "临时上传", 1),
+            ("temp-upload-0831", "临时上传", 1),
         ] {
             app.pw.vault.entries.push(crate::vault::Entry {
                 password: pw.into(),
+                note: note.into(),
                 uses,
                 last_used: 1_700_000_000 + u64::from(uses),
             });
@@ -223,6 +224,7 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
         app.pw.pw_edit = Some(PwEdit {
             idx: None,
             pw: "demo-pass-2026".into(),
+            note: "季度备份".into(),
             reveal: true,
             error: None,
         });
@@ -231,7 +233,7 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
     // 视觉检查用：伪造一次任务，把独立任务窗口的各种状态摆出来看
     // MIO_TASK=run 进行中 / =fail 失败 / =done 完成
     match env("MIO_TASK").as_deref() {
-        Some(state @ ("run" | "fail" | "done")) => {
+        Some(state @ ("run" | "fail" | "done" | "verify")) => {
             let pr = engine::Progress::new();
             pr.set_total(48_000_000_000);
             pr.add_done(31_400_000_000);
@@ -273,7 +275,24 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
                     seconds: 78.4,
                     dest: app.resolve_out(),
                     tops: Vec::new(),
+                    hashes: if state == "verify" {
+                        Some(vec![
+                            (
+                                "SHA-256".to_string(),
+                                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+                                    .to_string(),
+                            ),
+                            (
+                                "BLAKE3".to_string(),
+                                "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
+                                    .to_string(),
+                            ),
+                        ])
+                    } else {
+                        None
+                    },
                 });
+                app.task.run_is_verify = state == "verify";
                 app.task.last_ok = state != "fail";
                 if state == "fail" {
                     app.taskwin.err = Some((
@@ -299,8 +318,13 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
     if let Some(kind) = env("MIO_PWASK") {
         app.pw.pw_ask = Some(PwAsk {
             pw: String::new(),
+            note: if kind == "pick" {
+                String::new()
+            } else {
+                "季度备份".into()
+            },
             reveal: false,
-            save: true,
+            save: kind != "pick",
             error: None,
             focus: false,
             pick: kind == "pick",

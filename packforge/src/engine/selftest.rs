@@ -216,12 +216,17 @@ fn vault_roundtrip(dir: &Path) -> bool {
     std::env::set_var("APPDATA", &fake);
 
     let pw = "s3cret-测试密码-2026";
+    let note = "季度备份";
     let mut v = Vault::load();
-    let first = v.remember(pw);
-    let dup = v.remember(pw);
-    v.remember("another-one");
+    let first = v.remember(pw, note);
+    let dup = v.remember(pw, note);
+    v.remember("another-one", "临时上传");
     let reloaded = Vault::load();
-    let mut kept = reloaded.contains(pw);
+    let mut kept = reloaded.contains(pw)
+        && reloaded
+            .entries
+            .iter()
+            .any(|e| e.password == pw && e.note == note);
     // 删除后应消失
     let mut v2 = reloaded;
     v2.remove(pw);

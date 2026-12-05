@@ -238,7 +238,13 @@ fn frame(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 alert(ui, p, &msg, hard);
                 ui.add_space(14.0);
             }
-            list(app, ui, p);
+            if !app.running() {
+                hash_rows(app, ui, p);
+            }
+            // 校验没有逐文件产物，列表留空反而像出错了
+            if !app.task.run_is_verify {
+                list(app, ui, p);
+            }
         });
 }
 
@@ -271,7 +277,7 @@ const FORMATS: [(Format, &str, &str); 5] = [
     (Format::Csa, "自研 .csa", "分块并行 · 可选校验"),
     (Format::Zip, "ZIP", "通用兼容 · 可设密码"),
     (Format::SevenZ, "7z", "官方引擎 · LZMA2"),
-    (Format::Tar, "TAR", "仅打包不压缩"),
+    (Format::Tar, "TAR", "打包 + 压缩"),
     (Format::Raw, "单文件流", "无目录 · 只支持单个文件"),
 ];
 
@@ -438,26 +444,56 @@ fn setup_page(app: &mut App, sk: &mut Sk, w: f32, extra: f32) {
             sel,
             "quick-format",
         ) {
-            app.opt.format = FORMATS[i].0;
+            app.set_format(FORMATS[i].0);
         }
 
-        // 算法：换算法时等级回到它的默认值，和主界面网格一致
+        // 算法：ZIP 固定 Deflate、7z 固定 LZMA2，不给下拉——摆着选不动的项，
+        // 用户会以为选了就生效。其余格式（CSA / TAR / 单文件流）才出下拉。
         cy += ROW_DY;
-        let items: Vec<(&str, &str)> = Algo::ALL.iter().map(|a| (a.label(), a.cname())).collect();
-        let sel = Algo::ALL.iter().position(|a| *a == app.opt.algo);
         sk.text(lx, cy, Align2::LEFT_CENTER, "算法", theme::ui(12.0), p.text2);
-        if let Some(i) = sk.dropdown(
-            cx,
-            cy - FIELD_H / 2.0,
-            cw,
-            FIELD_H,
-            app.opt.algo.label(),
-            &items,
-            sel,
-            "quick-algo",
-        ) {
-            app.opt.algo = Algo::ALL[i];
-            app.opt.level = app.opt.algo.default_level();
+        match app.opt.format {
+            Format::Zip => {
+                sk.text(
+                    cx,
+                    cy,
+                    Align2::LEFT_CENTER,
+                    "Deflate · 并行（固定）",
+                    theme::ui(11.5),
+                    p.text3,
+                );
+            }
+            Format::SevenZ => {
+                sk.text(
+                    cx,
+                    cy,
+                    Align2::LEFT_CENTER,
+                    "LZMA2 · 7z.dll（固定）",
+                    theme::ui(11.5),
+                    p.text3,
+                );
+            }
+            _ => {
+                let algos: &[Algo] = if app.opt.format == Format::Raw {
+                    &Algo::STREAM
+                } else {
+                    &Algo::ALL
+                };
+                let items: Vec<(&str, &str)> =
+                    algos.iter().map(|a| (a.label(), a.cname())).collect();
+                let sel = algos.iter().position(|a| *a == app.opt.algo);
+                if let Some(i) = sk.dropdown(
+                    cx,
+                    cy - FIELD_H / 2.0,
+                    cw,
+                    FIELD_H,
+                    app.opt.algo.label(),
+                    &items,
+                    sel,
+                    "quick-algo",
+                ) {
+                    app.set_algo(algos[i]);
+                }
+            }
         }
     }
 
@@ -698,7 +734,13 @@ fn titlebar(app: &mut App, ctx: &egui::Context, p: &Pal) {
             super::paint_logo(&painter, &app.sys.logo, logo);
 
             let running = app.running();
-            let action = if app.task.run_is_extract { "解压" } else { "压缩" };
+            let action = if app.task.run_is_verify {
+                "校验"
+            } else if app.task.run_is_extract {
+                "解压"
+            } else {
+                "压缩"
+            };
             // 标题带百分比：任务栏缩略图 / Alt+Tab 上扫一眼就知道到哪了
             let pct = app
                 .task
@@ -865,24 +907,44 @@ fn head(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     // 「原始 → 输出 · 耗时」。全用等宽字体，数字才对得齐
     let (done, total) = (pr.done(), pr.total());
     let elapsed = pr.elapsed();
-    let mut left = format!(
-        "{} / {}",
-        widgets::human_bytes(done),
-        if total > 0 {
-            widgets::human_bytes(total)
+    let mut left = if app.task.run_is_verify {
+        if running {
+            "正在校验归档…".to_string()
+        } else if let Some(s) = &app.task.last {
+            format!(
+                "校验通过　·　{} 个文件　·　{}",
+                s.files,
+                widgets::human_bytes(s.in_bytes)
+            )
         } else {
-            "—".into()
+            String::new()
         }
-    );
-    let (fd, ft) = pr.files();
-    if ft > 0 {
-        left.push_str(&format!("　·　{fd}/{ft} 文件"));
+    } else {
+        format!(
+            "{} / {}",
+            widgets::human_bytes(done),
+            if total > 0 {
+                widgets::human_bytes(total)
+            } else {
+                "—".into()
+            }
+        )
+    };
+    if !app.task.run_is_verify {
+        let (fd, ft) = pr.files();
+        if ft > 0 {
+            left.push_str(&format!("　·　{fd}/{ft} 文件"));
+        }
     }
     let mut right = String::new();
     if running {
         right = format!("{}/s", widgets::human_bytes(pr.speed() as u64));
         if let Some(eta) = pr.eta() {
             right.push_str(&format!("　·　剩余 {}", widgets::human_time(eta)));
+        }
+    } else if app.task.run_is_verify {
+        if let Some(s) = &app.task.last {
+            right = format!("耗时 {:.1}s", s.seconds);
         }
     } else if let Some(s) = &app.task.last {
         right = format!(
@@ -944,8 +1006,29 @@ fn head(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
 // 错误横幅
 // ---------------------------------------------------------------------------
 
-fn alert(ui: &mut egui::Ui, p: &Pal, msg: &str, hard: bool) {
-    let text = msg.trim();
+fn hash_rows(app: &App, ui: &mut egui::Ui, p: &Pal) {
+    let Some(list) = app.task.last.as_ref().and_then(|s| s.hashes.as_ref()) else {
+        return;
+    };
+    ui.add_space(10.0);
+    for (label, value) in list {
+        let r = row_rect(ui, 20.0);
+        put(ui, r, Align2::LEFT_CENTER, label, theme::mono(10.5), p.text3);
+        put(ui, r, Align2::RIGHT_CENTER, value, theme::mono(10.0), p.text2);
+    }
+    let r = row_rect(ui, 18.0);
+    put(
+        ui,
+        r,
+        Align2::LEFT_CENTER,
+        "哈希按所选归档文件计算；分卷归档即当前这一卷",
+        theme::ui(10.5),
+        p.text3,
+    );
+    ui.add_space(6.0);
+}
+
+fn alert(ui: &mut egui::Ui, p: &Pal, msg: &str, hard: bool) {    let text = msg.trim();
     let color = if hard { p.err } else { p.warn };
     let font = theme::ui(12.0);
     let w = ui.available_width();
@@ -1350,10 +1433,21 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                                 close_window(app);
                                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                             }
+                            // 解压成功后可以直接对原归档做完整性校验
+                            if app.task.last_ok && app.task.run_is_extract {
+                                if let Some(src) = app.task.src.clone() {
+                                    if widgets::button(ui, p, "校验", Some(Ic::Check), false, true, 32.0)
+                                        .clicked()
+                                    {
+                                        app.start_verify(src);
+                                    }
+                                }
+                            }
                             // 只在本次任务正常结束时才有「它解出来的那个目录」可开；
                             // 失败或取消后 last 留的是上一次的结果，不能指过去
                             if app.task.last_ok
                                 && app.task.last.is_some()
+                                && !app.task.run_is_verify
                                 && widgets::button(ui, p, "打开文件夹", Some(Ic::Folder), true, true, 32.0)
                                     .clicked()
                             {

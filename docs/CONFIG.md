@@ -31,12 +31,12 @@
 | `algo` | `zstd` | 算法：`store` / `lz4` / `snappy` / `zstd` / `brotli` / `deflate` / `bzip2` / `xz` |
 | `level` | `-1` | 压缩等级；`-1` 表示沿用算法默认等级 |
 | `block_mb` | `4` | `.csa` 分块大小（MB），其它格式忽略 |
-| `vol_mb` | `0` | 7z / ZIP 分卷大小（MB），`0` = 不分卷 |
+| `vol_mb` | `0` | 7z / ZIP 分卷大小（MB），六档 `0` / `100` / `500` / `1024` / `2048` / `4000`，另可自定义；ZIP 上限 4095 MB，7z 上限 65536 MB |
 | `head_encrypt` | `0` | 7z 头加密（`-hp`），必须有密码 |
 | `solid` | `1` | 7z 固实（`-ms`） |
 | `dict_mb` | `16` | 7z 字典大小（MB），建议取 16 / 32 / 64 / 128 / 256 |
 | `threads` | `0` | 并行线程；`0` = 按物理核自动 |
-| `verify` | `1` | `.csa` 写入 CRC32 / BLAKE3 校验 |
+| `verify` | `1` | `.csa` 额外写入 BLAKE3 整包校验（分块 CRC32 始终写入），其它格式忽略 |
 | `same_dir` | `1` | 输出到源文件所在目录 |
 | `out_dir` | 空 | 自定义输出目录；空 = 默认桌面 |
 | `save_pw` | `0` | 解压成功后把密码存入常用库 |
@@ -53,10 +53,22 @@
 | `format` | 扩展名 | 编码器 | 等级 | 其它参数 |
 | --- | --- | --- | --- | --- |
 | `csa` | `.csa` | 所选算法 | 按算法 | `block_mb`、`threads`、`verify` |
-| `zip` | `.zip` | 固定 Deflate | `0`–`9` | 有密码时用 AES-256；`vol_mb` 分卷（WinZip `.z01`…`.zip`）；不支持分块 / 自定义线程 |
-| `7z` | `.7z` | 固定 LZMA2（官方 `7z.dll`） | `0`–`9` | `solid`、`dict_mb`、`vol_mb`、密码、`head_encrypt` |
-| `tar` | `.tar` / `.tar.<算法>` | 所选算法 | 按算法 | `store` 产出 `.tar`，其余产出 `.tar.zst` / `.tar.xz` 等 |
-| `raw` | 按算法 | 所选算法 | 按算法 | 仅支持单文件；无目录结构 |
+| `zip` | `.zip` | 固定 Deflate | `0`–`9` | 有密码时用 AES-256；`vol_mb` 分卷（WinZip `.z01`…`.zip`）；`threads` 用于并行 Deflate；不支持分块 / 校验 |
+| `7z` | `.7z` | 固定 LZMA2（官方 `7z.dll`） | `0`–`9` | `solid`、`dict_mb`、`vol_mb`、`threads`、密码、`head_encrypt` |
+| `tar` | `.tar` / `.tar.<算法>` | 所选算法 | 按算法 | `store` 产出 `.tar`，其余产出 `.tar.zst` / `.tar.xz` 等；`threads` 仅 Zstd 生效；不支持分块 / 校验 / 密码 |
+| `raw` | 按算法 | 所选算法 | 按算法 | 仅支持单文件；无目录结构；`threads` 仅 Zstd 生效；不支持分块 / 校验 / 密码 |
+
+参数适用范围（界面只显示当前格式真正支持的项）：
+
+| 参数 | 生效格式 | 说明 |
+| --- | --- | --- |
+| `level` | 全部 | ZIP / 7z 固定 `0`–`9`；固定等级的算法（Store / LZ4 / Snappy）不可调，界面显示「—」 |
+| `threads` | `csa` / `zip` / `7z`，以及 `tar` / `raw` 的 Zstd | 其余流式编码器是单线程，界面不显示线程行 |
+| `block_mb` | `csa` | 其它格式不读 |
+| `verify` | `csa` | BLAKE3 校验，其它格式不读 |
+| `vol_mb` | `7z` / `zip` | `0` = 不分卷；六档预设 + 自定义。ZIP 上限 4095 MB（32 位卷内偏移），7z 上限 65536 MB |
+| 密码 / `head_encrypt` | `zip` / `7z` | 只有这两种格式带标准 AES-256；`head_encrypt` 仅 7z |
+| `solid` / `dict_mb` | `7z` | 对应 `-ms` / `-md` |
 
 7z 细节：
 

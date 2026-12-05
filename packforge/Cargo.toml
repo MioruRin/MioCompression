@@ -45,6 +45,7 @@ brotli = "7"
 flate2 = "1.0"
 xz2 = "0.1"
 bzip2 = "0.4"
+sha2 = "0.10"
 
 # 归档格式
 # aes-crypto：支持解 WinZip AES 加密的 ZIP（传统 ZipCrypto 由库原生支持）

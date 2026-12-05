@@ -21,6 +21,8 @@ const MAX_ENTRIES: usize = 40;
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub password: String,
+    /// 备注：密码库里靠它认出这条密码；保存时不允许为空
+    pub note: String,
     /// 使用次数，用于把常用的排前面
     pub uses: u32,
     /// 最近一次使用时间（Unix 秒），0 表示未知
@@ -86,8 +88,11 @@ impl Vault {
                 Some(s) if !s.is_empty() => s,
                 _ => continue,
             };
+            // 旧版本只有三列，没有备注；保持为空，编辑时再补
+            let note = it.next().and_then(deobf).unwrap_or_default();
             v.entries.push(Entry {
                 password: pw,
+                note,
                 uses: uses.parse().unwrap_or(1),
                 last_used: last.parse().unwrap_or(0),
             });
@@ -111,6 +116,9 @@ impl Vault {
             out.push_str(&e.uses.to_string());
             out.push('\t');
             out.push_str(&e.last_used.to_string());
+            out.push('\t');
+            // 备注也走混淆，避免制表符 / 换行破坏行结构
+            out.push_str(&obf(&e.note));
             out.push('\n');
         }
         let p = Self::path();
@@ -130,15 +138,22 @@ impl Vault {
     }
 
     /// 记住一个密码。返回 true 表示是**新条目**，false 表示已存在（仅刷新使用记录）。
-    pub fn remember(&mut self, pw: &str) -> bool {
+    ///
+    /// 备注是必填项：空备注直接拒绝，避免库里出现认不出的条目。
+    pub fn remember(&mut self, pw: &str, note: &str) -> bool {
         let pw = pw.trim();
-        if pw.is_empty() {
+        let note = note.trim();
+        if pw.is_empty() || note.is_empty() {
             return false;
         }
         let now = now_secs();
         if let Some(e) = self.entries.iter_mut().find(|e| e.password == pw) {
             e.uses = e.uses.saturating_add(1);
             e.last_used = now;
+            // 已有备注不覆盖：自动收集只补空备注，改名走密码库的「编辑」
+            if e.note.trim().is_empty() {
+                e.note = note.to_string();
+            }
             let empty = self.entries.len() <= 1;
             if !empty {
                 self.sort();
@@ -148,6 +163,7 @@ impl Vault {
         }
         self.entries.push(Entry {
             password: pw.to_string(),
+            note: note.to_string(),
             uses: 1,
             last_used: now,
         });
@@ -165,10 +181,14 @@ impl Vault {
     ///
     /// 与 `remember` 的区别：这条路是用户主动编辑，不累加使用次数，也不静默去重
     /// ——重复了要明确告诉用户，否则「保存成功但库里还是老条数」很费解。
-    pub fn upsert(&mut self, idx: Option<usize>, pw: &str) -> Result<(), String> {
+    pub fn upsert(&mut self, idx: Option<usize>, pw: &str, note: &str) -> Result<(), String> {
         let pw = pw.trim();
+        let note = note.trim();
         if pw.is_empty() {
             return Err("密码不能为空".into());
+        }
+        if note.is_empty() {
+            return Err("备注不能为空".into());
         }
         if self
             .entries
@@ -181,10 +201,12 @@ impl Vault {
         match idx {
             Some(i) if i < self.entries.len() => {
                 self.entries[i].password = pw.to_string();
+                self.entries[i].note = note.to_string();
             }
             _ => {
                 self.entries.push(Entry {
                     password: pw.to_string(),
+                    note: note.to_string(),
                     uses: 0,
                     last_used: now_secs(),
                 });

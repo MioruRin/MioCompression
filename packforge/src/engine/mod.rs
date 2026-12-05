@@ -24,6 +24,7 @@ pub mod rar;
 pub mod selftest;
 pub mod sevenz;
 pub mod sys;
+pub mod verify;
 pub mod zipwrite;
 
 #[allow(unused_imports)] // ConflictHook 由提权子进程转发冲突时使用

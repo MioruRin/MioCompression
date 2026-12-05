@@ -69,6 +69,7 @@ pub(crate) struct PwEdit {
     /// None = 新增，Some(i) = 编辑第 i 条
     idx: Option<usize>,
     pw: String,
+    note: String,
     reveal: bool,
     error: Option<String>,
 }
@@ -77,6 +78,8 @@ pub(crate) struct PwEdit {
 /// 密码本身不写回 `App::password` 以外的任何地方，直到用户确认。
 pub(crate) struct PwAsk {
     pw: String,
+    /// 存入密码库时一并保存的备注
+    note: String,
     reveal: bool,
     /// 确认后存入常用密码库
     save: bool,
@@ -155,6 +158,8 @@ pub(crate) struct Pw {
     pub comp_show_pw: bool,
     /// 解压成功后把本次密码存入常用密码库
     pub save_pw: bool,
+    /// 存入密码库时一并保存的备注（必填）
+    pub save_note: String,
     /// 常用密码库
     pub vault: Vault,
     /// 密码库页面：当前展开的那一条（同一时刻只展开一条，避免一屏全是明文）
@@ -172,6 +177,10 @@ pub(crate) struct Task {
     pub job: Option<Job>,
     /// 当前任务是否为解压（决定成功后是否把密码入库）
     pub run_is_extract: bool,
+    /// 当前任务是否为完整性校验
+    pub run_is_verify: bool,
+    /// 本次任务对应的归档（解压 / 校验成功后可再次校验）
+    pub src: Option<PathBuf>,
     pub prog: Option<Arc<Progress>>,
     /// 同名冲突闸门（任务运行期间有效）
     pub gate: Option<Arc<Conflicts>>,
@@ -337,6 +346,11 @@ pub struct App {
     /// 这样 eframe 自带的截图就能截到它。正式版恒为 false。
     pub(crate) task_root: bool,
     pub(crate) opt: Opt,
+    /// 分卷是否处于「自定义大小」：与 `opt.vol_mb` 分开存，
+    /// 否则用户输入 500 时会瞬间跳回预设档位，输入框消失。
+    pub(crate) vol_custom: bool,
+    /// 自定义分卷的输入框内容（MB）。不持久化，启动时从 `opt.vol_mb` 还原。
+    pub(crate) vol_text: String,
     pub(crate) files: Files,
     pub(crate) pw: Pw,
     pub(crate) task: Task,
@@ -411,7 +425,9 @@ impl App {
                 } else {
                     4
                 },
-                vol_mb: if matches!(prefs.vol_mb, 0 | 10 | 50 | 100 | 500) {
+                // 分卷有六个预设，也允许自定义（1..=格式上限）；旧配置里的 10 / 50 MB
+                // 会落进自定义档，仍然可用
+                vol_mb: if prefs.vol_mb <= 65_536 {
                     prefs.vol_mb
                 } else {
                     0
@@ -430,6 +446,13 @@ impl App {
                 out_name: String::new(),
                 open_after: prefs.open_after,
             },
+            vol_custom: prefs.vol_mb > 0
+                && !matches!(prefs.vol_mb, 100 | 500 | 1024 | 2048 | 4000),
+            vol_text: if prefs.vol_mb > 0 {
+                prefs.vol_mb.to_string()
+            } else {
+                String::new()
+            },
             files: Files {
                 comp_inputs: Vec::new(),
                 ext_inputs: Vec::new(),
@@ -446,6 +469,7 @@ impl App {
                 comp_pw2: String::new(),
                 comp_show_pw: false,
                 save_pw,
+                save_note: String::new(),
                 vault,
                 vault_reveal: None,
                 pw_edit: None,
@@ -455,6 +479,8 @@ impl App {
             task: Task {
                 job: None,
                 run_is_extract: false,
+                run_is_verify: false,
+                src: None,
                 prog: None,
                 gate: None,
                 conflict: None,
@@ -545,6 +571,10 @@ impl App {
                 .unwrap_or_default();
         }
         hooks::apply(&mut app, &cc.egui_ctx);
+        // 偏好 / 截图环境可能给出「格式 + 算法」不匹配的组合（例如单文件流 + Store），
+        // 启动时收一次，后面各入口就不用各写一遍。
+        let f = app.opt.format;
+        app.set_format(f);
         // 启动时只查一次：关掉「启动时检查更新」就彻底不联网，只有手动点按钮才查。
         // 快捷模式（右键菜单 / 关联文件拉起）不查——用户要的是立刻干活，不是等网络。
         if app.ui.prefs.update_check && !quick {
@@ -577,6 +607,33 @@ impl App {
         self.busy() || self.ui.demo_busy
     }
 
+    /// 切换输出格式：把只属于旧格式的参数收回来，避免留下「选了却不生效」的值。
+    pub(super) fn set_format(&mut self, f: Format) {
+        self.opt.format = f;
+        // 单文件流没有「仅存储」这条流：换回默认算法，而不是让开始按钮报错
+        if f == Format::Raw && self.opt.algo == Algo::Store {
+            self.opt.algo = Algo::Zstd;
+        }
+        let (lo, hi) = f.level_range(self.opt.algo);
+        self.opt.level = self.opt.level.clamp(lo, hi);
+        // ZIP 的自定义分卷上限是 4095 MB，从 7z 的大分卷切过来要收回来
+        let vmax = f.vol_max_mb();
+        if self.opt.vol_mb > vmax {
+            self.opt.vol_mb = vmax;
+            if self.vol_custom {
+                self.vol_text = vmax.to_string();
+            }
+        }
+    }
+
+    /// 切换算法：等级回到该算法的默认值，再按当前格式夹一次范围。
+    pub(super) fn set_algo(&mut self, a: Algo) {
+        self.opt.algo = a;
+        self.opt.level = a.default_level();
+        let (lo, hi) = self.opt.format.level_range(a);
+        self.opt.level = self.opt.level.clamp(lo, hi);
+    }
+
     /// 主按钮不可用的原因；返回 None 才允许开始。
     /// 把「为什么不能点」直接写在悬停提示里，比点了再报错省一次往返。
     pub(super) fn start_blocker(&self) -> Option<&'static str> {
@@ -590,6 +647,24 @@ impl App {
                 "先添加要压缩的文件或文件夹"
             });
         }
+        if self.ui.page == Page::Compress
+            && matches!(self.opt.format, Format::Zip | Format::SevenZ)
+            && self.vol_custom
+        {
+            let max = self.opt.format.vol_max_mb();
+            let ok = self
+                .vol_text
+                .trim()
+                .parse::<u32>()
+                .map(|v| (1..=max).contains(&v))
+                .unwrap_or(false);
+            if !ok {
+                return Some(match self.opt.format {
+                    Format::Zip => "自定义分卷大小无效，请填 1–4095 MB",
+                    _ => "自定义分卷大小无效，请填 1–65536 MB",
+                });
+            }
+        }
         if self.ui.page == Page::Compress && self.opt.format == Format::Raw {
             let multi = self.list().len() > 1
                 || self.list().first().map(|p| p.is_dir()).unwrap_or(false);
@@ -599,6 +674,13 @@ impl App {
             if self.opt.algo == Algo::Store {
                 return Some("「仅存储」没有压缩流；请换一种算法");
             }
+        }
+        if self.ui.page == Page::Extract
+            && self.pw.save_pw
+            && !self.pw.password.trim().is_empty()
+            && self.pw.save_note.trim().is_empty()
+        {
+            return Some("勾选了「记住密码」，请填写备注：写清这条密码的用途");
         }
         if self.ui.page == Page::Compress {
             let pw = self.pw.comp_pw.trim();

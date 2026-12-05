@@ -27,7 +27,7 @@ pub struct Prefs {
     pub update_check: bool,
 
     // ---- 工作状态：下次启动沿用上次的设置 ----
-    /// 输出格式：csa / zip / tar / raw
+    /// 输出格式：csa / zip / 7z / tar / raw
     pub format: String,
     /// 压缩算法：zstd / lz4 / snappy / brotli / deflate / bzip2 / xz / store
     pub algo: String,
@@ -45,6 +45,7 @@ pub struct Prefs {
     pub dict_mb: u32,
     /// 并行线程；0 表示按物理核自动
     pub threads: usize,
+    /// `.csa` 写入 BLAKE3 校验；其它格式不读
     pub verify: bool,
     /// 输出到源文件所在目录
     pub same_dir: bool,

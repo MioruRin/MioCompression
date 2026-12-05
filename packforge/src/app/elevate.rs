@@ -297,6 +297,7 @@ impl App {
                     seconds,
                     dest: fin.dest,
                     tops: fin.tops,
+                    hashes: None,
                 });
             }
         }

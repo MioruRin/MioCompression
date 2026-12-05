@@ -58,20 +58,22 @@ pub(super) fn pw_add_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
         ctx,
         p,
         "pw_add",
-        Vec2::new(420.0, 266.0),
+        Vec2::new(420.0, 324.0),
         Some(app.ui.dlg_t0),
         |sk| {
-            sk.text(0.0, 11.0, Align2::LEFT_CENTER, "添加密码", theme::semibold(16.0), p.text);
+            let title = if ed.idx.is_some() { "编辑密码" } else { "添加密码" };
+            sk.text(0.0, 11.0, Align2::LEFT_CENTER, title, theme::semibold(16.0), p.text);
             sk.text(
                 0.0,
                 44.0,
                 Align2::LEFT_CENTER,
-                "只需要密码本身；解压时会在密码框里自动填入。",
+                "备注用于在密码库里认出这条密码，必填。",
                 theme::ui(12.0),
                 p.text3,
             );
 
-            let fr = sk.rect(0.0, 74.0, 380.0, 34.0);
+            sk.text(0.0, 70.0, Align2::LEFT_CENTER, "密码", theme::ui(11.0), p.text3);
+            let fr = sk.rect(0.0, 82.0, 380.0, 34.0);
             sk.fill(fr, 6.0, p.card_alt);
             sk.stroke(fr, 6.0, p.border, 1.0);
             let mut te = egui::TextEdit::singleline(&mut ed.pw)
@@ -85,33 +87,57 @@ pub(super) fn pw_add_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
             }
             sk.ui.put(fr.shrink2(Vec2::new(10.0, 6.0)), te);
 
-            if sk.check(0.0, 126.0, ed.reveal).clicked() {
+            sk.text(
+                0.0,
+                128.0,
+                Align2::LEFT_CENTER,
+                "备注（必填）",
+                theme::ui(11.0),
+                p.text3,
+            );
+            let nr = sk.rect(0.0, 140.0, 380.0, 34.0);
+            sk.fill(nr, 6.0, p.card_alt);
+            sk.stroke(nr, 6.0, p.border, 1.0);
+            let nte = egui::TextEdit::singleline(&mut ed.note)
+                .frame(false)
+                .font(theme::ui(13.0))
+                .text_color(p.text)
+                .desired_width(f32::INFINITY)
+                .margin(egui::Margin::same(0))
+                .hint_text(
+                    egui::RichText::new("例如：客户 A 的季度备份")
+                        .color(p.text3)
+                        .font(theme::ui(12.0)),
+                );
+            sk.ui.put(nr.shrink2(Vec2::new(10.0, 6.0)), nte);
+
+            if sk.check(0.0, 192.0, ed.reveal).clicked() {
                 ed.reveal = !ed.reveal;
             }
-            sk.text(26.0, 126.0, Align2::LEFT_CENTER, "显示明文", theme::ui(13.0), p.text2);
+            sk.text(26.0, 192.0, Align2::LEFT_CENTER, "显示明文", theme::ui(13.0), p.text2);
 
             if let Some(e) = &ed.error {
                 widgets::icon(
                     &sk.painter(),
-                    Pos2::new(sk.x(7.0), sk.y(164.0)),
+                    Pos2::new(sk.x(7.0), sk.y(222.0)),
                     13.0,
                     Ic::Warn,
                     p.err,
                     1.8,
                     p.card,
                 );
-                sk.text(20.0, 164.0, Align2::LEFT_CENTER, e.clone(), theme::ui(12.0), p.err);
+                sk.text(20.0, 222.0, Align2::LEFT_CENTER, e.clone(), theme::ui(12.0), p.err);
             }
 
             // 底栏按钮统一靠右：主键贴卡片右缘（内容区宽 380），次键在它左边
             if sk
-                .mbtn(sk.rect(172.0, 194.0, 76.0, 32.0), "取消", None, false)
+                .mbtn(sk.rect(172.0, 252.0, 76.0, 32.0), "取消", None, false)
                 .clicked()
             {
                 close = true;
             }
             if sk
-                .mbtn(sk.rect(264.0, 194.0, 116.0, 32.0), "保存", Some(Ic::Check), true)
+                .mbtn(sk.rect(264.0, 252.0, 116.0, 32.0), "保存", Some(Ic::Check), true)
                 .clicked()
             {
                 save = true;
@@ -120,7 +146,7 @@ pub(super) fn pw_add_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
     );
 
     if save {
-        match app.pw.vault.upsert(ed.idx, &ed.pw) {
+        match app.pw.vault.upsert(ed.idx, &ed.pw, &ed.note) {
             Ok(()) => {
                 app.pw.vault_reveal = None;
                 app.toast("密码已保存", false);
@@ -155,7 +181,11 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
     const VIS: usize = 4;
     const RH: f32 = 34.0;
     let btn_y = if !ask.pick {
-        214.0
+        if ask.save {
+            258.0
+        } else {
+            214.0
+        }
     } else if vault.is_empty() {
         248.0
     } else {
@@ -222,6 +252,10 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 .clicked()
             {
                 ask.pick = !ask.pick;
+                // 展开常用密码列表时先把「存入」关掉，两者的输入区不抢位置
+                if ask.pick {
+                    ask.save = false;
+                }
             }
 
             if sk.check(0.0, 124.0, ask.reveal).clicked() {
@@ -231,6 +265,10 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
 
             if sk.check(0.0, 152.0, ask.save).clicked() {
                 ask.save = !ask.save;
+                // 勾选保存后收起密码库列表，给备注输入腾位置
+                if ask.save {
+                    ask.pick = false;
+                }
             }
             sk.text(
                 26.0,
@@ -241,19 +279,47 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 p.text2,
             );
 
-            // 出错原因占 186 这一行；展开常用密码时标题也在这一行，原因改靠右
+            if ask.save {
+                sk.text(
+                    0.0,
+                    172.0,
+                    Align2::LEFT_CENTER,
+                    "备注（必填）",
+                    theme::ui(11.0),
+                    p.text3,
+                );
+                let nr = sk.rect(0.0, 184.0, 380.0, 34.0);
+                sk.fill(nr, 6.0, p.card_alt);
+                sk.stroke(nr, 6.0, p.border, 1.0);
+                let nte = egui::TextEdit::singleline(&mut ask.note)
+                    .id(egui::Id::new("pw_ask_note"))
+                    .frame(false)
+                    .font(theme::ui(13.0))
+                    .text_color(p.text)
+                    .desired_width(f32::INFINITY)
+                    .margin(egui::Margin::same(0))
+                    .hint_text(
+                        egui::RichText::new("例如：客户 A 的季度备份")
+                            .color(p.text3)
+                            .font(theme::ui(12.0)),
+                    );
+                sk.ui.put(nr.shrink2(Vec2::new(10.0, 6.0)), nte);
+            }
+
+            // 出错原因：保存备注时下移一行，避免压住输入框
+            let err_y = if ask.save { 228.0 } else { 186.0 };
             if let Some(e) = &ask.error {
                 if !ask.pick {
                     widgets::icon(
                         &sk.painter(),
-                        Pos2::new(sk.x(7.0), sk.y(186.0)),
+                        Pos2::new(sk.x(7.0), sk.y(err_y)),
                         13.0,
                         Ic::Warn,
                         p.err,
                         1.8,
                         p.card,
                     );
-                    sk.text(20.0, 186.0, Align2::LEFT_CENTER, e.clone(), theme::ui(12.0), p.err);
+                    sk.text(20.0, err_y, Align2::LEFT_CENTER, e.clone(), theme::ui(12.0), p.err);
                 } else {
                     sk.text(380.0, 186.0, Align2::RIGHT_CENTER, e.clone(), theme::ui(12.0), p.err);
                 }
@@ -343,11 +409,16 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
         if pw.is_empty() {
             ask.error = Some("请输入密码".into());
             ask.focus = true;
+        } else if ask.save && ask.note.trim().is_empty() {
+            ask.error = Some("请填写备注".into());
         } else {
             // 密码先落到卡片上，重跑才会带上；入库等解压成功后再做，
             // 免得把打不开的错误密码也存进库
             app.pw.password = pw;
             app.pw.save_pw = ask.save;
+            if ask.save {
+                app.pw.save_note = ask.note.trim().to_string();
+            }
             app.pw.pw_ask = None;
             app.start(ctx);
             return;

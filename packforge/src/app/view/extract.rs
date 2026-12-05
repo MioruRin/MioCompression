@@ -64,13 +64,14 @@ pub(super) fn extract(app: &mut App, sk: &mut Sk) -> f32 {
     y += ah + 24.0;
 
     sk.sec(y, "解压设置", None);
-    extract_settings(app, sk, y + 12.0);
-    y + 12.0 + 194.0
+    let eh = extract_settings(app, sk, y + 12.0);
+    y + 12.0 + eh
 }
 
-pub(super) fn extract_settings(app: &mut App, sk: &mut Sk, y: f32) {
+pub(super) fn extract_settings(app: &mut App, sk: &mut Sk, y: f32) -> f32 {
     let p = sk.pal.clone();
-    sk.card(0.0, y, DW, 194.0);
+    let h = if app.pw.save_pw { 214.0 } else { 194.0 };
+    sk.card(0.0, y, DW, h);
 
     // 左：密码；右：解压到
     sk.text(18.0, y + 24.0, Align2::LEFT_CENTER, "解压密码", theme::ui(11.5), p.text3);
@@ -128,6 +129,15 @@ pub(super) fn extract_settings(app: &mut App, sk: &mut Sk, y: f32) {
     sk.text(200.0, cy, Align2::LEFT_CENTER, "完成后打开", theme::ui(11.5), p.text2);
     if sk.switch(300.0, cy, app.pw.save_pw).clicked() {
         app.pw.save_pw = !app.pw.save_pw;
+        // 默认拿第一个归档名当备注，省得每次从空白开始
+        if app.pw.save_pw && app.pw.save_note.trim().is_empty() {
+            app.pw.save_note = app
+                .list()
+                .first()
+                .and_then(|p| p.file_name())
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+        }
     }
     sk.text(
         340.0,
@@ -138,20 +148,51 @@ pub(super) fn extract_settings(app: &mut App, sk: &mut Sk, y: f32) {
         p.text2,
     );
 
-    sk.text(
-        18.0,
-        y + 137.0,
-        Align2::LEFT_CENTER,
-        "同名文件会逐个询问，可以选覆盖、跳过，或对剩余全部应用。",
-        theme::ui(11.5),
-        p.text3,
-    );
-    sk.text(
-        18.0,
-        y + 156.0,
-        Align2::LEFT_CENTER,
-        "记住的密码按来源归档去重，可在「密码库」页查看与删除。",
-        theme::ui(11.5),
-        p.text3,
-    );
+    if app.pw.save_pw {
+        sk.text(18.0, y + 147.0, Align2::LEFT_CENTER, "备注", theme::ui(11.5), p.text3);
+        sk.edit_field(
+            58.0,
+            y + 130.0,
+            420.0,
+            34.0,
+            &mut app.pw.save_note,
+            "必填，例如：工作备份",
+            true,
+            &[],
+        );
+        sk.text(
+            490.0,
+            y + 147.0,
+            Align2::LEFT_CENTER,
+            "存入密码库时一并保存",
+            theme::ui(11.0),
+            p.text3,
+        );
+        sk.text(
+            18.0,
+            y + 184.0,
+            Align2::LEFT_CENTER,
+            "同名文件会逐个询问；密码按备注区分，可在「密码库」页管理。",
+            theme::ui(11.5),
+            p.text3,
+        );
+    } else {
+        sk.text(
+            18.0,
+            y + 137.0,
+            Align2::LEFT_CENTER,
+            "同名文件会逐个询问，可以选覆盖、跳过，或对剩余全部应用。",
+            theme::ui(11.5),
+            p.text3,
+        );
+        sk.text(
+            18.0,
+            y + 156.0,
+            Align2::LEFT_CENTER,
+            "记住的密码按来源归档去重，可在「密码库」页查看与删除。",
+            theme::ui(11.5),
+            p.text3,
+        );
+    }
+    h
 }

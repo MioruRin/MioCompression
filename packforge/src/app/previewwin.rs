@@ -683,6 +683,17 @@ fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 app.pv.grid = true;
             }
 
+            // 右：校验当前归档（7z 测试 + SHA-256 / BLAKE3），再右边是预览栏开关
+            if let Some(src) = app.pv.path.clone() {
+                let vb = Rect::from_center_size(
+                    Pos2::new(bar.right() - 92.0, bar.center().y),
+                    Vec2::new(64.0, 28.0),
+                );
+                if sk.button(vb, "校验", None, Btn::Ghost).clicked() {
+                    app.start_verify(src);
+                }
+            }
+
             // 右：预览栏开关，和左侧栏开关对称贴边（别再留一大段空白）
             let b2 = Rect::from_center_size(
                 Pos2::new(bar.right() - 30.0, bar.center().y),
@@ -716,7 +727,7 @@ fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
             painter.text(
                 Pos2::new(bar.left() + 130.0, bar.center().y),
                 Align2::LEFT_CENTER,
-                widgets::ellipsize(ui, &info, &f, bar.width() - 290.0),
+                widgets::ellipsize(ui, &info, &f, bar.width() - 390.0),
                 f,
                 p.text3,
             );
