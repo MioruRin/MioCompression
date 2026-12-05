@@ -972,8 +972,7 @@ pub fn extract_entries(
         Container::Rar => {
             let mut cursor = unrar::Archive::new(path)
                 .open_for_processing()
-                .map_err(|e| anyhow::anyhow!("读取 RAR 失败：{e}"))?;
-            loop {
+                .map_err(|e| anyhow::anyhow!("读取 RAR 失败：{e}"))?;            loop {
                 check(prog)?;
                 let Some(entry) = cursor
                     .read_header()
@@ -1002,6 +1001,11 @@ pub fn extract_entries(
                 out.files += 1;
                 out.bytes += data.len() as u64;
             }
+        }
+        Container::Native => {
+            let got = super::native::extract_selected(path, dest, names, pw, prog, conflicts)?;
+            out.files += got.files;
+            out.bytes += got.bytes;
         }
         _ => {
             return Err(anyhow::anyhow!(
@@ -1695,7 +1699,62 @@ mod entry_tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// CAB 用系统自带 makecab 造样本，走原生引擎整包解压。
+    /// 选中解压：CAB 里只取 a.txt，b.txt 不能跟着出来。
+    #[test]
+    fn extracts_selected_cab_entries() {
+        if !crate::engine::native::available() {
+            eprintln!("跳过：没找到 7z.dll");
+            return;
+        }
+        let makecab = Path::new("C:\\Windows\\System32\\makecab.exe");
+        if !makecab.is_file() {
+            eprintln!("跳过：系统没有 makecab.exe");
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("mio-cab-sel-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.txt"), b"AAA").unwrap();
+        fs::write(root.join("b.txt"), b"BBB").unwrap();
+        fs::write(
+            root.join("files.ddf"),
+            ".Set CabinetNameTemplate=out.cab\n\
+             .Set DiskDirectoryTemplate=.\n\
+             .Set CompressionType=MSZIP\n\
+             a.txt\nb.txt\n",
+        )
+        .unwrap();
+        let ok = std::process::Command::new(makecab)
+            .current_dir(&root)
+            .args(["/F", "files.ddf"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok {
+            let _ = fs::remove_dir_all(&root);
+            eprintln!("跳过：makecab 造双文件样本失败");
+            return;
+        }
+        let cab = root.join("out.cab");
+        let out = root.join("out");
+        fs::create_dir_all(&out).unwrap();
+        let conflicts = Conflicts::with_policy(ConflictAct::Skip);
+        let res = extract_entries(
+            &cab,
+            &out,
+            &["a.txt".to_string()],
+            None,
+            &Progress::new(),
+            &conflicts,
+        )
+        .unwrap();
+        assert_eq!(res.files, 1);
+        assert_eq!(fs::read(out.join("a.txt")).unwrap(), b"AAA");
+        assert!(!out.join("b.txt").exists(), "没选中的 b.txt 不该被解出");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 整包解压：CAB 用系统自带 makecab 造样本。
     #[test]
     fn extracts_cab_with_native_engine() {
         if !crate::engine::native::available() {

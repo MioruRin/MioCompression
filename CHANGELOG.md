@@ -24,11 +24,11 @@
 - ISO / CAB / LZH 解压
   - 按魔数识别（ISO9660 / UDF、`MSCF`、LHA 方法名），扩展名被改也能认
   - 目录预览走 `7z.dll` 列条目，整包解压复用原生引擎的 `IArchiveExtractCallback`
-  - 预览窗口的「解出选中项」暂不支持这三种格式，会提示改用整包解压
+  - 预览窗口的「解出选中项」同样可用，按包内路径落盘
 - 系统集成支持 ISO / CAB / LZH：右键菜单与可选文件关联都能识别，图标随注册生成
 - CPIO / DEB / RPM / WIM 解压
   - 按魔数识别（newc / odc / 二进制 CPIO、ar + `debian-binary`、RPM、`MSWIM`），支持目录预览与整包解压
-  - 与 ISO / CAB / LZH 一样由 `7z.dll` 处理，「解出选中项」暂不支持
+  - 与 ISO / CAB / LZH 共用同一条原生解压路径，支持整包与「解出选中项」
 - RAR 分卷解压
   - 走 `7z.dll` 的 `IArchiveOpenVolumeCallback`，跨卷时由官方解码器主动索取下一卷
   - 支持 `.part1.rar`、`.part01.rar`、`.r00` 三种命名，单卷仍走原有 `unrar` 路径

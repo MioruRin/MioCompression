@@ -305,56 +305,168 @@ pub fn extract_all(
             // 这一步只读条目属性，不会写任何文件。
             return Err(anyhow::Error::new(Fail::NeedPassword));
         }
+        run_extract(
+            &arch,
+            crypto_ptr,
+            &items,
+            &target,
+            None,
+            has_password,
+            prog,
+            conflicts,
+        )
+    }
+}
 
-        // 目录条目 7-Zip 不会回调，提前建好
-        for e in &items {
+/// 只解预览里选中的条目，落点规则与 ZIP / RAR 的「解出选中项」一致：
+/// 保留包内路径，直接写到 `dest`，不再套一层归档名目录。
+pub fn extract_selected(
+    src: &Path,
+    dest: &Path,
+    names: &[String],
+    password: Option<&str>,
+    prog: &Progress,
+    conflicts: &Conflicts,
+) -> Result<Outcome> {
+    if !super::available() {
+        bail!("缺少原生引擎 7z.dll：解压这种归档需要它，请使用完整的安装版或便携包");
+    }
+    let dir = src.parent().unwrap_or_else(|| Path::new("."));
+    let name = src
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let volume = VolumeCb {
+        vtbl: &VOLUME_VTBL,
+        refs: 1,
+        dir,
+        name,
+    };
+    let volume_ptr = &volume as *const VolumeCb as *mut VolumeCb;
+    let crypto = CryptoCb {
+        vtbl: &CRYPTO_VTBL,
+        refs: 1,
+        password: password.unwrap_or("").to_string(),
+    };
+    let crypto_ptr = &crypto as *const CryptoCb as *mut CryptoCb;
+    let open_cb = OpenCb {
+        vtbl: &OPEN_VTBL,
+        refs: 1,
+        volume: volume_ptr,
+        crypto: crypto_ptr,
+    };
+    let open_ptr = &open_cb as *const OpenCb as *mut c_void;
+    let (arch, _stream, _handler) = unsafe { super::open_with(src, open_ptr)? };
+
+    unsafe {
+        let items = read_items(arch.ptr, arch.vtbl)?;
+        let want: std::collections::HashSet<String> =
+            names.iter().map(|n| n.replace('\\', "/")).collect();
+        let indices: Vec<u32> = items
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| !e.is_dir && want.contains(&e.path.replace('\\', "/")))
+            .map(|(i, _)| i as u32)
+            .collect();
+        if indices.is_empty() {
+            return Ok(Outcome::default());
+        }
+        let has_password = password.map(|p| !p.is_empty()).unwrap_or(false);
+        let encrypted = indices.iter().any(|&i| {
+            items
+                .get(i as usize)
+                .map(|e| e.encrypted)
+                .unwrap_or(false)
+        });
+        if !has_password && encrypted {
+            return Err(anyhow::Error::new(Fail::NeedPassword));
+        }
+        run_extract(
+            &arch,
+            crypto_ptr,
+            &items,
+            dest,
+            Some(&indices),
+            has_password,
+            prog,
+            conflicts,
+        )
+    }
+}
+
+/// `indices` 为 `None` 时解全部；否则只解这些下标（7-Zip 的 `Extract` 原生支持）。
+unsafe fn run_extract(
+    arch: &super::ArchiveGuard,
+    crypto_ptr: *mut CryptoCb,
+    items: &[Entry],
+    target: &Path,
+    indices: Option<&[u32]>,
+    has_password: bool,
+    prog: &Progress,
+    conflicts: &Conflicts,
+) -> Result<Outcome> {
+    // 整包时目录条目 7-Zip 不会回调，提前建好；选中项不建无关目录
+    if indices.is_none() {
+        for e in items {
             if e.is_dir {
                 if let Some(rel) = safe_rel(Path::new(&e.path.replace('\\', "/"))) {
                     let _ = fs::create_dir_all(long_path(target.join(rel)));
                 }
             }
         }
-
-        let total: u64 = items.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
-        prog.set_total_floor(prog.done() + total);
-        prog.set_phase("原生引擎解压…");
-
-        let mut sink = Sink {
-            items: &items,
-            target: target.clone(),
-            prog,
-            conflicts,
-            row: None,
-            files: 0,
-            bytes: 0,
-            last: 0,
-            failed: None,
-            aborted: false,
-        };
-        let cb = ExtractCb {
-            vtbl: &EXTRACT_VTBL,
-            refs: 1,
-            sink: &mut sink as *mut Sink,
-            crypto: crypto_ptr,
-        };
-        let cb_ptr = &cb as *const ExtractCb as *mut c_void;
-
-        let hr = ((*arch.vtbl).extract)(arch.ptr, std::ptr::null(), u32::MAX as u32, 0, cb_ptr);
-        prog.clear_current();
-        if sink.aborted || hr == E_ABORT {
-            return Err(crate::engine::error::bail_cancel());
-        }
-        if let Some(code) = sink.failed {
-            return Err(operation_error(code, has_password));
-        }
-        if hr != S_OK {
-            return Err(anyhow!("解压失败：{}", hr_text(hr)));
-        }
-        Ok(Outcome {
-            files: sink.files,
-            bytes: sink.bytes,
-        })
     }
+
+    let total: u64 = match indices {
+        Some(v) => v
+            .iter()
+            .filter_map(|&i| items.get(i as usize))
+            .filter(|e| !e.is_dir)
+            .map(|e| e.size)
+            .sum(),
+        None => items.iter().filter(|e| !e.is_dir).map(|e| e.size).sum(),
+    };
+    prog.set_total_floor(prog.done() + total);
+    prog.set_phase("原生引擎解压…");
+
+    let mut sink = Sink {
+        items,
+        target: target.to_path_buf(),
+        prog,
+        conflicts,
+        row: None,
+        files: 0,
+        bytes: 0,
+        last: 0,
+        failed: None,
+        aborted: false,
+    };
+    let cb = ExtractCb {
+        vtbl: &EXTRACT_VTBL,
+        refs: 1,
+        sink: &mut sink as *mut Sink,
+        crypto: crypto_ptr,
+    };
+    let cb_ptr = &cb as *const ExtractCb as *mut c_void;
+
+    let (idx_ptr, idx_count) = match indices {
+        Some(v) => (v.as_ptr(), v.len() as u32),
+        None => (std::ptr::null(), u32::MAX),
+    };
+    let hr = ((*arch.vtbl).extract)(arch.ptr, idx_ptr, idx_count, 0, cb_ptr);
+    prog.clear_current();
+    if sink.aborted || hr == E_ABORT {
+        return Err(crate::engine::error::bail_cancel());
+    }
+    if let Some(code) = sink.failed {
+        return Err(operation_error(code, has_password));
+    }
+    if hr != S_OK {
+        return Err(anyhow!("解压失败：{}", hr_text(hr)));
+    }
+    Ok(Outcome {
+        files: sink.files,
+        bytes: sink.bytes,
+    })
 }
 
 fn operation_error(code: i32, has_password: bool) -> anyhow::Error {
