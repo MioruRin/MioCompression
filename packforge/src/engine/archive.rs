@@ -111,6 +111,27 @@ pub fn sniff(path: &Path) -> Result<Detected> {
     {
         return Ok(native());
     }
+    // CPIO：newc / crc / odc，以及老式二进制头（7-Zip 里写作 C7 71 / 71 C7）
+    if starts(b"070701")
+        || starts(b"070702")
+        || starts(b"070707")
+        || starts(&[0xC7, 0x71])
+        || starts(&[0x71, 0xC7])
+    {
+        return Ok(native());
+    }
+    // RPM：ED AB EE DB
+    if starts(&[0xED, 0xAB, 0xEE, 0xDB]) {
+        return Ok(native());
+    }
+    // WIM：MSWIM 加三个 0；SWM / ESD 用同一套头
+    if starts(b"MSWIM\0\0\0") {
+        return Ok(native());
+    }
+    // DEB：ar 容器，且第一个成员固定是 debian-binary
+    if starts(b"!<arch>\n") && b.len() >= 21 && &b[8..21] == b"debian-binary" {
+        return Ok(native());
+    }
 
     let algo = if starts(&[0x1f, 0x8b]) {
         Some(Algo::Deflate)
@@ -173,7 +194,8 @@ pub fn base_stem(path: &Path) -> String {
     let suffixes = [
         ".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tar.lz4", ".tar.br", ".tgz", ".tbz2",
         ".txz", ".tzst", ".csa", ".zip", ".rar", ".cbr", ".7z", ".cb7", ".gz", ".xz", ".bz2",
-        ".zst", ".lz4", ".br", ".sz", ".deflate", ".iso", ".img", ".cab", ".lzh", ".lha",
+        ".zst", ".lz4", ".br", ".sz", ".deflate", ".iso", ".img", ".cab", ".lzh", ".lha", ".cpio",
+        ".deb", ".udeb", ".rpm", ".wim", ".swm", ".esd",
     ];
     let lower = name.to_ascii_lowercase();
     for s in suffixes {
@@ -1618,6 +1640,29 @@ mod entry_tests {
         buf[2..7].copy_from_slice(b"-lh5-");
         fs::write(&lzh, &buf).unwrap();
         assert!(matches!(sniff(&lzh).unwrap().container, Container::Native));
+
+        for (name, magic) in [
+            ("a.cpio", b"070701".as_slice()),
+            ("a.rpm", [0xED, 0xAB, 0xEE, 0xDB].as_slice()),
+            ("a.wim", b"MSWIM\0\0\0".as_slice()),
+        ] {
+            let p = root.join(name);
+            let mut buf = magic.to_vec();
+            buf.resize(64, 0);
+            fs::write(&p, &buf).unwrap();
+            assert!(
+                matches!(sniff(&p).unwrap().container, Container::Native),
+                "{name} 应识别为原生归档"
+            );
+        }
+
+        // DEB：ar 全局头 + 第一个成员 debian-binary
+        let deb = root.join("a.deb");
+        let mut buf = b"!<arch>\n".to_vec();
+        buf.resize(8 + 16, b' ');
+        buf[8..22].copy_from_slice(b"debian-binary/");
+        fs::write(&deb, &buf).unwrap();
+        assert!(matches!(sniff(&deb).unwrap().container, Container::Native));
 
         let _ = fs::remove_dir_all(&root);
     }

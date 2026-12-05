@@ -364,6 +364,10 @@ pub fn type_label(name: &str, is_dir: bool) -> String {
         "iso" | "img" => "光盘映像",
         "cab" => "CAB 压缩包",
         "lzh" | "lha" => "LZH 压缩包",
+        "cpio" => "CPIO 归档",
+        "deb" | "udeb" => "Debian 安装包",
+        "rpm" => "RPM 安装包",
+        "wim" | "swm" | "esd" => "WIM 映像",
         "mp4" | "mkv" | "avi" | "mov" => "视频",
         "mp3" | "flac" | "wav" | "m4a" => "音频",
         _ => "",
@@ -399,7 +403,8 @@ pub fn kind_of(name: &str, is_dir: bool) -> Kind {
         "mp4" | "mkv" | "avi" | "mov" | "wmv" | "flv" | "webm" => Kind::Video,
         "mp3" | "flac" | "wav" | "m4a" | "ogg" | "aac" => Kind::Audio,
         "zip" | "rar" | "7z" | "csa" | "tar" | "gz" | "xz" | "bz2" | "zst" | "lz4" | "iso"
-        | "img" | "cab" | "lzh" | "lha" => Kind::Archive,
+        | "img" | "cab" | "lzh" | "lha" | "cpio" | "deb" | "udeb" | "rpm" | "wim" | "swm"
+        | "esd" => Kind::Archive,
         _ => Kind::File,
     }
 }

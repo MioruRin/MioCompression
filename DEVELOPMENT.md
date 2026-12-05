@@ -152,7 +152,7 @@ engine/
 | --- | --- |
 | 7z 创建（LZMA2 / BZip2 / Deflate，固实、加密、多线程） | `.csa` 自有容器 |
 | RAR4 / RAR5 解压（含分卷） | ZIP 的 Store / Deflate / AES 读写 |
-| ISO、CAB、LZH 解压（预览 + 整包） | TAR 及 tar.gz / xz / zst 等组合 |
+| ISO、CAB、LZH、CPIO、DEB、RPM、WIM 解压（预览 + 整包） | TAR 及 tar.gz / xz / zst 等组合 |
 | ZIP 的 BZip2 / LZMA / Zstd / Deflate64 方法 | 单流 gz / xz / bz2 / zst / lz4 / br / sz |
 | 传统 ZIP 分卷（`.z01`） | 7z / ZIP 的字节切分分卷、通用 `.001` 拼接 |
 | WIM 读写（创建走 wimlib） | 任务调度、进度、错误映射、预览、校验 |
@@ -520,6 +520,6 @@ cargo run --offline --features shot
 - 只支持 Windows 10/11 x64，ARM64 没验证过，`x86-64-v3` 编译目标也不适用。
 - 预览只解码 PNG 和 JPEG，GIF、WebP 交给系统缩略图或者显示元信息。
 - 检查更新只比版本号，不下载安装包，打开 Release 页由用户自己决定。
-- 0.2.0 引入 `7z.dll`，已接入加载、格式探测、列条目、7z 创建（AES-256、`-hp` 头加密、分卷、固实 / 字典）、`.001` 分卷读取、RAR 分卷解压，以及 ISO / CAB / LZH 的预览与整包解压；CPIO / DEB / RPM 等仍在后续批次。
+- 0.2.0 引入 `7z.dll`，已接入加载、格式探测、列条目、7z 创建（AES-256、`-hp` 头加密、分卷、固实 / 字典）、`.001` 分卷读取、RAR 分卷解压，以及 ISO / CAB / LZH / CPIO / DEB / RPM / WIM 的预览与整包解压。
 - RAR 分卷解压依赖 `7z.dll` 的 `IArchiveOpenVolumeCallback`，加密分卷通过 `ICryptoGetTextPassword` 取密码，`-p` 与 `-hp` 都支持；单卷加密 RAR 仍由 `unrar` 处理。
 - 不提供裸 exe：程序依赖同目录的 `7z.dll`，只拿走一个 exe 会提示缺少引擎。
