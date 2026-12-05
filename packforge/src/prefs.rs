@@ -20,6 +20,8 @@ pub struct Prefs {
     pub nav_collapsed: bool,
     /// 任务完成后自动打开输出目录
     pub open_after: bool,
+    /// 启动时检查更新。关掉之后除「检查更新」按钮外不再有任何联网行为
+    pub update_check: bool,
 
     // ---- 工作状态：下次启动沿用上次的设置 ----
     /// 输出格式：csa / zip / tar / raw
@@ -62,6 +64,7 @@ impl Default for Prefs {
             follow_accent: false,
             nav_collapsed: false,
             open_after: true,
+            update_check: true,
             format: "csa".into(),
             algo: "zstd".into(),
             level: -1,
@@ -129,6 +132,7 @@ impl Prefs {
                 "follow_accent" => me.follow_accent = on,
                 "nav_collapsed" => me.nav_collapsed = on,
                 "open_after" => me.open_after = on,
+                "update_check" => me.update_check = on,
                 "format" => me.format = v.to_ascii_lowercase(),
                 "algo" => me.algo = v.to_ascii_lowercase(),
                 // 数字解析失败就保持默认，不让一行坏数据毁掉全部偏好
@@ -174,6 +178,7 @@ impl Prefs {
              follow_accent={}\n\
              nav_collapsed={}\n\
              open_after={}\n\
+             update_check={}\n\
              format={}\n\
              algo={}\n\
              level={}\n\
@@ -194,6 +199,7 @@ impl Prefs {
             self.follow_accent as u8,
             self.nav_collapsed as u8,
             self.open_after as u8,
+            self.update_check as u8,
             self.format,
             self.algo,
             self.level,

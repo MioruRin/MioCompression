@@ -45,20 +45,40 @@ pub(super) fn about(app: &mut App, sk: &mut Sk) -> f32 {
 
     // ---- 更新与反馈 ----
     //
-    // 检查更新走系统 WinHTTP（见 `update.rs`）：点一下才发请求，不自动查——
-    // 一个压缩工具在后台偷偷联网，比「没提示新版本」更让人不舒服。
+    // 卡片标题按设计规范写在卡**外**：段标题 + 分割线 + 右侧备注（`Sk::sec`），
+    // 卡片里只放内容。检查走系统 WinHTTP（见 `update.rs`）：启动时最多查一次，
+    // 关掉开关即彻底离线，只有手动点「检查更新」才会联网。
     let y4 = f3 + TAIL_DY + 24.0;
-    let t4 = y4 + TITLE_DY;
-    let a1 = t4 + 24.0;          // 作者行
+    let note = if app.ui.prefs.update_check {
+        "启动时自动检查一次 · 关闭后完全离线"
+    } else {
+        "已关闭自动检查 · 仅手动点击时联网"
+    };
+    sk.sec(y4, "更新与反馈", Some((note, p.text3)));
+    let top = y4 + 12.0;
+    let a1 = top + 22.0;         // 作者行
     let a2 = a1 + LINE;          // 仓库行
-    let bcy = a2 + GAP + 16.0;   // 按钮行中心
-    sk.card_auto(0.0, y4, DW, bcy);
-    sk.text(PAD_X, t4, Align2::LEFT_CENTER, "更新与反馈", theme::semibold(13.0), p.text);
+    let a3 = a2 + LINE;          // 启动时检查开关
+    let bcy = a3 + GAP + 16.0;   // 按钮行中心
+    sk.card_auto(0.0, top, DW, bcy);
 
     sk.text(PAD_X + 2.0, a1, Align2::LEFT_CENTER, "作者", theme::ui(12.0), p.text3);
     sk.text(112.0, a1, Align2::LEFT_CENTER, "MioruRin", theme::ui(11.5), p.text2);
     sk.text(PAD_X + 2.0, a2, Align2::LEFT_CENTER, "仓库", theme::ui(12.0), p.text3);
     link(sk, 112.0, a2, "github.com/MioruRin/MioCompression", crate::update::REPO_URL);
+
+    let auto = app.ui.prefs.update_check;
+    if sk.switch(PAD_X, a3, auto).clicked() {
+        app.ui.prefs.update_check = !auto;
+    }
+    sk.text(
+        PAD_X + 44.0,
+        a3,
+        Align2::LEFT_CENTER,
+        "启动时检查更新（关闭后本程序不再联网）",
+        theme::ui(12.0),
+        p.text2,
+    );
 
     let busy = matches!(app.ui.update, crate::update::State::Checking);
     let label = if busy { "检查中…" } else { "检查更新" };

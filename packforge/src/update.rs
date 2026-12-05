@@ -207,8 +207,10 @@ unsafe fn exchange(req: *mut c_void, headers: *const u16) -> Result<String, Stri
     }
     if status != 200 {
         return Err(match status {
-            403 => "接口被限流（403），请稍后再试".to_string(),
-            404 => "还没有发布过版本（404）".to_string(),
+            // GitHub 的未认证接口按 IP 限流（每小时 60 次）。家里/公司共用出口 IP 时
+            // 很容易被别人用光，表现就是「刚打开就报限流」——不是本程序的 bug
+            403 => "GitHub 接口限流（403，未登录每小时 60 次），请稍后再试".to_string(),
+            404 => "仓库还没有发布版本（404）".to_string(),
             s => format!("接口返回 HTTP {s}"),
         });
     }

@@ -525,6 +525,11 @@ impl App {
                 .unwrap_or_default();
         }
         hooks::apply(&mut app, &cc.egui_ctx);
+        // 启动时只查一次：关掉「启动时检查更新」就彻底不联网，只有手动点按钮才查。
+        // 快捷模式（右键菜单 / 关联文件拉起）不查——用户要的是立刻干活，不是等网络。
+        if app.ui.prefs.update_check && !quick {
+            app.start_update(&cc.egui_ctx);
+        }
         // 首帧之前就把窗口边框样式定下来：圆角、无系统按钮
         app.sync_chrome();
         app
@@ -609,6 +614,7 @@ impl App {
             follow_accent: self.ui.prefs.follow_accent,
             nav_collapsed: self.ui.nav_collapsed,
             open_after: self.opt.open_after,
+            update_check: self.ui.prefs.update_check,
             format: format_code(self.opt.format).to_string(),
             algo: algo_code(self.opt.algo).to_string(),
             level: self.opt.level,
