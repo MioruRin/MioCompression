@@ -1468,6 +1468,123 @@ mod entry_tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// 组合场景：加密 + 固实 + 分卷 + 头加密一次全开，验证解锁、解压和错误密码。
+    #[test]
+    fn extracts_encrypted_solid_split_7z_combination() {
+        if !crate::engine::native::available() {
+            eprintln!("跳过：没找到 7z.dll");
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("mio-combo-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        let mut x: u32 = 0x51ED_2701;
+        let mut data = |n: usize| -> Vec<u8> {
+            (0..n)
+                .map(|_| {
+                    x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (x >> 24) as u8
+                })
+                .collect()
+        };
+        let a = root.join("a.bin");
+        let b = root.join("b.bin");
+        let da = data(700_000);
+        let db = data(700_000);
+        fs::write(&a, &da).unwrap();
+        fs::write(&b, &db).unwrap();
+
+        let single = root.join("combo.7z");
+        crate::engine::native::create_7z(
+            &[a, b],
+            &single,
+            5,
+            2,
+            Some("combo-pw"),
+            true,
+            true,
+            16,
+            &Progress::new(),
+        )
+        .unwrap();
+        let first = root.join("combo.7z.001");
+        split_volumes(&single, &first, 512 * 1024, &Progress::new()).unwrap();
+        assert!(root.join("combo.7z.002").is_file(), "没有切出第二卷");
+
+        // 头加密：不带密码连目录都看不到
+        match crate::preview::load(&first) {
+            crate::preview::Preview::Locked { wrong } => assert!(!wrong, "还没输密码就标成密码错误"),
+            _ => panic!("头加密分卷应锁定"),
+        }
+
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+        let conflicts = Conflicts::with_policy(ConflictAct::Skip);
+        let mut top = PathBuf::new();
+
+        // 没有密码：直接拒绝
+        assert!(
+            extract(
+                &pool,
+                &first,
+                &root.join("no-pw"),
+                &Progress::new(),
+                None,
+                &conflicts,
+                &mut top,
+            )
+            .is_err(),
+            "没有密码却解压成功"
+        );
+
+        // 密码错误：同样拒绝，不能产出文件
+        assert!(
+            extract(
+                &pool,
+                &first,
+                &root.join("bad-pw"),
+                &Progress::new(),
+                Some("wrong-pw"),
+                &conflicts,
+                &mut top,
+            )
+            .is_err(),
+            "错误密码却解压成功"
+        );
+
+        // 正确密码：从 .001 解出两个文件，内容逐字节一致
+        let out = root.join("out");
+        fs::create_dir_all(&out).unwrap();
+        let mut top = PathBuf::new();
+        let res = extract(
+            &pool,
+            &first,
+            &out,
+            &Progress::new(),
+            Some("combo-pw"),
+            &conflicts,
+            &mut top,
+        )
+        .unwrap();
+        assert_eq!(res.files, 2);
+        fn find(dir: &Path, name: &str) -> Option<PathBuf> {
+            for e in fs::read_dir(dir).ok()?.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if let Some(f) = find(&p, name) {
+                        return Some(f);
+                    }
+                } else if p.file_name().map(|n| n == name).unwrap_or(false) {
+                    return Some(p);
+                }
+            }
+            None
+        }
+        assert_eq!(fs::read(find(&out, "a.bin").expect("没解出 a.bin")).unwrap(), da);
+        assert_eq!(fs::read(find(&out, "b.bin").expect("没解出 b.bin")).unwrap(), db);
+        let _ = fs::remove_dir_all(&root);
+    }
+
     /// `.7z.001` 分卷：先合并再走普通解压，内容和单文件一致；预览也能列目录。
     #[test]
     fn extracts_split_7z_from_first_volume() {
