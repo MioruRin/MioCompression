@@ -1,13 +1,17 @@
-//! 检查更新：用系统自带的 WinHTTP 问一次 GitHub 的最新 Release。
+//! 检查更新：问 GitHub「最新发行版是哪个」。
+//!
+//! 为什么不用 API：`api.github.com` 对未认证请求按**出口 IP** 限流（每小时 60 次），
+//! 家里 / 公司共用出口时很容易被别人用光，用户看到的就是 403「限流」——明明有网却查不了。
+//! 所以这里走**网页**的 `/releases/latest`：它只回一个 302，`Location` 里就是
+//! `.../releases/tag/v0.2.0`。不消耗 API 配额，也不用解析 JSON。
 //!
 //! 为什么不用 HTTP 客户端 crate：本工程的依赖全部离线可构建，再拉一套
-//! `ureq` / `reqwest` + TLS 栈（rustls / native-tls + hyper）进来，依赖树要胖一圈，
-//! 而证书根、系统代理、时钟偏差这些坑还是得自己处理。WinHTTP 每个 Windows 上都有，
-//! https、系统代理、证书链都由它负责，这里只发一个 GET。
+//! `ureq` / `reqwest` + TLS 栈进来，依赖树要胖一圈，而证书根、系统代理、时钟偏差
+//! 这些坑还是得自己处理。WinHTTP 每个 Windows 上都有，https、系统代理、证书链都由它负责。
 //!
 //! 线程模型与其它后台任务一致：`App::start_update` 起工作线程，
 //! `App::poll_update` 每帧收一次结果。网络不通时 WinHTTP 会一直阻塞到超时，
-//! 所以**不能**在 UI 线程上调用 [`State::fetch`]。
+//! 所以**不能**在 UI 线程上调用 [`latest_release`]。
 
 use std::ffi::c_void;
 use std::ptr;
@@ -15,19 +19,20 @@ use std::ptr;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Networking::WinHttp::{
     WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders,
-    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
-    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER,
+    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
+    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_OPTION_REDIRECT_POLICY,
+    WINHTTP_OPTION_REDIRECT_POLICY_NEVER, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_LOCATION,
     WINHTTP_QUERY_STATUS_CODE,
 };
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 
-/// 仓库主页（关于页的「打开仓库」直连这里）
+/// 仓库主页（关于页的「打开仓库」与「点击下载」都落在这里）
 pub const REPO_URL: &str = "https://github.com/MioruRin/MioCompression";
 
-/// 取「最新发行版」的公开接口。不需要 token，但**必须**带 User-Agent——
-/// GitHub 对没有 UA 的请求直接回 403。
-const API_HOST: &str = "api.github.com";
-const API_PATH: &str = "/repos/MioruRin/MioCompression/releases/latest";
+/// 「最新发行版」网页端点：302 → `.../releases/tag/<tag>`。
+/// 必须带 User-Agent，GitHub 对没有 UA 的请求不客气。
+const HOST: &str = "github.com";
+const LATEST_PATH: &str = "/MioruRin/MioCompression/releases/latest";
 
 /// 检查结果。放在 `App::ui` 里当界面状态，所以是纯数据、可 `Clone`。
 #[derive(Clone, PartialEq, Eq)]
@@ -40,7 +45,7 @@ pub enum State {
     Latest,
     /// 有更新：`tag` 形如 `v0.2.0`，`url` 是 Release 页面
     Newer { tag: String, url: String },
-    /// 失败原因（网络不通 / 被限流 / 接口字段变了）
+    /// 失败原因（网络不通 / 没有发行版 / 网页端点异常）
     Failed(String),
 }
 
@@ -48,10 +53,27 @@ pub enum State {
 ///
 /// **阻塞调用**，只能在后台线程里跑。
 pub fn latest_release() -> Result<(String, String), String> {
-    let body = get(API_HOST, API_PATH)?;
-    let tag = json_value(&body, "tag_name").ok_or("接口返回里没有 tag_name")?;
-    let url = json_value(&body, "html_url").ok_or("接口返回里没有 html_url")?;
+    let loc = redirect_location(HOST, LATEST_PATH)?;
+    let url = if loc.starts_with("http") {
+        loc
+    } else {
+        // GitHub 偶尔给相对路径（`/MioruRin/.../tag/v0.2.0`）
+        format!("https://{HOST}{loc}")
+    };
+    let tag = tag_of(&url).ok_or_else(|| "仓库还没有发布版本".to_string())?;
     Ok((tag, url))
+}
+
+/// 从 release 页面地址里取 tag：`.../releases/tag/v0.2.0` → `v0.2.0`。
+/// 没有 `/tag/` 说明重定向落到 `/releases`（仓库一个发行版都没发过）。
+fn tag_of(url: &str) -> Option<String> {
+    let tail = url.split("/tag/").nth(1)?;
+    let t = tail.split(['?', '#']).next().unwrap_or("");
+    if t.is_empty() {
+        None
+    } else {
+        Some(t.to_string())
+    }
 }
 
 /// 远端版本是否比本地新。两边的写法都可能是 `v0.2.0` / `0.2` / `0.2.0-beta.1`，
@@ -102,42 +124,15 @@ fn version_parts(s: &str) -> Vec<u32> {
         .collect()
 }
 
-// ---- 极简 JSON 取字段 ------------------------------------------------------
-//
-// 只要 tag_name 与 html_url 两个字符串字段，为此引 serde_json 不值得。
-// 手找 `"key"` + 冒号 + 引号串，反斜杠转义按 JSON 规则吃掉一层。
-
-fn json_value(body: &str, key: &str) -> Option<String> {
-    let pat = format!("\"{key}\"");
-    let after = body.find(&pat)? + pat.len();
-    let rest = body[after..].trim_start().strip_prefix(':')?.trim_start();
-    let rest = rest.strip_prefix('"')?;
-    let mut out = String::new();
-    let mut esc = false;
-    for c in rest.chars() {
-        if esc {
-            out.push(c);
-            esc = false;
-        } else if c == '\\' {
-            esc = true;
-        } else if c == '"' {
-            return Some(out);
-        } else {
-            out.push(c);
-        }
-    }
-    None
-}
-
 // ---- WinHTTP -------------------------------------------------------------
 
-/// 发一个 https GET，返回响应体。
-fn get(host: &str, path: &str) -> Result<String, String> {
+/// 发一个 https GET，**不跟随重定向**，返回 302 的 `Location`。
+fn redirect_location(host: &str, path: &str) -> Result<String, String> {
     let agent = wide("MioCompression");
     let host_w = wide(host);
     let path_w = wide(path);
     let verb = wide("GET");
-    let headers = wide("User-Agent: MioCompression\r\nAccept: application/vnd.github+json\r\n");
+    let headers = wide("User-Agent: MioCompression\r\nAccept: text/html\r\n");
 
     // SAFETY: 所有入参都是本次调用期间有效的宽字符串；句柄按创建顺序逐个关闭
     unsafe {
@@ -182,8 +177,20 @@ fn get(host: &str, path: &str) -> Result<String, String> {
     }
 }
 
-/// 发送 + 收状态码 + 读正文。句柄的关闭由调用方负责。
+/// 发送请求并读状态码 / `Location`。句柄的关闭由调用方负责。
 unsafe fn exchange(req: *mut c_void, headers: *const u16) -> Result<String, String> {
+    // 关掉自动跟随：302 的 Location 本身就是答案
+    let never: u32 = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+    if WinHttpSetOption(
+        req,
+        WINHTTP_OPTION_REDIRECT_POLICY,
+        &never as *const u32 as *const c_void,
+        std::mem::size_of::<u32>() as u32,
+    ) == 0
+    {
+        return Err("无法关闭自动重定向".into());
+    }
+
     // dwHeadersLength = -1：头字符串以 NUL 结尾，长度由它自己算
     if WinHttpSendRequest(req, headers, u32::MAX, ptr::null(), 0, 0, 0) == 0 {
         return Err("请求发不出去（网络不通或被代理拦下）".into());
@@ -205,33 +212,47 @@ unsafe fn exchange(req: *mut c_void, headers: *const u16) -> Result<String, Stri
     {
         return Err("读不到 HTTP 状态码".into());
     }
-    if status != 200 {
-        return Err(match status {
-            // GitHub 的未认证接口按 IP 限流（每小时 60 次）。家里/公司共用出口 IP 时
-            // 很容易被别人用光，表现就是「刚打开就报限流」——不是本程序的 bug
-            403 => "GitHub 接口限流（403，未登录每小时 60 次），请稍后再试".to_string(),
-            404 => "仓库还没有发布版本（404）".to_string(),
-            s => format!("接口返回 HTTP {s}"),
-        });
+    if status == 404 {
+        return Err("仓库还没有发布版本".into());
     }
+    if !(300..400).contains(&status) {
+        return Err(format!("GitHub 返回 HTTP {status}"));
+    }
+    query_header(req, WINHTTP_QUERY_LOCATION)
+        .ok_or_else(|| "重定向响应里没有 Location".to_string())
+}
 
-    let mut buf = vec![0u8; 8192];
-    let mut out: Vec<u8> = Vec::new();
-    loop {
-        let mut n: u32 = 0;
-        if WinHttpReadData(req, buf.as_mut_ptr() as *mut c_void, buf.len() as u32, &mut n) == 0 {
-            return Err("读取响应中断".into());
-        }
-        if n == 0 {
-            break;
-        }
-        out.extend_from_slice(&buf[..n as usize]);
-        // 这个接口的响应只有几 KB；超过 1MB 一定不是我们要的东西
-        if out.len() > 1 << 20 {
-            break;
-        }
+/// 读一个字符串响应头：先问长度，再取内容（两次调用是 WinHTTP 的标准用法）。
+unsafe fn query_header(req: *mut c_void, name: u32) -> Option<String> {
+    let mut len: u32 = 0;
+    WinHttpQueryHeaders(
+        req,
+        name,
+        ptr::null(),
+        ptr::null_mut(),
+        &mut len,
+        ptr::null_mut(),
+    );
+    if len == 0 {
+        return None;
     }
-    Ok(String::from_utf8_lossy(&out).into_owned())
+    // 长度按字节算（含结尾 NUL），留一格余量
+    let mut buf = vec![0u16; len as usize / 2 + 2];
+    let mut got = (buf.len() * 2) as u32;
+    if WinHttpQueryHeaders(
+        req,
+        name,
+        ptr::null(),
+        buf.as_mut_ptr() as *mut c_void,
+        &mut got,
+        ptr::null_mut(),
+    ) == 0
+    {
+        return None;
+    }
+    let n = (got as usize / 2).min(buf.len());
+    let end = buf[..n].iter().position(|&c| c == 0).unwrap_or(n);
+    Some(String::from_utf16_lossy(&buf[..end]))
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -255,20 +276,19 @@ mod tests {
     }
 
     #[test]
-    fn json_takes_string_field() {
-        let body = r#"{"tag_name":"v0.2.0","html_url":"https://github.com/a/b/releases/tag/v0.2.0","draft":false}"#;
-        assert_eq!(json_value(body, "tag_name").unwrap(), "v0.2.0");
+    fn tag_from_release_url() {
         assert_eq!(
-            json_value(body, "html_url").unwrap(),
-            "https://github.com/a/b/releases/tag/v0.2.0"
+            tag_of("https://github.com/a/b/releases/tag/v0.2.0").unwrap(),
+            "v0.2.0"
         );
-        assert!(json_value(body, "missing").is_none());
-    }
-
-    /// 反斜杠转义要吃掉一层：接口换了编码风格也不会把 `\"` 原样塞进界面。
-    #[test]
-    fn json_unescapes_quotes() {
-        assert_eq!(json_value(r#"{"a":"x\"y"}"#, "a").unwrap(), "x\"y");
+        // 带查询串 / 锚点的地址也要能取干净
+        assert_eq!(
+            tag_of("https://github.com/a/b/releases/tag/v0.2.0?x=1").unwrap(),
+            "v0.2.0"
+        );
+        // 落到 /releases（一个版本都没发过）时不能编出一个 tag
+        assert!(tag_of("https://github.com/a/b/releases").is_none());
+        assert!(tag_of("https://github.com/a/b/releases/tag/").is_none());
     }
 
     /// 真连一次 GitHub。带 `#[ignore]`：离线构建与 CI 不会碰网络，
@@ -280,14 +300,10 @@ mod tests {
         match latest_release() {
             Ok((tag, url)) => {
                 assert!(!tag.is_empty());
-                assert!(url.starts_with("https://"), "Release 页面不像个链接：{url}");
+                assert!(url.contains("/releases/tag/"), "Release 页面不像个链接：{url}");
             }
-            // 403 = 本机 IP 被限流，404 = 仓库还没发过版本：能收到状态码就说明
-            // 域名、TLS、请求头都通了，只是这次没拿到 JSON
-            Err(e) => assert!(
-                e.contains("403") || e.contains("404"),
-                "网络或 TLS 层面失败：{e}"
-            ),
+            // 仓库一个发行版都没发时，这个接口本来就没有答案
+            Err(e) => assert!(e.contains("还没有发布版本"), "网络或 TLS 层面失败：{e}"),
         }
     }
 }
