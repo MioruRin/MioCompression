@@ -252,6 +252,7 @@ unsafe extern "system" fn volume_property(
 }
 
 /// 解全部条目。返回值与 `rar::extract` 一致，便于直接在分派处替换。
+/// 分卷 RAR 与 ISO / CAB / LZH 都走这里。
 pub fn extract_all(
     src: &Path,
     out_dir: &Path,
@@ -261,7 +262,7 @@ pub fn extract_all(
     out_dest: &mut PathBuf,
 ) -> Result<Outcome> {
     if !super::available() {
-        bail!("缺少原生引擎 7z.dll：分卷解压需要它，请使用完整的安装版或便携包");
+        bail!("缺少原生引擎 7z.dll：解压这种归档需要它，请使用完整的安装版或便携包");
     }
     let dir = src.parent().unwrap_or_else(|| Path::new("."));
     let name = src
@@ -316,7 +317,7 @@ pub fn extract_all(
 
         let total: u64 = items.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
         prog.set_total_floor(prog.done() + total);
-        prog.set_phase("展开分卷 RAR…");
+        prog.set_phase("原生引擎解压…");
 
         let mut sink = Sink {
             items: &items,

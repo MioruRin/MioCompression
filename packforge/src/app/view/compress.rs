@@ -151,7 +151,7 @@ pub(super) fn dropcard(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
     let (label, tip, icon) = if extract {
         (
             "拖入压缩包，或点击选择",
-            "· 支持 zip / rar / 7z / tar / gz / csa",
+            "· 支持 zip / rar / 7z / iso / cab / lzh / tar / gz / csa",
             Ic::Archive,
         )
     } else {

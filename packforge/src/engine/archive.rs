@@ -23,6 +23,8 @@ pub enum Container {
     Rar,
     /// 7z，只支持解压
     SevenZ,
+    /// 其它由 7z.dll 处理的归档：ISO / CAB / LZH
+    Native,
     Stream,
     Unknown,
 }
@@ -52,7 +54,8 @@ fn ext_lower(path: &Path) -> String {
 }
 
 pub fn sniff(path: &Path) -> Result<Detected> {
-    let b = head(path, 512)?;
+    // ISO9660 的 "CD001" 在 0x8001，得读到第 32 KiB 才知道
+    let b = head(path, 0x8006)?;
     let starts = |m: &[u8]| b.len() >= m.len() && &b[..m.len()] == m;
     let is_tar = b.len() >= 262 && &b[257..262] == b"ustar";
 
@@ -85,6 +88,28 @@ pub fn sniff(path: &Path) -> Result<Detected> {
             algo: None,
             is_tar: false,
         });
+    }
+    // 交给原生引擎的其它归档，扩展名只作解释，不参与判定
+    let native = || Detected {
+        container: Container::Native,
+        algo: None,
+        is_tar: false,
+    };
+    // CAB：MSCF
+    if starts(b"MSCF") {
+        return Ok(native());
+    }
+    // LZH / LHA：头部从第 3 字节起是 "-lh5-" / "-lz5-" 之类的方法名
+    if b.len() >= 5 && (&b[2..5] == b"-lh" || &b[2..5] == b"-lz") {
+        return Ok(native());
+    }
+    // ISO9660：扇区 16 的卷描述符；UDF 是另一套标识，两者都交给原生引擎
+    if b.len() >= 0x8006
+        && (&b[0x8001..0x8006] == b"CD001"
+            || &b[0x8000..0x8006] == b"\x00BEA01"
+            || &b[0x8000..0x8006] == b"\x01CD001")
+    {
+        return Ok(native());
     }
 
     let algo = if starts(&[0x1f, 0x8b]) {
@@ -148,7 +173,7 @@ pub fn base_stem(path: &Path) -> String {
     let suffixes = [
         ".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tar.lz4", ".tar.br", ".tgz", ".tbz2",
         ".txz", ".tzst", ".csa", ".zip", ".rar", ".cbr", ".7z", ".cb7", ".gz", ".xz", ".bz2",
-        ".zst", ".lz4", ".br", ".sz", ".deflate",
+        ".zst", ".lz4", ".br", ".sz", ".deflate", ".iso", ".img", ".cab", ".lzh", ".lha",
     ];
     let lower = name.to_ascii_lowercase();
     for s in suffixes {
@@ -972,6 +997,9 @@ pub fn extract(
             None => Err(anyhow::anyhow!("不支持的流压缩格式")),
         },
         Container::Rar => super::rar::extract(path, out_dir, prog, password, conflicts, top),
+        Container::Native => {
+            super::native::extract_all(path, out_dir, password, prog, conflicts, top)
+        }
         Container::Unknown => unreachable!(),
     }
 }
@@ -1462,6 +1490,105 @@ mod entry_tests {
         }
         let got = find(&out).expect("解压后没找到 secret.bin");
         assert_eq!(fs::read(got).unwrap(), data);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 魔数：ISO / CAB / LZH 都该落到原生引擎分支。
+    #[test]
+    fn sniff_recognizes_native_containers() {
+        let root = std::env::temp_dir().join(format!("mio-sniff-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        let cab = root.join("a.cab");
+        fs::write(&cab, b"MSCF\0\0\0\0").unwrap();
+        assert!(matches!(sniff(&cab).unwrap().container, Container::Native));
+
+        // ISO9660 的卷描述符在第 16 个扇区（0x8000），标识在 0x8001
+        let iso = root.join("a.iso");
+        let mut buf = vec![0u8; 0x8006];
+        buf[0x8001..0x8006].copy_from_slice(b"CD001");
+        fs::write(&iso, &buf).unwrap();
+        assert!(matches!(sniff(&iso).unwrap().container, Container::Native));
+
+        // LHA 头：大小、校验和之后是 5 字节方法名
+        let lzh = root.join("a.lzh");
+        let mut buf = vec![0u8; 32];
+        buf[2..7].copy_from_slice(b"-lh5-");
+        fs::write(&lzh, &buf).unwrap();
+        assert!(matches!(sniff(&lzh).unwrap().container, Container::Native));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// CAB 用系统自带 makecab 造样本，走原生引擎整包解压。
+    #[test]
+    fn extracts_cab_with_native_engine() {
+        if !crate::engine::native::available() {
+            eprintln!("跳过：没找到 7z.dll");
+            return;
+        }
+        let makecab = Path::new("C:\\Windows\\System32\\makecab.exe");
+        if !makecab.is_file() {
+            eprintln!("跳过：系统没有 makecab.exe");
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("mio-cab-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let body = b"hello from cab\n".repeat(100);
+        fs::write(root.join("hello.txt"), &body).unwrap();
+        let ok = std::process::Command::new(makecab)
+            .current_dir(&root)
+            .args(["hello.txt", "out.cab"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok {
+            let _ = fs::remove_dir_all(&root);
+            eprintln!("跳过：makecab 造样本失败");
+            return;
+        }
+        let cab = root.join("out.cab");
+        assert!(matches!(sniff(&cab).unwrap().container, Container::Native));
+        // 预览列目录和整包解压共用同一张条目表
+        let items = crate::engine::native::list(&cab).unwrap();
+        assert!(
+            items.iter().any(|e| e.path.eq_ignore_ascii_case("hello.txt")),
+            "CAB 条目里没有 hello.txt：{items:?}"
+        );
+
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+        let conflicts = Conflicts::with_policy(ConflictAct::Skip);
+        let out = root.join("out");
+        fs::create_dir_all(&out).unwrap();
+        let mut top = PathBuf::new();
+        let res = extract(
+            &pool,
+            &cab,
+            &out,
+            &Progress::new(),
+            None,
+            &conflicts,
+            &mut top,
+        )
+        .unwrap();
+        assert!(res.files >= 1, "CAB 没有解出文件");
+        fn find(dir: &Path) -> Option<PathBuf> {
+            for e in fs::read_dir(dir).ok()?.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if let Some(f) = find(&p) {
+                        return Some(f);
+                    }
+                } else if p.file_name().map(|n| n == "hello.txt").unwrap_or(false) {
+                    return Some(p);
+                }
+            }
+            None
+        }
+        let got = find(&out).expect("解压后没找到 hello.txt");
+        assert_eq!(fs::read(got).unwrap(), body);
         let _ = fs::remove_dir_all(&root);
     }
 }

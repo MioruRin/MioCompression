@@ -222,6 +222,7 @@ pub fn load_stream(path: PathBuf, password: Option<String>, tx: Sender<LoadMsg>)
         Container::Zip => list::zip_stream(path, &tx),
         Container::Rar => list::rar_stream(path, &tx),
         Container::SevenZ => list::sevenz_stream(path, password.as_deref(), &tx),
+        Container::Native => list::native_stream(path, &tx),
         Container::Stream => list::stream_msg(path, det.algo, det.is_tar, &tx),
         Container::Unknown => {
             let _ = tx.send(LoadMsg::Failed("无法识别的归档格式".into()));
@@ -292,6 +293,7 @@ pub fn load_dir(
         Container::Zip => list::zip_dir(path, &dir, offset, &tx),
         Container::Rar => list::rar_dir(path, &dir, offset, &tx),
         Container::SevenZ => list::sevenz_dir(path, &dir, offset, password.as_deref(), &tx),
+        Container::Native => list::native_dir(path, &dir, offset, &tx),
         // 没有逐文件目录的容器：直接给说明，不走分页
         Container::Csa | Container::Stream | Container::Unknown => {
             let msg = match load(path) {
@@ -359,6 +361,9 @@ pub fn type_label(name: &str, is_dir: bool) -> String {
         "zip" => "ZIP 压缩包",
         "rar" => "RAR 压缩包",
         "7z" => "7z 压缩包",
+        "iso" | "img" => "光盘映像",
+        "cab" => "CAB 压缩包",
+        "lzh" | "lha" => "LZH 压缩包",
         "mp4" | "mkv" | "avi" | "mov" => "视频",
         "mp3" | "flac" | "wav" | "m4a" => "音频",
         _ => "",
@@ -393,9 +398,8 @@ pub fn kind_of(name: &str, is_dir: bool) -> Kind {
         | "h" | "cpp" | "hpp" | "java" | "go" | "sh" | "bat" | "ps1" => Kind::Text,
         "mp4" | "mkv" | "avi" | "mov" | "wmv" | "flv" | "webm" => Kind::Video,
         "mp3" | "flac" | "wav" | "m4a" | "ogg" | "aac" => Kind::Audio,
-        "zip" | "rar" | "7z" | "csa" | "tar" | "gz" | "xz" | "bz2" | "zst" | "lz4" => {
-            Kind::Archive
-        }
+        "zip" | "rar" | "7z" | "csa" | "tar" | "gz" | "xz" | "bz2" | "zst" | "lz4" | "iso"
+        | "img" | "cab" | "lzh" | "lha" => Kind::Archive,
         _ => Kind::File,
     }
 }

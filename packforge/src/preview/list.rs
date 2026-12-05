@@ -263,6 +263,46 @@ pub fn stream_msg(path: &Path, algo: Option<Algo>, is_tar: bool, tx: &Sender<Loa
     });
 }
 
+/// 原生引擎列目录（ISO / CAB / LZH）：一次拿全表再按批发。
+/// 这些格式没有独立的头部读取接口，但条目数通常不大，整表读完成本可接受。
+pub fn native_stream(path: &Path, tx: &Sender<LoadMsg>) {
+    let entries = match crate::engine::native::list(path) {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = tx.send(LoadMsg::Failed(format!("读取归档失败：{e}")));
+            return;
+        }
+    };
+    let mut out = Emit::new(tx);
+    for (i, e) in entries.iter().enumerate() {
+        out.add(Item {
+            index: i,
+            name: norm(&e.path),
+            is_dir: e.is_dir,
+            size: e.size,
+            mtime: None,
+        });
+    }
+    out.finish();
+}
+
+pub fn native_dir(path: &Path, dir: &str, offset: usize, tx: &Sender<DirMsg>) {
+    match crate::engine::native::list(path) {
+        Ok(entries) => scan_dir(
+            entries
+                .into_iter()
+                .enumerate()
+                .map(|(i, e)| (i, norm(&e.path), e.is_dir, e.size, None)),
+            dir,
+            offset,
+            tx,
+        ),
+        Err(e) => {
+            let _ = tx.send(DirMsg::Failed(format!("读取归档失败：{e}")));
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // 按目录分页：每次只带走当前目录的一页文件
 // ---------------------------------------------------------------------------
