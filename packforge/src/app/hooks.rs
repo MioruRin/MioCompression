@@ -1,0 +1,315 @@
+//! 视觉回归钩子：只在 `shot` 特性下编译。
+//!
+//! 一堆 `MIO_*` 环境变量把界面摆成某个状态（伪运行、强制拖拽遮罩、
+//! 直接弹出某个弹窗……），配合 `EFRAME_SCREENSHOT_TO` 截图比对。
+//! 它们是测试代码，不该进正式发布版：正式版不带 `shot` 特性，
+//! 这些分支就不存在。
+
+use super::*;
+
+/// 读一个环境变量；非 shot 版永返 None。
+pub(crate) fn env(key: &str) -> Option<String> {
+    #[cfg(feature = "shot")]
+    {
+        std::env::var(key).ok()
+    }
+    #[cfg(not(feature = "shot"))]
+    {
+        let _ = key;
+        None
+    }
+}
+
+/// 环境变量是否被设置（不看值）
+pub(crate) fn env_os(key: &str) -> bool {
+    #[cfg(feature = "shot")]
+    {
+        std::env::var_os(key).is_some()
+    }
+    #[cfg(not(feature = "shot"))]
+    {
+        let _ = key;
+        false
+    }
+}
+
+/// `MIO_PAGE` 指定启动页；命令行参数（`--open` / `--compress`）优先。
+pub(crate) fn page() -> Option<Page> {
+    match env("MIO_PAGE").unwrap_or_default().to_ascii_lowercase().as_str() {
+        "extract" => Some(Page::Extract),
+        "vault" => Some(Page::Vault),
+        "engine" => Some(Page::Engine),
+        "appearance" => Some(Page::Appearance),
+        "integrate" => Some(Page::Integrate),
+        "about" => Some(Page::About),
+        _ => None,
+    }
+}
+
+/// `MIO_QUICK=compress|extract`：不开主界面，直接进入快捷模式的准备页。
+/// `main` 在建窗口之前就要知道，所以单独成函数。
+pub(crate) fn quick() -> Option<Page> {
+    match env("MIO_QUICK").unwrap_or_default().to_ascii_lowercase().as_str() {
+        "compress" => Some(Page::Compress),
+        "extract" => Some(Page::Extract),
+        _ => None,
+    }
+}
+
+/// `MIO_TASKSHOT` 是否被设置：程序内的任务窗口改画在根窗口上（仅 shot 版）。
+/// `main` 在建窗口之前就要知道，所以单独成函数。
+pub(crate) fn task_root() -> bool {
+    env_os("MIO_TASKSHOT")
+}
+
+/// 启动时把界面摆成环境变量指定的状态。
+pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
+    // MIO_THEME=light|dark：强制主题
+    if let Some(v) = env("MIO_THEME") {
+        app.ui.dark = v.to_ascii_lowercase() != "light";
+    }
+    // MIO_ACCENT=RRGGBB：指定主题色种子；MIO_ACCENT_DLG：直接弹出取色盘
+    if let Some(v) = env("MIO_ACCENT") {
+        if let Some(c) = crate::theme::parse_hex(&v) {
+            app.ui.prefs.accent = crate::theme::hex(c);
+        }
+    }
+    // MIO_FOLLOW=dark|accent|both：把「跟随系统」开关打开（本机色值各不相同，只看版式）
+    if let Some(v) = env("MIO_FOLLOW") {
+        let v = v.to_ascii_lowercase();
+        app.ui.prefs.follow_dark = v == "dark" || v == "both";
+        app.ui.prefs.follow_accent = v == "accent" || v == "both";
+    }
+    if env_os("MIO_ACCENT_DLG") {
+        let a = app.pal().accent;
+        let (h, s, vv) = crate::theme::to_hsv([a.r(), a.g(), a.b()]);
+        app.ui.accent_dlg = Some(AccentDlg {
+            h,
+            s,
+            v: vv,
+            hex: crate::theme::hex([a.r(), a.g(), a.b()]),
+            err: false,
+            orig: app.ui.prefs.accent.clone(),
+        });
+        app.ui.dlg_t0 = Instant::now() - std::time::Duration::from_secs(9);
+    }
+    // MIO_NAV=1 收起、MIO_NAV=0 强制展开
+    match env("MIO_NAV").as_deref() {
+        Some("1" | "collapsed" | "on") => app.ui.nav_collapsed = true,
+        Some("0" | "expanded" | "off") => app.ui.nav_collapsed = false,
+        _ => {}
+    }
+    // MIO_FORMAT=csa|zip|tar|raw：压缩页的输出格式（ZIP 才出密码卡）
+    if let Some(v) = env("MIO_FORMAT") {
+        app.opt.format = match v.to_ascii_lowercase().as_str() {
+            "zip" => engine::Format::Zip,
+            "tar" => engine::Format::Tar,
+            "raw" => engine::Format::Raw,
+            _ => engine::Format::Csa,
+        };
+    }
+    if let Some(p) = env("MIO_PW") {
+        app.pw.password = p;
+    }
+    // MIO_PW2：压缩密码的「再输一次」，和 MIO_PW 一起用来看「不一致」的样子
+    if let Some(p) = env("MIO_PW2") {
+        app.pw.comp_pw2 = p;
+    }
+    if let Some(p) = env("MIO_COMPW") {
+        app.pw.comp_pw = p;
+    }
+    // MIO_DEMO_VAULT：往内存里的密码库塞几条示例（只在这一帧的内存里，不落盘）
+    if env_os("MIO_DEMO_VAULT") {
+        for (pw, uses) in [
+            ("MiO-2026-archive", 12u32),
+            ("yellow-river#77", 5),
+            ("backup-passphrase", 3),
+            ("one-time-code-9f2a", 1),
+            ("temp-upload-0831", 1),
+        ] {
+            app.pw.vault.entries.push(crate::vault::Entry {
+                password: pw.into(),
+                uses,
+                last_used: 1_700_000_000 + u64::from(uses),
+            });
+        }
+    }
+    // MIO_INPUTS=<路径;路径;…>：往当前页的队列里放真实文件 / 文件夹。
+    // 截图跑在第二帧，等不到后台体积统计，这里直接同步算好。
+    if let Some(v) = env("MIO_INPUTS") {
+        let paths: Vec<std::path::PathBuf> = v
+            .split(';')
+            .filter(|s| !s.trim().is_empty())
+            .map(std::path::PathBuf::from)
+            .collect();
+        for p in &paths {
+            let n = engine::fsutil::tree_size(p);
+            app.files.sizes.insert(p.clone(), n);
+        }
+        app.add_inputs(paths);
+        // 快捷模式的默认位置 = 来源所在目录；上面加输入发生在建 App 之后，这里补算
+        if app.quick && app.taskwin.qout.trim().is_empty() {
+            if let Some(d) = app.list().first().and_then(|p| p.parent()) {
+                app.taskwin.qout = d.display().to_string();
+            }
+        }
+    }
+    // MIO_OPEN=<下拉框的名字>：让它一启动就是展开的（quick-format / quick-algo）
+    if let Some(v) = env("MIO_OPEN") {
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new(("dd-open", v.as_str())), true));
+    }
+    // MIO_CONFIRM：任务进行中关窗口的确认框
+    if env_os("MIO_CONFIRM") {
+        app.ui.confirm_close = true;
+        app.ui.demo_busy = true;
+        app.ui.dlg_t0 = Instant::now() - std::time::Duration::from_secs(9);
+    }
+    if env_os("MIO_TASK") || env_os("MIO_TASKSHOT") {
+        app.taskwin.open = true;
+    }
+    if env_os("MIO_BUSY") {
+        app.ui.demo_busy = true;
+    }
+    if env_os("MIO_DROP") {
+        app.ui.demo_drop = true;
+    }
+    if env_os("MIO_PICK_EMPTY") {
+        app.ui.demo_vault_empty = true;
+    }
+    // 视觉检查用：直接打开密码编辑弹窗（正常使用只能点「添加密码」触发）
+    // 视觉检查用：直接弹「选择常用密码」
+    // 视觉检查用：直接显示一条轻提示（错峰到动画中段）
+    if let Some(kind) = env("MIO_TOAST") {
+        let err = kind == "err";
+        app.toast(
+            if err {
+                "压缩失败：输出目录不可写"
+            } else {
+                "已复制解压出的 12 个文件"
+            },
+            err,
+        );
+        if let Some(t) = app.ui.toast.as_mut() {
+            t.1 = Instant::now() - std::time::Duration::from_secs(1);
+        }
+    }
+    // 视觉检查用：展开「更多」二级菜单
+    if env_os("MIO_MENU") {
+        ctx.data_mut(|d| {
+            d.insert_temp(egui::Id::new("more-open"), true);
+        });
+    }
+    if env_os("MIO_PICKER") {
+        app.pw.picker = true;
+        app.ui.dlg_t0 = Instant::now() - std::time::Duration::from_secs(9);
+    }
+    // 视觉检查用：往队列里塞 n 个假条目，验证「一行 / 上限 6 行 / 滚动」
+    if let Some(n) = env("MIO_QUEUE")
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        for i in 0..n {
+            let name = match i % 4 {
+                0 => format!("Armoury Crate Uninstall Tool V2.4.{}.0", i),
+                1 => format!("魔王的隐匿参课-{i}.rar"),
+                2 => format!("VillageInTheShade_SaveBackup_2026112{i}.zip"),
+                _ => format!("SplitFiction.part{i}.7z"),
+            };
+            app.files.comp_inputs
+                .push(std::path::PathBuf::from(format!("C:\\Users\\mioru\\Downloads\\{name}")));
+        }
+    }
+    if env("MIO_MODAL").is_some() {
+        app.pw.pw_edit = Some(PwEdit {
+            idx: None,
+            pw: "demo-pass-2026".into(),
+            reveal: true,
+            error: None,
+        });
+        app.ui.dlg_t0 = Instant::now() - std::time::Duration::from_secs(9);
+    }
+    // 视觉检查用：伪造一次任务，把独立任务窗口的各种状态摆出来看
+    // MIO_TASK=run 进行中 / =fail 失败 / =done 完成
+    match env("MIO_TASK").as_deref() {
+        Some(state @ ("run" | "fail" | "done")) => {
+            let pr = engine::Progress::new();
+            pr.set_total(48_000_000_000);
+            pr.add_done(31_400_000_000);
+            pr.set_files(37, 62);
+            pr.set_phase("并行编码 6180 块 · 16 线程");
+            let sample = [
+                ("textures/pbr/rock_01.png", 8_400_000u64, 0u8),
+                ("textures/pbr/rock_02.png", 7_900_000, 0),
+                ("audio/ambience/forest.ogg", 24_100_000, 0),
+                ("models/characters/hero_rig.fbx", 61_200_000, 0),
+                ("shaders/lib/common.hlsl", 128_000, 0),
+                ("assets/ui/icon_atlas.png", 4_600_000, 0),
+                ("broken/locked_dump.bin", 2_200_000, 2),
+                ("legacy/old_map.unity3d", 940_000_000, 0),
+            ];
+            for (name, size, _) in sample {
+                let id = pr.push_row(name, size);
+                pr.set_row(id, engine::RowState::Done, "");
+            }
+            if state == "fail" {
+                // 失败行：带原因，让红色横幅 + 行内说明都能看到
+                let id = pr.push_row("save/player_profile.sav", 3_100_000);
+                pr.set_row(id, engine::RowState::Failed, "拒绝访问：文件被游戏占用");
+            }
+            // 当前处理中的文件：只有进行中才有，结束后这一行已是「完成」
+            if state == "run" {
+                let cur = pr.push_row("audio/ambience/ocean_loop.wav", 96_000_000);
+                pr.touch_row(cur);
+            }
+            if state == "run" {
+                app.ui.demo_busy = true;
+                app.taskwin.err = None;
+            } else {
+                app.ui.demo_busy = false;
+                app.task.last = Some(engine::Summary {
+                    in_bytes: 48_000_000_000,
+                    out_bytes: 21_600_000_000,
+                    files: 62,
+                    seconds: 78.4,
+                    dest: app.resolve_out(),
+                    tops: Vec::new(),
+                });
+                app.task.last_ok = state != "fail";
+                if state == "fail" {
+                    app.taskwin.err = Some((
+                        "解出失败：save/player_profile.sav（拒绝访问：文件被游戏占用）".into(),
+                        true,
+                    ));
+                }
+            }
+            app.task.prog = Some(pr);
+            app.taskwin.open = true;
+        }
+        _ => {}
+    }
+    // 视觉检查用：直接展开一条同名冲突弹窗
+    if env("MIO_CONFLICT").is_some() {
+        app.task.conflict = Some(engine::ConflictReq {
+            path: app.resolve_out().join("项目资料备份.zip"),
+            compress: false,
+        });
+        app.ui.dlg_t0 = Instant::now() - std::time::Duration::from_secs(9);
+    }
+    // 视觉检查用：密码追问弹窗。MIO_PWASK=pick 时连密码库列表一起展开。
+    if let Some(kind) = env("MIO_PWASK") {
+        app.pw.pw_ask = Some(PwAsk {
+            pw: String::new(),
+            reveal: false,
+            save: true,
+            error: None,
+            focus: false,
+            pick: kind == "pick",
+        });
+        app.taskwin.open = true;
+        app.ui.dlg_t0 = Instant::now() - std::time::Duration::from_secs(9);
+    }
+    // 端到端验证：构造完立刻点一次「开始」。用来复现「准备页是什么、
+    // 点开始以后跑的是压缩还是解压」这类分流问题，不必用鼠标点。
+    if env_os("MIO_AUTOSTART") {
+        app.start(ctx);
+    }
+}

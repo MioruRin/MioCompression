@@ -1,0 +1,26 @@
+# ---- 构建产物 ----
+# 每个 crate 各自的 cargo 输出目录（含 target-shot：--features shot 的视觉回归构建）
+target/
+target-shot/
+
+# 打包输出：安装包与便携包由 packaging/build.ps1 现场生成，不进仓库
+dist/
+
+# ---- 可再生成的东西 ----
+# 调试符号、崩溃转储
+*.pdb
+*.dmp
+
+# 视觉回归截图与它的宿主程序：docs/shots/run.py 每次跑都会重写，
+# 归档截图同理（生成口径随设计稿变，入库只会让 diff 一片红）
+docs/shots/
+docs/screenshots/
+
+# ---- 本机环境 ----
+# 智能体工作区记忆（本机工具数据，与源码无关）
+.workbuddy/
+
+# 资源管理器的垃圾文件
+Thumbs.db
+desktop.ini
+*.tmp

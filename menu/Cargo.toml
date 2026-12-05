@@ -1,0 +1,29 @@
+[package]
+name = "miocompression-menu"
+version = "0.1.0"
+edition = "2021"
+description = "MioCompression 的 Windows 11 右键菜单 COM 服务器"
+
+[lib]
+# 必须是 cdylib： explorer 通过 SurrogateServer 在这个 DLL 上做 COM 激活
+name = "MioCompressionMenu"
+crate-type = ["cdylib"]
+
+[dependencies]
+windows = { version = "0.58", features = [
+    "implement",
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = "0.58"
+winreg = "0.52"
+
+[profile.release]
+opt-level = "z"
+strip = true
+panic = "abort"

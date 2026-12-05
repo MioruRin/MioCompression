@@ -1,0 +1,93 @@
+[package]
+name = "miocompression"
+version = "0.1.0"
+edition = "2021"
+description = "MioCompression - 现代多核硬件加速压缩工具"
+authors = ["MioCompression"]
+
+# 包名要合法标识符（小写），成品文件名单独指定：资源管理器里看到的是 MioCompression.exe
+[[bin]]
+name = "MioCompression"
+path = "src/main.rs"
+
+[features]
+# 保留控制台窗口，便于运行 --selftest 查看输出
+console = []
+# 渲染两帧后保存 PNG 并退出（用于自动化视觉检查）
+shot = ["eframe/__screenshot"]
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = [
+    "default_fonts",
+    "glow",
+    "wayland",
+    "x11",
+] }
+egui = "0.31"
+
+rayon = "1.10"
+num_cpus = "1.16"
+memmap2 = "0.9"
+anyhow = "1"
+
+# 图标里的格式标签用真实字形光栅化（见 icons.rs 的 Label），
+# 版本与 eframe/epaint 依赖树里的一致，不会重复编译。
+ab_glyph = "0.2"
+
+# 系统原生打开/选择文件夹对话框（Windows 上就是 IFileOpenDialog）
+rfd = "0.15"
+
+# 编解码器
+zstd = { version = "0.13", features = ["zstdmt"] }
+lz4_flex = { version = "0.11", features = ["frame"] }
+snap = "1.1"
+brotli = "7"
+flate2 = "1.0"
+xz2 = "0.1"
+bzip2 = "0.4"
+
+# 归档格式
+# aes-crypto：支持解 WinZip AES 加密的 ZIP（传统 ZipCrypto 由库原生支持）
+zip = { version = "2", default-features = false, features = [
+    "deflate",
+    "bzip2",
+    "time",
+    "aes-crypto",
+] }
+tar = "0.4"
+
+# 校验
+blake3 = { version = "1.5", features = ["rayon"] }
+crc32fast = "1.4"
+unrar = "0.5.8"
+
+# 预览窗口的图片解码。只开 PNG / JPEG：GIF / WebP 的依赖没进本地缓存，
+# 而且这两类在归档里本来就是「看个大概」，不值得为它多背一套解码器
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+
+# 系统集成（文件关联、右键菜单、图标刷新）：只碰 HKCU，不需要管理员
+winreg = "0.52"
+# 取窗口 HWND（毛玻璃、无边框标题栏要用）
+raw-window-handle = "0.6"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_UI_Shell",
+    # ShellExecuteW 的门（原本由 rfd 间接开启，去掉 rfd 后要显式声明）
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Com",
+    # 预览窗口：系统文件类型图标（SHGetFileInfoW → HICON → DIB）
+    "Win32_Graphics_Gdi",
+    # 预览窗口：非 UTF-8 文本按 GB18030 解码（MultiByteToWideChar）
+    "Win32_Globalization",
+    # 预览窗口：归档时间按本地时区显示（GetTimeZoneInformation）
+    "Win32_System_Time",
+] }
+sevenz-rust2 = { version = "0.27.0", default-features = false, features = ["aes256", "brotli", "bzip2", "deflate", "lz4", "ppmd", "util", "zstd"] }
+
+[profile.release]
+opt-level = 3
+# thin LTO 在 250+ 依赖的工程上比 fat LTO 快一个数量级，性能差距通常 <5%
+lto = "thin"
+codegen-units = 16
+panic = "abort"
+strip = true

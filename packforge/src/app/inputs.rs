@@ -1,0 +1,353 @@
+//! 输入队列：添加 / 删除 / 清空、后台统计体积、系统对话框结果分发、拖放
+
+use super::*;
+
+impl App {
+    /// 当前页面正在编辑的文件队列。UI 侧一律按页面分流，
+    /// 压缩页和解压页各有各的列表，互不影响。
+    pub(super) fn list(&self) -> &Vec<PathBuf> {
+        if self.ui.page == Page::Extract {
+            &self.files.ext_inputs
+        } else {
+            &self.files.comp_inputs
+        }
+    }
+
+    pub(super) fn total_input(&self) -> u64 {
+        self.list()
+            .iter()
+            .map(|p| self.files.sizes.get(p).copied().unwrap_or(0))
+            .sum()
+    }
+
+    pub(super) fn size_of(&self, p: &std::path::Path) -> u64 {
+        self.files.sizes.get(p).copied().unwrap_or(0)
+    }
+
+    pub(super) fn add_inputs(&mut self, list: Vec<PathBuf>) {
+        let extract = self.ui.page == Page::Extract;
+        let mut fresh: Vec<PathBuf> = Vec::new();
+        for p in list {
+            let dst = if extract { &mut self.files.ext_inputs } else { &mut self.files.comp_inputs };
+            if !dst.iter().any(|x| x == &p) {
+                dst.push(p.clone());
+                fresh.push(p);
+            }
+        }
+        if !fresh.is_empty() {
+            self.size_pending(fresh);
+        }
+        if self.opt.same_dir {
+            let first = if extract { self.files.ext_inputs.first() } else { self.files.comp_inputs.first() };
+            if let Some(parent) = first.and_then(|p| p.parent()) {
+                self.opt.out_dir = parent.display().to_string();
+            }
+        }
+        // 输入变了，归档预览跟着失效
+        self.files.preview = None;
+        self.files.preview_rx = None;
+    }
+
+    /// 把一批输入交给后台线程统计体积。
+    ///
+    /// 以前在 UI 线程同步递归：拖进一个几万文件的大目录，窗口要僵住好几秒，
+    /// Windows 还会把它判成「未响应」。现在先入队显示（体积暂为 0），统计完再回填。
+    pub(super) fn size_pending(&mut self, paths: Vec<PathBuf>) {
+        let tx = self.files.size_tx.clone();
+        std::thread::spawn(move || {
+            for p in paths {
+                let n = crate::engine::fsutil::tree_size(&p);
+                let _ = tx.send((p, n));
+            }
+        });
+    }
+
+    /// 收后台统计结果。有新结果就让界面重画一次。
+    pub(super) fn poll_sizes(&mut self, ctx: &egui::Context) {
+        let mut got = false;
+        while let Ok((p, n)) = self.files.size_rx.try_recv() {
+            self.files.sizes.insert(p, n);
+            got = true;
+        }
+        if got {
+            ctx.request_repaint();
+        }
+    }
+
+    pub(super) fn remove_input(&mut self, i: usize) {
+        let dst = if self.ui.page == Page::Extract { &mut self.files.ext_inputs } else { &mut self.files.comp_inputs };
+        if i < dst.len() {
+            let p = dst.remove(i);
+            self.files.sizes.remove(&p);
+            self.files.preview = None;
+        self.files.preview_rx = None;
+        }
+    }
+
+    /// 清空**当前页**的队列。体积缓存只删这一页的条目：
+    /// 以前连另一页的缓存一起清掉，切回去时所有文件的大小都显示成 0。
+    pub(super) fn clear_inputs(&mut self) {
+        let (dst, keep) = if self.ui.page == Page::Extract {
+            (&mut self.files.ext_inputs, &self.files.comp_inputs)
+        } else {
+            (&mut self.files.comp_inputs, &self.files.ext_inputs)
+        };
+        let removed = std::mem::take(dst);
+        for p in &removed {
+            // 另一页还引用着同一个路径时保留它的大小
+            if !keep.iter().any(|x| x == p) {
+                self.files.sizes.remove(p);
+            }
+        }
+        self.files.preview = None;
+        self.files.preview_rx = None;
+    }
+
+    /// 右键「压缩」：把这一批路径放进压缩页并立刻开始。
+    ///
+    /// 归档本身也能压：输出名由 `out_file_name` 避开同名，
+    /// 所以「把 zip 再压一层」和「把压缩包和普通文件一起压」都走得通。
+    pub(super) fn compress_now(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        if self.busy() {
+            self.toast("有任务正在运行，完成后再试", true);
+            return;
+        }
+        self.ui.page = Page::Compress;
+        self.clear_inputs();
+        self.add_inputs(paths);
+        self.start(ctx);
+    }
+
+    /// 右键「解压到此处」：解到归档所在目录，包内结构原样保留。
+    pub(super) fn extract_archive_here(&mut self, path: PathBuf) {
+        if self.busy() {
+            self.toast("有任务正在运行，完成后再试", true);
+            return;
+        }
+        let dest = path
+            .parent()
+            .map(|d| d.to_path_buf())
+            .unwrap_or_else(|| path.clone());
+        let pw = self.pw.password.trim();
+        let opts = JobOptions {
+            mode: Mode::Extract,
+            format: self.opt.format,
+            algo: self.opt.algo,
+            level: self.opt.level,
+            block_mb: self.opt.block_mb,
+            threads: self.opt.threads.max(1),
+            verify: self.opt.verify,
+            inputs: vec![path],
+            out_dir: dest,
+            out_name: None,
+            password: (!pw.is_empty()).then(|| self.pw.password.clone()),
+            entries: None,
+        };
+        self.begin_job(opts, Mode::Extract);
+    }
+
+    /// 解压页的归档内容预览：输入只有单个归档时读一次目录结构并缓存。
+    pub(super) fn ensure_preview(&mut self, ctx: &egui::Context) {
+        // 收后台批次：大归档边扫边填，不阻塞界面
+        if let Some(rx) = self.files.preview_rx.take() {
+            let mut keep = None;
+            if let Some((_, data)) = self.files.preview.as_mut() {
+                let mut count = 0;
+                loop {
+                    match rx.try_recv() {
+                        Ok(m) => {
+                            count += 1;
+                            if data.absorb(m) {
+                                break;
+                            }
+                            if count >= 16 {
+                                keep = Some(rx);
+                                break;
+                            }
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {
+                            keep = Some(rx);
+                            break;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            // 一条都没送到就断了：标记失败，避免界面一直显示 0 项
+                            if matches!(data, preview::Preview::List { items, .. } if items.is_empty())
+                            {
+                                *data = preview::Preview::Failed(
+                                    "读取归档失败：后台线程已退出".into(),
+                                );
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+            if let Some(rx) = keep {
+                self.files.preview_rx = Some(rx);
+            }
+        }
+
+        let one = match (self.list().len(), self.list().first()) {
+            (1, Some(p)) => p.clone(),
+            _ => {
+                self.files.preview = None;
+        self.files.preview_rx = None;
+                return;
+            }
+        };
+        if matches!(&self.files.preview, Some((p, _)) if p == &one) {
+            if self.files.preview_rx.is_some() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            }
+            return;
+        }
+        // 换了归档：先摆一个空列表，再让后台逐批填
+        let (tx, rx) = std::sync::mpsc::channel();
+        let path = one.clone();
+        std::thread::spawn(move || preview::load_stream(path, None, tx));
+        self.files.preview = Some((
+            one,
+            preview::Preview::List {
+                items: Vec::new(),
+                files: 0,
+                bytes: 0,
+                more: false,
+            },
+        ));
+        self.files.preview_rx = Some(rx);
+        ctx.request_repaint_after(std::time::Duration::from_millis(50));
+    }
+
+    pub(super) fn take_dropped(&mut self, ctx: &egui::Context) {
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect()
+        });
+        if !dropped.is_empty() {
+            self.add_inputs(dropped);
+            // 在解压页拖入文件时保持当前页，否则切到压缩页
+            if self.ui.page != Page::Extract {
+                self.ui.page = Page::Compress;
+            }
+        }
+    }
+
+    /// 请求打开系统对话框。真正的调用放在下一帧开头，避免在绘制中途弹模态窗口。
+    pub(super) fn pick(&mut self, what: PendingPick) {
+        self.ui.pickq = Some(what);
+    }
+
+    /// 打开系统对话框并收结果。
+    ///
+    /// 对话框本身在**工作线程**里跑：`IFileDialog::Show` 是阻塞的，放在 UI 线程上会
+    /// 把消息循环停住，Windows 判定「无响应」，DWM 就给窗口画一条带标题栏的幽灵框——
+    /// 自绘的无边框窗口会凭空长出一条系统标题栏和一圈白边。
+    pub(super) fn run_pick(&mut self, ctx: &egui::Context) {
+        // 1) 先看上一轮的结果到了没
+        if let Some((what, rx)) = self.ui.pick_job.take() {
+            match rx.try_recv() {
+                Ok(picked) => {
+                    self.apply_pick(what, picked);
+                    // 对话框关掉、激活权还回来，同样再刷一次 NC，别留旧帧
+                    if let Some(h) = self.sys.hwnd {
+                        winfx::refresh(h, self.ui.dark);
+                    }
+                    ctx.request_repaint();
+                    return;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.ui.pick_job = Some((what, rx));
+                    // 对话框开着时要继续出帧：出帧间距就是「万一标题栏被画回来」的
+                    // 可见时长，120ms 肉眼能看见闪，压到 40ms 才补得及时。
+                    ctx.request_repaint_after(std::time::Duration::from_millis(40));
+                    return;
+                }
+                // 线程没了（对话框被强杀之类），当取消处理
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+        // 2) 再处理排队中的请求
+        let Some(what) = self.ui.pickq.take() else {
+            return;
+        };
+        let owner = self.sys.hwnd.unwrap_or(0);
+        let start = if what == PendingPick::PreviewExtract {
+            // 预览窗的「解压到…」：从归档所在目录起步
+            self.pv
+                .path
+                .as_ref()
+                .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+                .unwrap_or_else(|| self.resolve_out())
+        } else if what == PendingPick::BrowseOut {
+            self.resolve_out()
+        } else {
+            self.list()
+                .first()
+                .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+                .unwrap_or_else(|| self.resolve_out())
+        };
+        // 弹窗前先刷一遍 NC：对话框接管激活权的那一刻，DWM 可能拿旧帧重画一次，
+        // 窗口就会闪出系统标题栏。旧帧在这里丢掉，弹窗期间再怎么合成也不会冒出来。
+        if owner != 0 {
+            winfx::refresh(owner, self.ui.dark);
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx2 = ctx.clone();
+        let title = if what == PendingPick::PreviewExtract {
+            "解压到…"
+        } else if self.ui.page == Page::Extract {
+            "选择要解压的归档"
+        } else {
+            "选择要压缩的文件"
+        }
+        .to_string();
+        std::thread::spawn(move || {
+            let picked = match what {
+                PendingPick::AddInputs => sysdlg::Picked::Files(sysdlg::pick_files(owner, &start, &title)),
+                _ => sysdlg::Picked::Folder(sysdlg::pick_folder(owner, &start)),
+            };
+            let _ = tx.send(picked);
+            ctx2.request_repaint();
+        });
+        self.ui.pick_job = Some((what, rx));
+        ctx.request_repaint_after(std::time::Duration::from_millis(40));
+    }
+
+    /// 对话框的结果落回状态。
+    pub(super) fn apply_pick(&mut self, what: PendingPick, picked: sysdlg::Picked) {
+        match (what, picked) {
+            (PendingPick::AddInputs, sysdlg::Picked::Files(files)) => {
+                if !files.is_empty() {
+                    self.add_inputs(files);
+                    if self.ui.page != Page::Extract {
+                        self.ui.page = Page::Compress;
+                    }
+                }
+            }
+            (PendingPick::AddFolders, sysdlg::Picked::Folder(Some(d))) => {
+                self.add_inputs(vec![d]);
+                if self.ui.page != Page::Extract {
+                    self.ui.page = Page::Compress;
+                }
+            }
+            (PendingPick::BrowseOut, sysdlg::Picked::Folder(Some(d))) => {                if self.quick {
+                    // 快捷模式选的位置只属于这次任务
+                    self.taskwin.qout = d.display().to_string();
+                } else {
+                    self.opt.out_dir = d.display().to_string();
+                    self.opt.same_dir = false;
+                }
+            }
+            (PendingPick::PreviewExtract, sysdlg::Picked::Folder(Some(d))) => {
+                self.pv_extract(d);
+            }
+            _ => {}
+        }
+    }
+}

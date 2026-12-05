@@ -1,0 +1,302 @@
+//! Design system: colour palette, fonts, style injection.
+//!
+//! Direction: clean, spacious, airy. Neutral greys with a single accent
+//! (electric blue) for emphasis. No pink. Generous padding, soft shadows.
+
+use egui::{Color32, Context, FontData, FontDefinitions, FontFamily, FontId, TextStyle};
+
+// ───────── colour palette ─────────
+
+#[derive(Clone, Copy)]
+pub struct Pal {
+    pub dark: bool,
+    pub bg: Color32,
+    pub surface: Color32,
+    pub card: Color32,
+    pub card_alt: Color32,
+    pub border: Color32,
+    pub divider: Color32,
+    pub text: Color32,
+    pub text2: Color32,
+    pub text3: Color32,
+    pub accent: Color32,
+    pub accent_hover: Color32,
+    pub accent_dim: Color32,
+    /// 选中底：比 accent_dim 更中性，用于分段/网格的选中格
+    pub sel: Color32,
+    pub on_accent: Color32,
+    pub hover: Color32,
+    pub hover_strong: Color32,
+    pub shadow: Color32,
+    pub ok: Color32,
+    pub warn: Color32,
+    pub err: Color32,
+}
+
+pub fn alpha(c: Color32, a: u8) -> Color32 {
+    let [r, g, b, _] = c.to_array();
+    Color32::from_rgba_unmultiplied(r, g, b, a)
+}
+
+pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let [ar, ag, ab, aa] = a.to_array();
+    let [br, bg, bb, ba] = b.to_array();
+    let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgba_unmultiplied(l(ar, br), l(ag, bg), l(ab, bb), l(aa, ba))
+}
+
+pub fn blend(a: &Pal, b: &Pal, t: f32) -> Pal {
+    let m = |x, y| mix(x, y, t);
+    Pal {
+        dark: if t < 0.5 { a.dark } else { b.dark },
+        bg: m(a.bg, b.bg),
+        surface: m(a.surface, b.surface),
+        card: m(a.card, b.card),
+        card_alt: m(a.card_alt, b.card_alt),
+        border: m(a.border, b.border),
+        divider: m(a.divider, b.divider),
+        text: m(a.text, b.text),
+        text2: m(a.text2, b.text2),
+        text3: m(a.text3, b.text3),
+        accent: m(a.accent, b.accent),
+        accent_hover: m(a.accent_hover, b.accent_hover),
+        accent_dim: m(a.accent_dim, b.accent_dim),
+        sel: m(a.sel, b.sel),
+        on_accent: m(a.on_accent, b.on_accent),
+        hover: m(a.hover, b.hover),
+        hover_strong: m(a.hover_strong, b.hover_strong),
+        shadow: m(a.shadow, b.shadow),
+        ok: m(a.ok, b.ok),
+        warn: m(a.warn, b.warn),
+        err: m(a.err, b.err),
+    }
+}
+
+pub fn pal(dark: bool) -> Pal {
+    if dark {
+        Pal {
+            dark,
+            bg: Color32::from_rgb(0x0F, 0x11, 0x17),
+            surface: Color32::from_rgb(0x16, 0x19, 0x22),
+            card: Color32::from_rgb(0x1C, 0x1F, 0x2B),
+            card_alt: Color32::from_rgb(0x25, 0x28, 0x36),
+            border: Color32::from_rgb(0x2E, 0x32, 0x42),
+            divider: Color32::from_rgb(0x25, 0x28, 0x34),
+            text: Color32::from_rgb(0xF1, 0xF4, 0xF8),
+            text2: Color32::from_rgb(0xB8, 0xBC, 0xC8),
+            text3: Color32::from_rgb(0x7D, 0x82, 0x96),
+            accent: Color32::from_rgb(0x3B, 0x8D, 0xFF),
+            accent_hover: Color32::from_rgb(0x63, 0xA9, 0xFF),
+            accent_dim: Color32::from_rgb(0x1A, 0x3A, 0x6E),
+            sel: Color32::from_rgb(0x2A, 0x3C, 0x5E),
+            on_accent: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+            hover: Color32::from_white_alpha(10),
+            hover_strong: Color32::from_rgb(0x2A, 0x2D, 0x3A),
+            shadow: Color32::from_black_alpha(100),
+            ok: Color32::from_rgb(0x34, 0xD7, 0x7C),
+            warn: Color32::from_rgb(0xFF, 0xC1, 0x56),
+            err: Color32::from_rgb(0xFF, 0x5C, 0x5C),
+        }
+    } else {
+        Pal {
+            dark,
+            bg: Color32::from_rgb(0xF4, 0xF6, 0xFA),
+            surface: Color32::from_rgb(0xF8, 0xF9, 0xFC),
+            card: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+            card_alt: Color32::from_rgb(0xF0, 0xF2, 0xF7),
+            border: Color32::from_rgb(0xE2, 0xE5, 0xEE),
+            divider: Color32::from_rgb(0xEA, 0xEC, 0xEF),
+            text: Color32::from_rgb(0x12, 0x14, 0x1E),
+            text2: Color32::from_rgb(0x3D, 0x41, 0x52),
+            text3: Color32::from_rgb(0x75, 0x7A, 0x8E),
+            accent: Color32::from_rgb(0x15, 0x6D, 0xF5),
+            accent_hover: Color32::from_rgb(0x0F, 0x5B, 0xD4),
+            accent_dim: Color32::from_rgb(0xE3, 0xF0, 0xFF),
+            sel: Color32::from_rgb(0xE3, 0xF0, 0xFF),
+            on_accent: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+            hover: Color32::from_black_alpha(7),
+            hover_strong: Color32::from_rgb(0xEB, 0xED, 0xF3),
+            shadow: Color32::from_black_alpha(30),
+            ok: Color32::from_rgb(0x0F, 0x9F, 0x3D),
+            warn: Color32::from_rgb(0x92, 0x5C, 0x00),
+            err: Color32::from_rgb(0xB8, 0x1E, 0x1E),
+        }
+    }
+}
+
+// ───────── file-type semantic colours ─────────
+
+pub mod kind {
+    use super::Color32;
+    /// 「正在解压」的进度条走这个偏红的橙色，和压缩时的强调蓝区分开
+    pub const VIDEO: Color32 = Color32::from_rgb(0xE8, 0x3B, 0x2A);
+}
+
+// ───────── fonts ─────────
+
+const MISANS: &[u8] = include_bytes!("../res/MiSans-Medium.ttf");
+const MISANS_SB: &[u8] = include_bytes!("../res/MiSans-Demibold.ttf");
+/// Remix Icon 子集：只保留界面实际用到的 39 个字形（5.5 KB）。
+/// 图标不再是「一笔一笔画出来的几何」，而是字体字形——同一 weight 下外接盒、
+/// 笔画密度、光学尺寸都是设计师统一调过的，不会再出现一个实心一个细线。
+const ICONS: &[u8] = include_bytes!("../res/icons.ttf");
+
+pub fn font_ui() -> FontFamily {
+    FontFamily::Proportional
+}
+
+pub fn font_bold() -> FontFamily {
+    FontFamily::Name("ui-semibold".into())
+}
+
+pub fn ui(size: f32) -> FontId {
+    FontId::new(size, font_ui())
+}
+
+pub fn semibold(size: f32) -> FontId {
+    FontId::new(size, font_bold())
+}
+
+pub fn mono(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Monospace)
+}
+
+pub fn install_fonts(ctx: &Context) {
+    let mut fonts = FontDefinitions::default();
+
+    let add = |fonts: &mut FontDefinitions, key: &str, data: &'static [u8]| {
+        fonts.font_data.insert(
+            key.to_string(),
+            std::sync::Arc::new(FontData::from_static(data)),
+        );
+    };
+    add(&mut fonts, "misans", MISANS);
+    add(&mut fonts, "misans-sb", MISANS_SB);
+
+    // 图标字体：字形在 baseline 之上占满一个 em，而 egui 按 ascent/descent 居中，
+    // 直接用会让图标整体偏高。y_offset_factor 是「相对字号」的下移量，
+    // 0.06 是实测值（15px 图标下移约 0.9px，与文字中线齐平）。
+    fonts.font_data.insert(
+        "icons".to_string(),
+        std::sync::Arc::new(FontData::from_static(ICONS).tweak(egui::FontTweak {
+            scale: 1.0,
+            y_offset_factor: 0.06,
+            y_offset: 0.0,
+            baseline_offset_factor: 0.0,
+        })),
+    );
+
+    let emoji: Vec<String> = ["NotoEmoji-Regular", "emoji-icon-font"]
+        .iter()
+        .filter(|k| fonts.font_data.contains_key(**k))
+        .map(|k| k.to_string())
+        .collect();
+
+    let mut prop = vec!["misans".to_string()];
+    prop.extend(emoji.iter().cloned());
+    fonts.families.insert(FontFamily::Proportional, prop);
+
+    let mut mono = Vec::new();
+    if fonts.font_data.contains_key("Hack") {
+        mono.push("Hack".to_string());
+    }
+    mono.push("misans".to_string());
+    mono.extend(emoji);
+    fonts.families.insert(FontFamily::Monospace, mono);
+
+    fonts.families.insert(
+        FontFamily::Name("ui-semibold".into()),
+        vec!["misans-sb".to_string(), "misans".to_string()],
+    );
+
+    // 图标族独立注册：不参与 Proportional 回退，避免普通文字误命中图标码位
+    fonts.families.insert(
+        FontFamily::Name("ic".into()),
+        vec!["icons".to_string()],
+    );
+
+    ctx.set_fonts(fonts);
+}
+
+/// 图标字号：字形是正方形占满 em，所以 size 就是图标的视觉边长。
+pub fn icon(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("ic".into()))
+}
+
+// ───────── style ─────────
+
+pub fn apply_style(ctx: &Context, p: &Pal) {
+    let mut style = (*ctx.style()).clone();
+
+    style.text_styles = [
+        (TextStyle::Heading, semibold(26.0)),
+        (TextStyle::Body, ui(14.0)),
+        (TextStyle::Button, ui(13.0)),
+        (TextStyle::Small, ui(11.5)),
+        (TextStyle::Monospace, mono(12.5)),
+    ]
+    .into();
+
+    style.spacing.item_spacing = egui::vec2(12.0, 10.0);
+    style.spacing.button_padding = egui::vec2(14.0, 7.0);
+    style.spacing.interact_size.y = 32.0;
+    style.spacing.slider_width = 160.0;
+    style.spacing.indent = 16.0;
+    style.spacing.scroll.bar_width = 6.0;
+    style.spacing.scroll.floating = true;
+
+    let mut v = if p.dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+    v.panel_fill = p.bg;
+    v.window_fill = p.surface;
+    v.window_stroke = egui::Stroke::new(1.0, p.border);
+    v.extreme_bg_color = p.card_alt;
+    v.faint_bg_color = p.card_alt;
+    v.override_text_color = Some(p.text);
+    v.hyperlink_color = p.accent;
+    v.selection.bg_fill = p.accent_dim;
+    v.selection.stroke = egui::Stroke::new(1.0, p.accent);
+    v.window_shadow = egui::epaint::Shadow {
+        offset: [0, 8],
+        blur: 28,
+        spread: 0,
+        color: p.shadow,
+    };
+    v.popup_shadow = v.window_shadow;
+
+    for w in [
+        &mut v.widgets.noninteractive,
+        &mut v.widgets.inactive,
+        &mut v.widgets.hovered,
+        &mut v.widgets.active,
+        &mut v.widgets.open,
+    ] {
+        w.corner_radius = egui::CornerRadius::same(10);
+    }
+    v.widgets.noninteractive.bg_fill = p.card;
+    v.widgets.noninteractive.weak_bg_fill = p.card;
+    v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, p.border);
+    v.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, p.text3);
+
+    v.widgets.inactive.weak_bg_fill = p.card_alt;
+    v.widgets.inactive.bg_fill = p.card_alt;
+    v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, p.border);
+    v.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, p.text);
+
+    v.widgets.hovered.weak_bg_fill = p.hover_strong;
+    v.widgets.hovered.bg_fill = v.widgets.hovered.weak_bg_fill;
+    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, p.border);
+    v.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, p.text);
+
+    v.widgets.active.weak_bg_fill = p.accent_dim;
+    v.widgets.active.bg_fill = p.accent_dim;
+    v.widgets.active.bg_stroke = egui::Stroke::new(1.0, p.accent);
+    v.widgets.active.fg_stroke = egui::Stroke::new(1.0, p.text);
+
+    style.visuals = v;
+    ctx.set_style(style);
+}

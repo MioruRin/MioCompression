@@ -1,0 +1,160 @@
+//! 界面偏好与工作状态：主题、侧栏、上次用的格式/算法/参数、输出目录。
+//!
+//! 位置 `%APPDATA%\MioCompression\ui.cfg`，纯文本 `key=value`——不用 JSON 是为了
+//! 出问题时能用记事本一眼看出哪一行写坏了。
+//! 读失败、写失败都不该影响主流程：偏好丢了最多是恢复默认外观。
+
+use std::fs;
+use std::path::PathBuf;
+
+#[derive(Clone, PartialEq)]
+pub struct Prefs {
+    pub dark: bool,
+    /// 左侧导航是否收起成窄图标栏
+    pub nav_collapsed: bool,
+    /// 任务完成后自动打开输出目录
+    pub open_after: bool,
+
+    // ---- 工作状态：下次启动沿用上次的设置 ----
+    /// 输出格式：csa / zip / tar / raw
+    pub format: String,
+    /// 压缩算法：zstd / lz4 / snappy / brotli / deflate / bzip2 / xz / store
+    pub algo: String,
+    /// 压缩等级；-1 表示沿用算法的默认等级
+    pub level: i32,
+    /// .csa 分块大小（MB）
+    pub block_mb: u32,
+    /// 并行线程；0 表示按物理核自动
+    pub threads: usize,
+    pub verify: bool,
+    /// 输出到源文件所在目录
+    pub same_dir: bool,
+    /// 自定义输出目录（空 = 默认桌面）
+    pub out_dir: String,
+    /// 解压成功后把密码存入常用库
+    pub save_pw: bool,
+    /// 任务窗口上次关闭时的 (x, y, 宽, 高)，下次在同一个地方弹出来
+    pub task_geom: Option<[i32; 4]>,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            dark: true,
+            nav_collapsed: false,
+            open_after: true,
+            format: "csa".into(),
+            algo: "zstd".into(),
+            level: -1,
+            block_mb: 4,
+            threads: 0,
+            verify: true,
+            same_dir: true,
+            out_dir: String::new(),
+            save_pw: false,
+            task_geom: None,
+        }
+    }
+}
+
+impl Prefs {
+    fn path() -> Option<PathBuf> {
+        let appdata = std::env::var("APPDATA").ok()?;
+        let dir = PathBuf::from(appdata).join("MioCompression");
+        let _ = fs::create_dir_all(&dir);
+        Some(dir.join("ui.cfg"))
+    }
+
+    pub fn load() -> Self {
+        let mut me = Self::default();
+        let Some(p) = Self::path() else {
+            return me;
+        };
+        if !p.exists() {
+            if let Ok(old) = std::env::var("APPDATA") {
+                let old = PathBuf::from(old).join("PackForge").join("ui.cfg");
+                if old.exists() {
+                    let _ = fs::copy(old, &p);
+                }
+            }
+        }
+        let Ok(text) = fs::read_to_string(p) else {
+            return me;
+        };
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let (k, v) = (k.trim(), v.trim());
+            let on = matches!(v, "1" | "true" | "on");
+            match k {
+                "dark" => me.dark = on,
+                "nav_collapsed" => me.nav_collapsed = on,
+                "open_after" => me.open_after = on,
+                "format" => me.format = v.to_ascii_lowercase(),
+                "algo" => me.algo = v.to_ascii_lowercase(),
+                // 数字解析失败就保持默认，不让一行坏数据毁掉全部偏好
+                "level" => me.level = v.parse().unwrap_or(-1),
+                "block_mb" => me.block_mb = v.parse().unwrap_or(4),
+                "threads" => me.threads = v.parse().unwrap_or(0),
+                "verify" => me.verify = on,
+                "same_dir" => me.same_dir = on,
+                "out_dir" => me.out_dir = v.to_string(),
+                "save_pw" => me.save_pw = on,
+                "task_geom" => {
+                    let v: Vec<i32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+                    if v.len() == 4 {
+                        me.task_geom = Some([v[0], v[1], v[2], v[3]]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        me
+    }
+
+    pub fn save(&self) {
+        let Some(p) = Self::path() else { return };
+        let text = format!(
+            "# MioCompression 界面偏好与工作状态\n\
+             # 删掉本文件即恢复默认\n\
+             dark={}\n\
+             nav_collapsed={}\n\
+             open_after={}\n\
+             format={}\n\
+             algo={}\n\
+             level={}\n\
+             block_mb={}\n\
+             threads={}\n\
+             verify={}\n\
+             same_dir={}\n\
+             out_dir={}\n\
+             save_pw={}\n\
+             task_geom={}\n",
+            self.dark as u8,
+            self.nav_collapsed as u8,
+            self.open_after as u8,
+            self.format,
+            self.algo,
+            self.level,
+            self.block_mb,
+            self.threads,
+            self.verify as u8,
+            self.same_dir as u8,
+            self.out_dir,
+            self.save_pw as u8,
+            self.task_geom
+                .map(|g| format!("{},{},{},{}", g[0], g[1], g[2], g[3]))
+                .unwrap_or_default()
+        );
+        // 先写临时文件再改名：中途崩溃也不会留下半截配置
+        let tmp = p.with_extension("tmp");
+        if fs::write(&tmp, text).is_ok() {
+            let _ = fs::rename(&tmp, &p);
+        }
+    }
+}
