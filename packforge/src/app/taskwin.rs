@@ -266,10 +266,11 @@ const IN_ROW_H: f32 = 34.0;
 const IN_PAD: f32 = 8.0;
 const IN_MAX: usize = 6;
 
-/// 输出格式的四个选项：(格式, 名称, 一句话说明)
-const FORMATS: [(Format, &str, &str); 4] = [
+/// 输出格式的五个选项：(格式, 名称, 一句话说明)
+const FORMATS: [(Format, &str, &str); 5] = [
     (Format::Csa, "自研 .csa", "分块并行 · 可选校验"),
     (Format::Zip, "ZIP", "通用兼容 · 可设密码"),
+    (Format::SevenZ, "7z", "官方引擎 · LZMA2"),
     (Format::Tar, "TAR", "仅打包不压缩"),
     (Format::Raw, "单文件流", "无目录 · 只支持单个文件"),
 ];
@@ -373,6 +374,8 @@ fn setup_page(app: &mut App, sk: &mut Sk, w: f32, extra: f32) {
         ("两次输入不一致", p.err)
     } else if app.opt.format == Format::Zip {
         ("留空则不加密 · AES-256", p.text3)
+    } else if app.opt.format == Format::SevenZ {
+        ("LZMA2 · 由系统 7z.dll 编码", p.text3)
     } else if show_pw(app) {
         ("密码只对 ZIP 生效", p.warn)
     } else {

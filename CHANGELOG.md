@@ -10,6 +10,11 @@
   - 按绝对路径从程序目录加载，不读 PATH 与当前目录
   - 用 `GetNumberOfFormats` 枚举全部处理器与扩展名
   - 已接入列条目：`--selftest` 会验证引擎可加载、可打开归档
+- 7z 创建
+  - 走 `7z.dll` 的 `IOutArchive` + `IArchiveUpdateCallback`，LZMA2 编码与固实块由官方实现完成
+  - 目录条目（含空目录）、修改时间与文件属性一并写入；等级 0..9 与线程数通过 `ISetProperties` 传入
+  - 压缩页新增「7z」格式卡；选中 7z 时算法区固定显示 LZMA2，不再显示无效的算法网格
+  - 暂不支持创建加密 7z 与分卷，密码仍只对 ZIP 生效
 - `--selftest` 增加「原生引擎」一节
 - RAR 分卷解压
   - 走 `7z.dll` 的 `IArchiveOpenVolumeCallback`，跨卷时由官方解码器主动索取下一卷

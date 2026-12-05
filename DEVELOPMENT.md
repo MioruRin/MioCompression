@@ -131,7 +131,7 @@ engine/
   zipwrite.rs   多线程 ZIP 写入
   rar.rs        RAR4 / RAR5 解压（unrar）
   sevenz.rs     7z 解压（含 AES-256）
-  native/       7z.dll 原生引擎：加载、COM 绑定、格式探测、列条目
+  native/       7z.dll 原生引擎：加载、COM 绑定、格式探测、列条目、7z 创建
   algo.rs       算法注册表与编解码实现（zstd / brotli / xz / bzip2 / deflate / lz4 / snappy / store）
   progress.rs   进度上报：原子计数 + 短锁 + 带版本号的行快照
   conflicts.rs  同名冲突闸门：工作线程排队，界面每帧取一次请求
@@ -182,6 +182,15 @@ engine/
 **密码提示**
 
 解压前先读条目的 `kpidEncrypted`：有加密条目且没给密码时直接返回 `Fail::NeedPassword`，界面据此弹密码框；带了密码仍然失败（结果码 9）则返回 `Fail::WrongPassword`，弹框会提示「密码不对」。这样 7-Zip 那个模糊的「数据错误」不会直接冒到界面上。
+
+**7z 创建**
+
+- 入口是 `native/write.rs`：`CreateObject(CLSID_7Z, IID_IOutArchive)`，再用 `UpdateItems` 把条目交给官方编码器。`CLSID_7Z` 是固定值，不必遍历格式表。
+- `IArchiveUpdateCallback` 按顺序占 8 个槽位：`SetTotal`、`SetCompleted`、`GetUpdateItemInfo`、`GetProperty`、`GetStream`、`SetOperationResult`。每个条目都返回「新数据 + 新属性」，`indexInArchive` 填 `u32::MAX`。
+- `GetProperty` 必须对**所有**属性返回 `S_OK`：不认识的属性回一个空 `PROPVARIANT` 即可，返回 `S_FALSE` 会让 `UpdateItems` 直接放弃整个任务并返回 `S_FALSE`，表现是目标文件 0 字节且没有任何 `Write` 回调。
+- 路径统一用 `\` 分隔；目录条目也要写进去（`kpidIsDir` + 文件属性里的目录位），否则空目录解压后消失。
+- `IOutStream` 由我们实现，除了 `Write` 还要支持 `Seek` 与 `SetSize`：7-Zip 会先写占位头部，编码结束后回填。
+- 等级与线程数用 `ISetProperties` 的 `x` / `mt` 传入，失败不影响创建（退回处理器默认值）。加密（`-p` / `-hp`）与分卷尚未接入。
 
 **调试提示**
 
@@ -505,9 +514,8 @@ cargo run --offline --features shot
 
 - README 里的结构图早于模块拆分，新增文件以本文为准。
 - 只支持 Windows 10/11 x64，ARM64 没验证过，`x86-64-v3` 编译目标也不适用。
-- 7z 和 RAR 只能解压。加密 ZIP 的 AES 由 `zip` crate 处理，不做其它加密包。
 - 预览只解码 PNG 和 JPEG，GIF、WebP 交给系统缩略图或者显示元信息。
 - 检查更新只比版本号，不下载安装包，打开 Release 页由用户自己决定。
-- 0.2.0 引入 `7z.dll`，已接入加载、格式探测、列条目与 RAR 分卷解压；7z 创建、ISO / CAB / LZH / ZPAQ 解压、分卷读写仍在后续批次，未接入前这些格式按旧行为处理。
+- 0.2.0 引入 `7z.dll`，已接入加载、格式探测、列条目、7z 创建与 RAR 分卷解压；加密 7z / 分卷创建、ISO / CAB / LZH / ZPAQ 解压仍在后续批次，未接入前这些格式按旧行为处理。
 - RAR 分卷解压依赖 `7z.dll` 的 `IArchiveOpenVolumeCallback`，加密分卷通过 `ICryptoGetTextPassword` 取密码，`-p` 与 `-hp` 都支持；单卷加密 RAR 仍由 `unrar` 处理。
 - 不提供裸 exe：程序依赖同目录的 `7z.dll`，只拿走一个 exe 会提示缺少引擎。

@@ -38,6 +38,7 @@ pub(super) fn compress(app: &mut App, sk: &mut Sk) -> f32 {
     let fmt_desc = match app.opt.format {
         Format::Csa => "自研容器 · 分块并行 · 可选校验",
         Format::Zip => "通用兼容 · 多线程压缩 · 可设 AES-256 密码",
+        Format::SevenZ => "7-Zip 原生格式 · 官方 LZMA2 引擎",
         Format::Tar => "仅打包不压缩 · 适合再交给别的工具",
         Format::Raw => "无目录 · 单文件压缩流",
     };
@@ -51,11 +52,16 @@ pub(super) fn compress(app: &mut App, sk: &mut Sk) -> f32 {
         y += 80.0 + 24.0;
     }
 
-    // ---- 压缩算法 ----
-    let tail = format!("{} · 等级 {} · {}", app.opt.algo.label(), app.opt.level, app.opt.algo.desc());
-    sk.sec(y, "压缩算法", Some((&tail, p.text3)));
-    algo_grid(app, sk, y + 12.0);
-    y += 12.0 + 96.0 + 24.0;
+    // ---- 压缩算法：7z 固定 LZMA2，算法网格不出现，避免选了别的却静默不用 ----
+    if app.opt.format == Format::SevenZ {
+        sk.sec(y, "压缩算法", Some(("LZMA2 · 由系统 7z.dll 编码", p.text3)));
+        y += 12.0 + 24.0;
+    } else {
+        let tail = format!("{} · 等级 {} · {}", app.opt.algo.label(), app.opt.level, app.opt.algo.desc());
+        sk.sec(y, "压缩算法", Some((&tail, p.text3)));
+        algo_grid(app, sk, y + 12.0);
+        y += 12.0 + 96.0 + 24.0;
+    }
 
     // ---- 参数 / 输出 ----
     param_pane(app, sk, y);
@@ -362,7 +368,7 @@ pub(super) fn queue_card(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
     }
 }
 
-/// 输出格式：一整张卡 + 4 个等分分段
+/// 输出格式：一整张卡 + 等分分段（7z 走官方引擎，和 ZIP 并列）
 pub(super) fn seg_card(app: &mut App, sk: &mut Sk, y: f32) {
     let p = sk.pal.clone();
     let r = sk.rect(0.0, y, DW, 52.0);
@@ -370,23 +376,26 @@ pub(super) fn seg_card(app: &mut App, sk: &mut Sk, y: f32) {
     let items = [
         (Format::Csa, "自研 .csa", "分块并行", Ic::Archive),
         (Format::Zip, "ZIP", "通用兼容", Ic::Zip),
+        (Format::SevenZ, "7z", "高压缩比", Ic::Archive),
         (Format::Tar, "TAR", "仅打包", Ic::Layers),
         (Format::Raw, "单文件流", "无目录", Ic::Stream),
     ];
+    let sw = DW / items.len() as f32;
     for (i, (f, title, hint, ic)) in items.iter().enumerate() {
-        let x = i as f32 * 250.0;
-        let sr = sk.rect(x, y, 250.0, 52.0);
+        let x = i as f32 * sw;
+        let sr = sk.rect(x, y, sw, 52.0);
         let resp = sk
             .ui
             .interact(sr, egui::Id::new(("seg", i)), Sense::click());
         let on = app.opt.format == *f;
         let hv = widgets::anim_bool(sk.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.1);
+        let last = i + 1 == items.len();
         // 首尾分段必须跟着卡片外圆角走，否则悬停底色会探出直角边
         let cr = CornerRadius {
             nw: if i == 0 { 11 } else { 0 },
             sw: if i == 0 { 11 } else { 0 },
-            ne: if i == 3 { 11 } else { 0 },
-            se: if i == 3 { 11 } else { 0 },
+            ne: if last { 11 } else { 0 },
+            se: if last { 11 } else { 0 },
         };
         if on {
             sk.painter().rect_filled(sr, cr, p.sel);
@@ -566,22 +575,28 @@ pub(super) fn param_pane(app: &mut App, sk: &mut Sk, y: f32) {
     let sx = 442.0;
     let vx = 472.0;
 
-    // 等级
-    let (lo, hi) = app.opt.algo.level_range();
+    // 等级：7z 固定 LZMA2，按 0..=9 给，不跟着所选算法走
+    let sevenz = app.opt.format == Format::SevenZ;
+    let (lo, hi) = if sevenz {
+        (0, 9)
+    } else {
+        app.opt.algo.level_range()
+    };
+    let has_level = sevenz || app.opt.algo.has_level();
     let lv_cy = y + 46.0;
     sk.text(lx, lv_cy, Align2::LEFT_CENTER, "等级", theme::ui(12.0), p.text2);
     let mut lv = app.opt.level;
     let sr = sk.rect(tx, lv_cy - 2.0, sx - tx, 4.0);
     if sk.slider(sr, &mut lv, lo, hi).changed() {
         app.opt.level = lv;
-    } else if !app.opt.algo.has_level() {
+    } else if !has_level {
         app.opt.level = lo;
     }
     sk.text(
         vx,
         lv_cy,
         Align2::RIGHT_CENTER,
-        if app.opt.algo.has_level() {
+        if has_level {
             app.opt.level.to_string()
         } else {
             "—".into()

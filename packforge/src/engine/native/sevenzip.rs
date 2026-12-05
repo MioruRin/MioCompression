@@ -26,7 +26,7 @@ pub struct Guid {
 }
 
 /// IUnknown：所有接口都必须能应答
-const IID_IUNKNOWN: Guid = Guid {
+pub const IID_IUNKNOWN: Guid = Guid {
     d1: 0,
     d2: 0,
     d3: 0,
@@ -81,6 +81,47 @@ pub const IID_ICRYPTOGETTEXTPASSWORD: Guid = Guid {
     d4: [0, 0, 0, 0x05, 0, 0x10, 0, 0],
 };
 
+/// 7z 格式处理器的类 ID。创建归档时不需要遍历格式表，直接用它。
+/// {23170F69-40C1-278A-1000-000110070000}
+pub const CLSID_7Z: Guid = Guid {
+    d1: 0x2317_0F69,
+    d2: 0x40C1,
+    d3: 0x278A,
+    d4: [0x10, 0x00, 0x00, 0x01, 0x10, 0x07, 0x00, 0x00],
+};
+
+/// {23170F69-40C1-278A-0000-000600A00000}
+pub const IID_IOUTARCHIVE: Guid = Guid {
+    d1: 0x2317_0F69,
+    d2: 0x40C1,
+    d3: 0x278A,
+    d4: [0, 0, 0, 0x06, 0, 0xA0, 0, 0],
+};
+
+/// {23170F69-40C1-278A-0000-000600800000}
+pub const IID_IARCHIVEUPDATECALLBACK: Guid = Guid {
+    d1: 0x2317_0F69,
+    d2: 0x40C1,
+    d3: 0x278A,
+    d4: [0, 0, 0, 0x06, 0, 0x80, 0, 0],
+};
+
+/// {23170F69-40C1-278A-0000-000300040000}
+pub const IID_IOUTSTREAM: Guid = Guid {
+    d1: 0x2317_0F69,
+    d2: 0x40C1,
+    d3: 0x278A,
+    d4: [0, 0, 0, 0x03, 0, 0x04, 0, 0],
+};
+
+/// {23170F69-40C1-278A-0000-000600030000}
+pub const IID_ISETPROPERTIES: Guid = Guid {
+    d1: 0x2317_0F69,
+    d2: 0x40C1,
+    d3: 0x278A,
+    d4: [0, 0, 0, 0x06, 0, 0x03, 0, 0],
+};
+
 /// PROPVARIANT。x64 上结构体 24 字节：8 字节头 + 16 字节联合体。
 /// 只读 `vt` 与联合体前 8 字节（BSTR 指针 / 布尔 / 整数），够列目录用。
 #[repr(C)]
@@ -125,6 +166,8 @@ pub const VT_BSTR: u16 = 8;
 pub const VT_BOOL: u16 = 11;
 pub const VT_UI4: u16 = 19;
 pub const VT_UI8: u16 = 21;
+/// FILETIME：联合体里直接是 100ns 单位的 64 位整数
+pub const VT_FILETIME: u16 = 64;
 
 /// NArchive::NHandlerPropID
 pub const HP_NAME: u32 = 0;
@@ -135,6 +178,10 @@ pub const HP_EXTENSION: u32 = 2;
 pub const KPID_PATH: u32 = 3;
 pub const KPID_IS_DIR: u32 = 6;
 pub const KPID_SIZE: u32 = 7;
+/// 文件属性位（只读 / 隐藏 / 目录标记），解压时尽量还原
+pub const KPID_ATTRIB: u32 = 9;
+/// 修改时间
+pub const KPID_MTIME: u32 = 12;
 /// 条目是否加密。用来在解压前判断「该不该先弹密码框」。
 pub const KPID_ENCRYPTED: u32 = 15;
 

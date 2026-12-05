@@ -99,10 +99,11 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
         Some("0" | "expanded" | "off") => app.ui.nav_collapsed = false,
         _ => {}
     }
-    // MIO_FORMAT=csa|zip|tar|raw：压缩页的输出格式（ZIP 才出密码卡）
+    // MIO_FORMAT=csa|zip|7z|tar|raw：压缩页的输出格式（ZIP 才出密码卡）
     if let Some(v) = env("MIO_FORMAT") {
         app.opt.format = match v.to_ascii_lowercase().as_str() {
             "zip" => engine::Format::Zip,
+            "7z" => engine::Format::SevenZ,
             "tar" => engine::Format::Tar,
             "raw" => engine::Format::Raw,
             _ => engine::Format::Csa,

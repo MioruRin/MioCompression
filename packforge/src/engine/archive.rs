@@ -966,6 +966,17 @@ pub fn compress_stream_to(
     Ok(fs::metadata(dst)?.len())
 }
 
+/// 创建 7z：交给官方 7z.dll 的 LZMA2，Rust 侧只提供条目与输入流。
+pub fn create_7z(
+    inputs: &[PathBuf],
+    dst: &Path,
+    level: i32,
+    threads: usize,
+    prog: &Progress,
+) -> Result<u64> {
+    super::native::create_7z(inputs, dst, level, threads, prog)
+}
+
 /// 创建 ZIP（Deflate）。
 ///
 /// * 不加密：走自写的 [`zipwrite`](super::zipwrite)——按块并行压缩，

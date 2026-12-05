@@ -127,6 +127,7 @@ impl JobSpec {
                 Some(("fmt", v)) => {
                     spec.format = match v {
                         "zip" => super::Format::Zip,
+                        "7z" => super::Format::SevenZ,
                         "tar" => super::Format::Tar,
                         "raw" => super::Format::Raw,
                         _ => super::Format::Csa,

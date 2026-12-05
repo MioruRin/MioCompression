@@ -28,16 +28,18 @@ pub enum Mode {
 pub enum Format {
     Csa,
     Zip,
+    SevenZ,
     Tar,
     Raw,
 }
 
 impl Format {
-    /// 该格式最终落盘的扩展名（csa/zip 固定，tar/raw 由算法决定）
+    /// 该格式最终落盘的扩展名（csa/zip/7z 固定，tar/raw 由算法决定）
     pub fn ext(self, algo: Algo) -> String {
         match self {
             Format::Csa => "csa".into(),
             Format::Zip => "zip".into(),
+            Format::SevenZ => "7z".into(),
             Format::Tar => match algo.stream_ext() {
                 "" => "tar".into(),
                 e => format!("tar.{e}"),
@@ -51,6 +53,7 @@ impl Format {
         match self {
             Format::Csa => "csa",
             Format::Zip => "zip",
+            Format::SevenZ => "7z",
             Format::Tar => "tar",
             Format::Raw => "raw",
         }
@@ -289,6 +292,29 @@ fn run_job(
                         part.commit(&dst)?;
                         out_bytes += n;
                         files += 1;
+                    } else {
+                        let _ = tx.send(Event::Log(format!("跳过同名输出：{name}")));
+                    }
+                }
+                Format::SevenZ => {
+                    let name = named("7z");
+                    if let Some(dst) = ask_dst(conflicts, prog, opts.out_dir.join(&name), true)? {
+                        // 先写临时文件再改名：编码失败或取消时不留半截包
+                        let part = TempFile::beside(&dst);
+                        let n = archive::create_7z(
+                            &opts.inputs,
+                            part.path(),
+                            level,
+                            opts.threads.max(1),
+                            prog,
+                        )?;
+                        part.commit(&dst)?;
+                        out_bytes += n;
+                        files += 1;
+                        let _ = tx.send(Event::Log(format!(
+                            "✔ 7z → {}",
+                            dst.file_name().unwrap_or_default().to_string_lossy()
+                        )));
                     } else {
                         let _ = tx.send(Event::Log(format!("跳过同名输出：{name}")));
                     }

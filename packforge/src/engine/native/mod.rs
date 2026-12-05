@@ -10,8 +10,10 @@
 
 mod extract;
 mod sevenzip;
+mod write;
 
 pub use extract::extract_all;
+pub use write::create_7z;
 
 use std::ffi::c_void;
 use std::fs::File;

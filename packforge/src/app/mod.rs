@@ -804,6 +804,7 @@ pub(super) fn format_code(f: Format) -> &'static str {
     match f {
         Format::Csa => "csa",
         Format::Zip => "zip",
+        Format::SevenZ => "7z",
         Format::Tar => "tar",
         Format::Raw => "raw",
     }
@@ -812,6 +813,7 @@ pub(super) fn format_code(f: Format) -> &'static str {
 pub(super) fn format_from_code(s: &str) -> Format {
     match s {
         "zip" => Format::Zip,
+        "7z" => Format::SevenZ,
         "tar" => Format::Tar,
         "raw" => Format::Raw,
         _ => Format::Csa,
