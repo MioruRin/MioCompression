@@ -263,10 +263,14 @@ pub fn stream_msg(path: &Path, algo: Option<Algo>, is_tar: bool, tx: &Sender<Loa
     });
 }
 
-/// 原生引擎列目录（ISO / CAB / LZH）：一次拿全表再按批发。
+/// 原生引擎列目录（ISO / CAB / LZH 等）：一次拿全表再按批发。
 /// 这些格式没有独立的头部读取接口，但条目数通常不大，整表读完成本可接受。
 pub fn native_stream(path: &Path, tx: &Sender<LoadMsg>) {
-    let entries = match crate::engine::native::list(path) {
+    native_stream_pw(path, None, tx);
+}
+
+pub fn native_stream_pw(path: &Path, password: Option<&str>, tx: &Sender<LoadMsg>) {
+    let entries = match crate::engine::native::list_entries(path, password) {
         Ok(v) => v,
         Err(e) => {
             let _ = tx.send(LoadMsg::Failed(format!("读取归档失败：{e}")));
@@ -287,7 +291,17 @@ pub fn native_stream(path: &Path, tx: &Sender<LoadMsg>) {
 }
 
 pub fn native_dir(path: &Path, dir: &str, offset: usize, tx: &Sender<DirMsg>) {
-    match crate::engine::native::list(path) {
+    native_dir_pw(path, dir, offset, None, tx);
+}
+
+pub fn native_dir_pw(
+    path: &Path,
+    dir: &str,
+    offset: usize,
+    password: Option<&str>,
+    tx: &Sender<DirMsg>,
+) {
+    match crate::engine::native::list_entries(path, password) {
         Ok(entries) => scan_dir(
             entries
                 .into_iter()

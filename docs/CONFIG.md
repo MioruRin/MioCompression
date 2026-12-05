@@ -31,7 +31,7 @@
 | `algo` | `zstd` | 算法：`store` / `lz4` / `snappy` / `zstd` / `brotli` / `deflate` / `bzip2` / `xz` |
 | `level` | `-1` | 压缩等级；`-1` 表示沿用算法默认等级 |
 | `block_mb` | `4` | `.csa` 分块大小（MB），其它格式忽略 |
-| `vol_mb` | `0` | 7z 分卷大小（MB），`0` = 不分卷 |
+| `vol_mb` | `0` | 7z / ZIP 分卷大小（MB），`0` = 不分卷 |
 | `head_encrypt` | `0` | 7z 头加密（`-hp`），必须有密码 |
 | `solid` | `1` | 7z 固实（`-ms`） |
 | `dict_mb` | `16` | 7z 字典大小（MB），建议取 16 / 32 / 64 / 128 / 256 |
@@ -53,7 +53,7 @@
 | `format` | 扩展名 | 编码器 | 等级 | 其它参数 |
 | --- | --- | --- | --- | --- |
 | `csa` | `.csa` | 所选算法 | 按算法 | `block_mb`、`threads`、`verify` |
-| `zip` | `.zip` | 固定 Deflate | `0`–`9` | 有密码时用 AES-256；不支持分块 / 自定义线程 |
+| `zip` | `.zip` | 固定 Deflate | `0`–`9` | 有密码时用 AES-256；`vol_mb` 分卷（WinZip `.z01`…`.zip`）；不支持分块 / 自定义线程 |
 | `7z` | `.7z` | 固定 LZMA2（官方 `7z.dll`） | `0`–`9` | `solid`、`dict_mb`、`vol_mb`、密码、`head_encrypt` |
 | `tar` | `.tar` / `.tar.<算法>` | 所选算法 | 按算法 | `store` 产出 `.tar`，其余产出 `.tar.zst` / `.tar.xz` 等 |
 | `raw` | 按算法 | 所选算法 | 按算法 | 仅支持单文件；无目录结构 |
@@ -63,6 +63,7 @@
 - 等级 `0` 为仅存储，此时字典参数会被忽略（7-Zip 的 Copy 方法不接受字典）。
 - `head_encrypt=1` 必须同时提供密码，否则启动前会被拦下。
 - 分卷产物为 `.7z.001`、`.002`…，应用内可直接打开 `.001` 预览或解压。
+- ZIP 分卷按 WinZip 格式切：`.z01`、`.z02`… 最后 `.zip`；任意一卷都能直接打开预览或解压，产物与 7-Zip / WinRAR / Bandizip 兼容。
 
 ### 2.2 算法
 
@@ -123,7 +124,7 @@ MioCompression.exe --list .\data.zip
 | 类型 | 说明 |
 | --- | --- |
 | `.csa` | 自研分块容器 |
-| `.zip` | 含 WinZip AES-256 加密 |
+| `.zip` | 含 WinZip AES-256 加密、WinZip 分卷（`.z01`…`.zip`） |
 | `.rar` | RAR4 / RAR5，含固实、加密、`.part1.rar` / `.part01.rar` / `.r00` 分卷 |
 | `.7z` | 含 AES-256、`-hp` 头加密、`.7z.001` 分卷 |
 | `.tar` 系列 | `.tar`、`.tar.gz`、`.tar.xz`、`.tar.bz2`、`.tar.zst`、`.tar.lz4` |
@@ -135,7 +136,7 @@ MioCompression.exe --list .\data.zip
 
 ### 4.2 能写
 
-`.csa`、`.zip`（AES-256）、`.7z`（AES-256、`-hp`、分卷、固实 / 字典）、`.tar`、`.tar.gz` / `.tar.xz` / `.tar.bz2` / `.tar.zst` / `.tar.lz4`，以及 `.gz` / `.xz` / `.bz2` / `.zst` / `.lz4` / `.br` / `.sz` / `.raw` 单流。
+`.csa`、`.zip`（AES-256、WinZip 分卷）、`.7z`（AES-256、`-hp`、分卷、固实 / 字典）、`.tar`、`.tar.gz` / `.tar.xz` / `.tar.bz2` / `.tar.zst` / `.tar.lz4`，以及 `.gz` / `.xz` / `.bz2` / `.zst` / `.lz4` / `.br` / `.sz` / `.raw` 单流。
 
 不创建 RAR、ISO、CAB、LZH、CPIO、DEB、RPM、WIM。
 

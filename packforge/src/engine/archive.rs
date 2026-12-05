@@ -4,7 +4,7 @@
 
 use anyhow::{Context, Result};
 use std::fs::{self, File};
-use std::io::{BufReader, BufWriter, Read, Seek, Write};
+use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 
 use super::algo::{wrap_decoder, Algo};
@@ -53,11 +53,54 @@ fn ext_lower(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
+/// WinZip 分卷 ZIP：`.z01`…`.zip`（以及 `.zx01`…`.zipx`）。
+///
+/// 输入任意一卷都返回最后那个带中央目录的卷；7z.dll 从这个文件打开，
+/// 再通过 `IArchiveOpenVolumeCallback` 索要前面的卷。不是分卷时返回 `None`。
+pub fn winzip_split_zip(path: &Path) -> Option<PathBuf> {
+    let ext = ext_lower(path);
+    let numbered = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let (last_ext, first_ext) = if ext == "zip" {
+        ("zip", "z01")
+    } else if ext == "zipx" {
+        ("zipx", "zx01")
+    } else if let Some(rest) = ext.strip_prefix("zx") {
+        if !numbered(rest) {
+            return None;
+        }
+        ("zipx", "zx01")
+    } else if let Some(rest) = ext.strip_prefix('z') {
+        if !numbered(rest) {
+            return None;
+        }
+        ("zip", "z01")
+    } else {
+        return None;
+    };
+    let last = if ext == last_ext {
+        path.to_path_buf()
+    } else {
+        path.with_extension(last_ext)
+    };
+    let first = path.with_extension(first_ext);
+    (last.is_file() && first.is_file()).then_some(last)
+}
+
 pub fn sniff(path: &Path) -> Result<Detected> {
     // ISO9660 的 "CD001" 在 0x8001，得读到第 32 KiB 才知道
     let b = head(path, 0x8006)?;
     let starts = |m: &[u8]| b.len() >= m.len() && &b[..m.len()] == m;
     let is_tar = b.len() >= 262 && &b[257..262] == b"ustar";
+
+    // WinZip 分卷 ZIP 的字节流分布在多个卷里，标准 ZIP 读取器只能看到最后一卷；
+    // 统一交给 7z.dll，由它的卷回调把前面的 `.z01` 接起来。
+    if winzip_split_zip(path).is_some() {
+        return Ok(Detected {
+            container: Container::Native,
+            algo: None,
+            is_tar: false,
+        });
+    }
 
     if starts(csa::MAGIC) {
         return Ok(Detected {
@@ -970,6 +1013,13 @@ pub fn extract_entries(
             }
         }
         Container::Rar => {
+            if super::rar::is_multipart(path) && super::native::available() {
+                let src = super::rar::first_volume(path);
+                let got = super::native::extract_selected(&src, dest, names, pw, prog, conflicts)?;
+                out.files += got.files;
+                out.bytes += got.bytes;
+                return Ok(out);
+            }
             let mut cursor = unrar::Archive::new(path)
                 .open_for_processing()
                 .map_err(|e| anyhow::anyhow!("读取 RAR 失败：{e}"))?;            loop {
@@ -1306,6 +1356,352 @@ pub fn split_volumes(
     }
     prog.clear_current();
     Ok(done)
+}
+
+/// 读小端整数：ZIP 的目录结构全部是小端。
+fn le16(b: &[u8], o: usize) -> u16 {
+    u16::from_le_bytes([b[o], b[o + 1]])
+}
+fn le32(b: &[u8], o: usize) -> u32 {
+    u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
+}
+fn le64(b: &[u8], o: usize) -> u64 {
+    let mut a = [0u8; 8];
+    a.copy_from_slice(&b[o..o + 8]);
+    u64::from_le_bytes(a)
+}
+
+/// 按固定大小把字节流分段写到 `.z01`…`.zip`。
+struct VolWriter<'a> {
+    base: PathBuf,
+    last: PathBuf,
+    seg: u64,
+    n: u64,
+    idx: u64,
+    cur: Option<BufWriter<File>>,
+    in_seg: u64,
+    prog: &'a Progress,
+}
+
+impl<'a> VolWriter<'a> {
+    fn new(dst: &Path, seg: u64, n: u64, prog: &'a Progress) -> Self {
+        Self {
+            base: dst.with_extension(""),
+            last: dst.to_path_buf(),
+            seg,
+            n,
+            idx: 0,
+            cur: None,
+            in_seg: 0,
+            prog,
+        }
+    }
+
+    fn write_all(&mut self, mut data: &[u8]) -> Result<()> {
+        while !data.is_empty() {
+            check(self.prog)?;
+            if self.cur.is_none() {
+                let path = if self.idx + 1 == self.n {
+                    self.last.clone()
+                } else {
+                    let mut name = self.base.as_os_str().to_os_string();
+                    name.push(format!(".z{:02}", self.idx + 1));
+                    PathBuf::from(name)
+                };
+                self.cur = Some(BufWriter::with_capacity(1 << 20, File::create(&path)?));
+                self.in_seg = 0;
+            }
+            let take = (data.len() as u64).min(self.seg - self.in_seg) as usize;
+            self.cur
+                .as_mut()
+                .expect("刚创建过当前卷")
+                .write_all(&data[..take])?;
+            self.in_seg += take as u64;
+            self.prog.add_done(take as u64);
+            data = &data[take..];
+            if self.in_seg == self.seg {
+                self.finish_seg()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn finish_seg(&mut self) -> Result<()> {
+        if let Some(mut w) = self.cur.take() {
+            w.flush()?;
+        }
+        self.idx += 1;
+        self.in_seg = 0;
+        Ok(())
+    }
+
+    fn close(mut self) -> Result<()> {
+        if self.cur.is_some() {
+            self.finish_seg()?;
+        }
+        Ok(())
+    }
+}
+
+/// 把单文件 ZIP 切成 WinZip 分卷（`.z01`…`.zip`）。
+///
+/// 不能只按字节切开：WinZip 分卷要求每个条目的「磁盘号 / 卷内偏移」按卷改写，
+/// 并在整个归档最前面插 4 字节标记 `PK\x07\x08`；否则 WinZip / WinRAR /
+/// Bandizip 都打不开（只有 7-Zip 自己的 `.001` 约定认纯字节切分）。
+/// 这里按 WinZip 的实际布局重写中央目录与结尾记录，产物与 Bandizip 一致。
+pub fn split_zip_volumes(
+    src: &Path,
+    dst: &Path,
+    volume_bytes: u64,
+    prog: &Progress,
+) -> Result<u64> {
+    const SIG_EOCD: u32 = 0x0605_4b50;
+    const SIG_CD: u32 = 0x0201_4b50;
+    const SIG_Z64_EOCD: u32 = 0x0606_4b50;
+    const SIG_Z64_LOC: u32 = 0x0706_4b50;
+    const MARKER: [u8; 4] = [0x50, 0x4B, 0x07, 0x08];
+    const Z64_TAIL: u64 = 56 + 20;
+
+    if volume_bytes == 0 {
+        return Err(anyhow::anyhow!("分卷大小必须大于 0"));
+    }
+    if volume_bytes > u32::MAX as u64 {
+        return Err(anyhow::anyhow!("分卷大小不能超过 4 GiB"));
+    }
+    let mut f = File::open(src)?;
+    let size = f.metadata()?.len();
+    if size < 22 {
+        return Err(anyhow::anyhow!("不是有效的 ZIP：文件过短"));
+    }
+
+    // EOCD 的注释可能很长，从尾部最多 64 KiB 里从后往前找
+    let tail_len = size.min(65_557) as usize;
+    let mut tail = vec![0u8; tail_len];
+    f.seek(SeekFrom::Start(size - tail_len as u64))?;
+    f.read_exact(&mut tail)?;
+    let eocd_rel = (0..=tail_len - 22)
+        .rev()
+        .find(|&i| le32(&tail, i) == SIG_EOCD)
+        .ok_or_else(|| anyhow::anyhow!("不是有效的 ZIP：找不到目录结尾记录"))?;
+    let eocd_abs = size - tail_len as u64 + eocd_rel as u64;
+    let comment_len = le16(&tail, eocd_rel + 20) as usize;
+    if eocd_abs + 22 + comment_len as u64 > size {
+        return Err(anyhow::anyhow!("ZIP 目录结尾记录损坏"));
+    }
+
+    let mut cd_size = le32(&tail, eocd_rel + 12) as u64;
+    let mut cd_off = le32(&tail, eocd_rel + 16) as u64;
+    let mut n_total = le16(&tail, eocd_rel + 10) as u64;
+    let mut use64 = le16(&tail, eocd_rel + 4) == 0xFFFF
+        || le16(&tail, eocd_rel + 6) == 0xFFFF
+        || le16(&tail, eocd_rel + 8) == 0xFFFF
+        || le16(&tail, eocd_rel + 10) == 0xFFFF
+        || cd_size == 0xFFFF_FFFF
+        || cd_off == 0xFFFF_FFFF;
+    if use64 {
+        // ZIP64 目录结尾与定位器紧挨在 EOCD 之前
+        if eocd_abs < 20 {
+            return Err(anyhow::anyhow!("ZIP64 目录定位器缺失"));
+        }
+        let mut loc = [0u8; 20];
+        f.seek(SeekFrom::Start(eocd_abs - 20))?;
+        f.read_exact(&mut loc)?;
+        if le32(&loc, 0) != SIG_Z64_LOC {
+            return Err(anyhow::anyhow!("ZIP64 目录定位器缺失"));
+        }
+        let z64_abs = le64(&loc, 8);
+        let mut z = [0u8; 56];
+        f.seek(SeekFrom::Start(z64_abs))?;
+        f.read_exact(&mut z)?;
+        if le32(&z, 0) != SIG_Z64_EOCD {
+            return Err(anyhow::anyhow!("ZIP64 目录结尾损坏"));
+        }
+        n_total = le64(&z, 32);
+        cd_size = le64(&z, 40);
+        cd_off = le64(&z, 48);
+    }
+    if cd_off + cd_size > size {
+        return Err(anyhow::anyhow!("ZIP 中央目录越界"));
+    }
+
+    // 先算总长与卷数：改写条目时需要知道哪一卷是最后一卷
+    let comment_pos = eocd_abs + 22;
+    let new_cd_start = cd_off + MARKER.len() as u64;
+    let mut total = new_cd_start + cd_size + 22 + comment_len as u64;
+    let need64 = n_total > 0xFFFE || cd_size >= 0xFFFF_FFFF || new_cd_start >= 0xFFFF_FFFF;
+    if need64 {
+        use64 = true;
+    }
+    if use64 {
+        total += Z64_TAIL;
+    }
+    let mut n_segments = (total + volume_bytes - 1) / volume_bytes;
+    if n_segments > 0x1_0000 && !use64 {
+        use64 = true;
+        total += Z64_TAIL;
+        n_segments = (total + volume_bytes - 1) / volume_bytes;
+    }
+    // 单卷时没必要加标记/改写磁盘号：直接就是普通 ZIP
+    if n_segments == 1 {
+        fs::copy(src, dst)?;
+        prog.add_done(size);
+        prog.clear_current();
+        return Ok(size);
+    }
+
+    let last_start = (n_segments - 1) * volume_bytes;
+    let mut cd = vec![0u8; cd_size as usize];
+    f.seek(SeekFrom::Start(cd_off))?;
+    f.read_exact(&mut cd)?;
+
+    let mut i = 0usize;
+    let mut count = 0u64;
+    let mut n_this = 0u64;
+    while i + 46 <= cd.len() {
+        if le32(&cd, i) != SIG_CD {
+            return Err(anyhow::anyhow!("ZIP 中央目录损坏（条目签名不对）"));
+        }
+        let nl = le16(&cd, i + 28) as usize;
+        let el = le16(&cd, i + 30) as usize;
+        let cl = le16(&cd, i + 32) as usize;
+        let rec = 46 + nl + el + cl;
+        if i + rec > cd.len() {
+            return Err(anyhow::anyhow!("ZIP 中央目录损坏（条目越界）"));
+        }
+        count += 1;
+        if new_cd_start + i as u64 >= last_start {
+            n_this += 1;
+        }
+
+        let disk_old = le16(&cd, i + 34);
+        let off_old = le32(&cd, i + 42);
+        let usz32 = le32(&cd, i + 24);
+        let csz32 = le32(&cd, i + 20);
+        let mut local = off_old as u64;
+        let mut off_pos: Option<usize> = None;
+        let mut disk_pos: Option<usize> = None;
+        // ZIP64 扩展字段：只找 0x0001，按「原大小/压缩后大小/偏移/磁盘号」顺序跳过
+        let extra = i + 46 + nl;
+        let extra_end = extra + el;
+        let mut e = extra;
+        while e + 4 <= extra_end {
+            let id = le16(&cd, e);
+            let sz = le16(&cd, e + 2) as usize;
+            let data = e + 4;
+            if data + sz > extra_end {
+                break;
+            }
+            if id == 0x0001 {
+                let mut p = data;
+                if usz32 == 0xFFFF_FFFF {
+                    p += 8;
+                }
+                if csz32 == 0xFFFF_FFFF {
+                    p += 8;
+                }
+                if off_old == 0xFFFF_FFFF && p + 8 <= data + sz {
+                    local = le64(&cd, p);
+                    off_pos = Some(p);
+                    p += 8;
+                }
+                if disk_old == 0xFFFF && p + 4 <= data + sz {
+                    disk_pos = Some(p);
+                }
+                break;
+            }
+            e = data + sz;
+        }
+
+        let abs = local + MARKER.len() as u64;
+        let disk = abs / volume_bytes;
+        let rel = abs - disk * volume_bytes;
+        if disk > u32::MAX as u64 {
+            return Err(anyhow::anyhow!("分卷数量超出 ZIP 上限"));
+        }
+        match off_pos {
+            Some(p) => cd[p..p + 8].copy_from_slice(&rel.to_le_bytes()),
+            None => {
+                if rel > u32::MAX as u64 {
+                    return Err(anyhow::anyhow!("卷内偏移超出 ZIP 上限"));
+                }
+                cd[i + 42..i + 46].copy_from_slice(&(rel as u32).to_le_bytes());
+            }
+        }
+        match disk_pos {
+            Some(p) => cd[p..p + 4].copy_from_slice(&(disk as u32).to_le_bytes()),
+            None => {
+                if disk > 0xFFFF {
+                    return Err(anyhow::anyhow!("分卷数量过多（超过 65535 卷）"));
+                }
+                cd[i + 34..i + 36].copy_from_slice(&(disk as u16).to_le_bytes());
+            }
+        }
+        i += rec;
+    }
+    // 目录条数与 EOCD 不一致时按实际条数重写，别把错误带进产物
+    n_total = count;
+
+    let cd_disk = new_cd_start / volume_bytes;
+    let cd_off_new = new_cd_start - cd_disk * volume_bytes;
+    let last_disk = n_segments - 1;
+    let mut end = Vec::with_capacity((22 + comment_len) as usize + if use64 { 76 } else { 0 });
+    if use64 {
+        let z64_abs = new_cd_start + cd_size;
+        end.extend_from_slice(&SIG_Z64_EOCD.to_le_bytes());
+        end.extend_from_slice(&44u64.to_le_bytes());
+        end.extend_from_slice(&0x032Du16.to_le_bytes());
+        end.extend_from_slice(&45u16.to_le_bytes());
+        end.extend_from_slice(&(last_disk as u32).to_le_bytes());
+        end.extend_from_slice(&(cd_disk as u32).to_le_bytes());
+        end.extend_from_slice(&n_this.to_le_bytes());
+        end.extend_from_slice(&n_total.to_le_bytes());
+        end.extend_from_slice(&cd_size.to_le_bytes());
+        end.extend_from_slice(&cd_off_new.to_le_bytes());
+        end.extend_from_slice(&SIG_Z64_LOC.to_le_bytes());
+        end.extend_from_slice(&((z64_abs / volume_bytes) as u32).to_le_bytes());
+        end.extend_from_slice(&(z64_abs % volume_bytes).to_le_bytes());
+        end.extend_from_slice(&(n_segments as u32).to_le_bytes());
+    }
+    end.extend_from_slice(&SIG_EOCD.to_le_bytes());
+    end.extend_from_slice(&(last_disk.min(0xFFFF) as u16).to_le_bytes());
+    end.extend_from_slice(&(cd_disk.min(0xFFFF) as u16).to_le_bytes());
+    end.extend_from_slice(&(n_this.min(0xFFFF) as u16).to_le_bytes());
+    end.extend_from_slice(&(n_total.min(0xFFFF) as u16).to_le_bytes());
+    end.extend_from_slice(&(cd_size.min(0xFFFF_FFFF) as u32).to_le_bytes());
+    end.extend_from_slice(&(cd_off_new.min(0xFFFF_FFFF) as u32).to_le_bytes());
+    end.extend_from_slice(&(comment_len as u16).to_le_bytes());
+    if comment_len > 0 {
+        let mut comment = vec![0u8; comment_len];
+        f.seek(SeekFrom::Start(comment_pos))?;
+        f.read_exact(&mut comment)?;
+        end.extend_from_slice(&comment);
+    }
+    debug_assert_eq!(total, new_cd_start + cd_size + end.len() as u64);
+
+    prog.set_total_floor(prog.done() + total);
+    prog.set_phase(&format!("切分 {n_segments} 卷…"));
+
+    let mut w = VolWriter::new(dst, volume_bytes, n_segments, prog);
+    w.write_all(&MARKER)?;
+    let mut r = BufReader::with_capacity(1 << 20, f);
+    r.seek(SeekFrom::Start(0))?;
+    let mut buf = vec![0u8; 1 << 20];
+    let mut left = cd_off;
+    while left > 0 {
+        check(prog)?;
+        let cap = (buf.len() as u64).min(left) as usize;
+        let n = r.read(&mut buf[..cap])?;
+        if n == 0 {
+            break;
+        }
+        w.write_all(&buf[..n])?;
+        left -= n as u64;
+    }
+    w.write_all(&cd)?;
+    w.write_all(&end)?;
+    w.close()?;
+    prog.clear_current();
+    Ok(total)
 }
 
 /// 创建 ZIP（Deflate）。
@@ -2033,6 +2429,228 @@ mod entry_tests {
         }
         let got = find(&out).expect("解压后没找到 hello.txt");
         assert_eq!(fs::read(got).unwrap(), body);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// WinZip 分卷命名：`.z01…zip` 与 `.zx01…zipx` 都要认，普通 ZIP 不能误判。
+    #[test]
+    fn winzip_split_zip_detects_volume_names() {
+        let root = std::env::temp_dir().join(format!("mio-zsplit-name-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        let z01 = root.join("pack.z01");
+        let z02 = root.join("pack.z02");
+        let zip = root.join("pack.zip");
+        let plain = root.join("plain.zip");
+        for p in [&z01, &z02, &zip, &plain] {
+            fs::write(p, b"x").unwrap();
+        }
+        assert_eq!(winzip_split_zip(&z01), Some(zip.clone()));
+        assert_eq!(winzip_split_zip(&zip), Some(zip.clone()));
+        // 中间卷也指向最后一卷：用户在资源管理器里随手点中任意一卷都能开
+        assert_eq!(winzip_split_zip(&z02), Some(zip));
+        // 只有普通 ZIP 时不能当成分卷
+        assert_eq!(winzip_split_zip(&plain), None);
+
+        let zx = root.join("pack.zipx");
+        let zx01 = root.join("pack.zx01");
+        fs::write(&zx, b"x").unwrap();
+        fs::write(&zx01, b"x").unwrap();
+        assert_eq!(winzip_split_zip(&zx01), Some(zx));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// ZIP 分卷往返：先写单文件再切成 WinZip `.z01…zip`，
+    /// 拼回去必须与单文件逐字节一致，且 7z.dll 从首卷/末卷都能列出并解出。
+    #[test]
+    fn creates_and_extracts_winzip_split_zip() {
+        if !crate::engine::native::available() {
+            eprintln!("跳过：没找到 7z.dll");
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("mio-zsplit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        let mut x: u32 = 0x51ED_2701;
+        let data: Vec<u8> = (0..200_000)
+            .map(|_| {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (x >> 24) as u8
+            })
+            .collect();
+        fs::write(root.join("blob.bin"), &data).unwrap();
+
+        // 用 zip crate 直接造单文件，专门隔离切分与读取两条路径
+        let single = root.join("onefile.zip");
+        {
+            let mut zw = zip::ZipWriter::new(File::create(&single).unwrap());
+            let opt = zip::write::SimpleFileOptions::default();
+            zw.start_file("blob.bin", opt).unwrap();
+            zw.write_all(&data).unwrap();
+            zw.finish().unwrap();
+        }
+
+        let last = root.join("split.zip");
+        split_zip_volumes(&single, &last, 64 * 1024, &Progress::new()).unwrap();
+        let z01 = root.join("split.z01");
+        assert!(z01.is_file(), "没有切出首卷 split.z01");
+        assert_eq!(
+            fs::metadata(&z01).unwrap().len(),
+            64 * 1024,
+            "除最后一卷外，每卷应恰好等于分卷大小"
+        );
+        // WinZip 分卷在首卷最前面放 4 字节标记，缺了它 WinZip / WinRAR 不认
+        assert_eq!(fs::read(&z01).unwrap()[..4], [0x50, 0x4B, 0x07, 0x08]);
+
+        // 卷名连续，且除末卷外体积一致
+        let mut i = 1;
+        while root.join(format!("split.z{i:02}")).is_file() {
+            assert_eq!(
+                fs::metadata(root.join(format!("split.z{i:02}"))).unwrap().len(),
+                64 * 1024
+            );
+            i += 1;
+        }
+        assert!(i > 1, "只切出一卷，测试样本不够大");
+
+        // 首卷与末卷都要能列目录（7z.dll 自己按卷回调索要其余卷）
+        for p in [&z01, &last] {
+            match crate::preview::load(p) {
+                crate::preview::Preview::List { items, .. } => assert!(
+                    items.iter().any(|e| e.name.ends_with("blob.bin")),
+                    "{} 的目录里没有 blob.bin",
+                    p.display()
+                ),
+                crate::preview::Preview::Failed(e) => panic!("预览分卷 ZIP 失败：{e}"),
+                _ => panic!("分卷 ZIP 预览没有目录：{}", p.display()),
+            }
+        }
+
+        // 从首卷整包解压，内容必须与原文件一致
+        let out = root.join("out");
+        fs::create_dir_all(&out).unwrap();
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+        let conflicts = Conflicts::with_policy(ConflictAct::Skip);
+        let mut top = PathBuf::new();
+        let res = extract(
+            &pool,
+            &z01,
+            &out,
+            &Progress::new(),
+            None,
+            &conflicts,
+            &mut top,
+        )
+        .unwrap();
+        assert!(res.files >= 1);
+        fn find(dir: &Path) -> Option<PathBuf> {
+            for e in fs::read_dir(dir).ok()?.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if let Some(f) = find(&p) {
+                        return Some(f);
+                    }
+                } else if p.file_name().map(|n| n == "blob.bin").unwrap_or(false) {
+                    return Some(p);
+                }
+            }
+            None
+        }
+        let got = find(&out).expect("分卷 ZIP 解压后没找到 blob.bin");
+        assert_eq!(fs::read(got).unwrap(), data);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 分卷 RAR：unrar 高层不支持跨卷，必须从任意一卷都能列目录并完整解出。
+    /// 造样本依赖 WinRAR，未安装时跳过（与 makecab 的 CAB 用例同一口径）。
+    #[test]
+    fn extracts_split_rar_from_any_volume() {
+        if !crate::engine::native::available() {
+            eprintln!("跳过：没找到 7z.dll");
+            return;
+        }
+        let Some(rar) = [
+            "C:\\Program Files\\WinRAR\\rar.exe",
+            "C:\\Program Files (x86)\\WinRAR\\rar.exe",
+        ]
+        .iter()
+        .map(Path::new)
+        .find(|p| p.is_file())
+        else {
+            eprintln!("跳过：没装 WinRAR");
+            return;
+        };
+        let root = std::env::temp_dir().join(format!("mio-rsplit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        let mut x: u32 = 0x9E37_79B9;
+        let data: Vec<u8> = (0..200_000)
+            .map(|_| {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (x >> 24) as u8
+            })
+            .collect();
+        fs::write(root.join("blob.bin"), &data).unwrap();
+        let ok = std::process::Command::new(rar)
+            .current_dir(&root)
+            .args(["a", "-v64k", "-m0", "-ep", "split.rar", "blob.bin"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok || !root.join("split.part1.rar").is_file() {
+            let _ = fs::remove_dir_all(&root);
+            eprintln!("跳过：WinRAR 造分卷样本失败");
+            return;
+        }
+
+        // 中间卷列目录：unrar 一旦触碰跨卷就会失败，这里必须走原生引擎
+        let mid = root.join("split.part2.rar");
+        assert!(mid.is_file(), "没有切出 split.part2.rar");
+        match crate::preview::load(&mid) {
+            crate::preview::Preview::List { items, .. } => assert!(
+                items.iter().any(|e| e.name.ends_with("blob.bin")),
+                "分卷 RAR 目录里没有 blob.bin"
+            ),
+            crate::preview::Preview::Failed(e) => panic!("预览分卷 RAR 失败：{e}"),
+            _ => panic!("分卷 RAR 预览没有目录"),
+        }
+
+        // 从中间卷整包解压，内容必须完整
+        let out = root.join("out");
+        fs::create_dir_all(&out).unwrap();
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+        let conflicts = Conflicts::with_policy(ConflictAct::Skip);
+        let mut top = PathBuf::new();
+        let res = extract(
+            &pool,
+            &mid,
+            &out,
+            &Progress::new(),
+            None,
+            &conflicts,
+            &mut top,
+        )
+        .unwrap();
+        assert!(res.files >= 1);
+        fn find(dir: &Path) -> Option<PathBuf> {
+            for e in fs::read_dir(dir).ok()?.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if let Some(f) = find(&p) {
+                        return Some(f);
+                    }
+                } else if p.file_name().map(|n| n == "blob.bin").unwrap_or(false) {
+                    return Some(p);
+                }
+            }
+            None
+        }
+        let got = find(&out).expect("分卷 RAR 解压后没找到 blob.bin");
+        assert_eq!(fs::read(got).unwrap(), data);
         let _ = fs::remove_dir_all(&root);
     }
 }

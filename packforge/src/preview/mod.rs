@@ -229,7 +229,14 @@ pub fn load_stream(path: PathBuf, password: Option<String>, tx: Sender<LoadMsg>)
     match det.container {
         Container::Csa => list::csa_stream(path, &tx),
         Container::Zip => list::zip_stream(path, &tx),
-        Container::Rar => list::rar_stream(path, &tx),
+        Container::Rar => {
+            let src = crate::engine::rar::first_volume(path);
+            if crate::engine::rar::is_multipart(path) && crate::engine::native::available() {
+                list::native_stream_pw(&src, password.as_deref(), &tx);
+            } else {
+                list::rar_stream(&src, &tx);
+            }
+        }
         Container::SevenZ => list::sevenz_stream(path, password.as_deref(), &tx),
         Container::Native => list::native_stream(path, &tx),
         Container::Stream => list::stream_msg(path, det.algo, det.is_tar, &tx),
@@ -300,7 +307,14 @@ pub fn load_dir(
     };
     match det.container {
         Container::Zip => list::zip_dir(path, &dir, offset, &tx),
-        Container::Rar => list::rar_dir(path, &dir, offset, &tx),
+        Container::Rar => {
+            let src = crate::engine::rar::first_volume(path);
+            if crate::engine::rar::is_multipart(path) && crate::engine::native::available() {
+                list::native_dir_pw(&src, &dir, offset, password.as_deref(), &tx);
+            } else {
+                list::rar_dir(&src, &dir, offset, &tx);
+            }
+        }
         Container::SevenZ => list::sevenz_dir(path, &dir, offset, password.as_deref(), &tx),
         Container::Native => list::native_dir(path, &dir, offset, &tx),
         // 没有逐文件目录的容器：直接给说明，不走分页

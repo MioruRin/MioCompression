@@ -39,7 +39,7 @@ pub struct JobSpec {
     pub algo: super::algo::Algo,
     pub level: i32,
     pub block_mb: u32,
-    /// 7z 分卷大小（MB），0 = 不分卷
+    /// 7z / ZIP 分卷大小（MB），0 = 不分卷
     pub volume_mb: u32,
     /// 7z 头加密（-hp）
     pub head_encrypt: bool,

@@ -35,7 +35,7 @@ pub struct Prefs {
     pub level: i32,
     /// .csa 分块大小（MB）
     pub block_mb: u32,
-    /// 7z 分卷大小（MB）；0 = 不分卷
+    /// 7z / ZIP 分卷大小（MB）；0 = 不分卷
     pub vol_mb: u32,
     /// 7z 头加密（-hp）：文件名也加密
     pub head_encrypt: bool,

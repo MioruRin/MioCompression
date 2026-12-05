@@ -198,14 +198,21 @@ fn read_entry(path: &Path, item: &Item, password: Option<&str>, cap: u64) -> Opt
     match det.container {
         Container::Zip => zip_bytes(path, item.index, password, cap),
         Container::SevenZ => sevenz_bytes(path, &item.name, password, cap),
-        Container::Rar => rar_bytes(path, item.index, cap),
+        Container::Rar => {
+            let src = crate::engine::rar::first_volume(path);
+            if crate::engine::rar::is_multipart(path) && crate::engine::native::available() {
+                native_bytes(&src, &item.name, password, cap)
+            } else {
+                rar_bytes(&src, item.index, cap)
+            }
+        }
         Container::Native => {
             // 7z.dll 没有公开「按条目读流」的接口，只能先解到临时目录；
             // 超过 24 MiB 的条目不值得为一次预览整条写盘
             if item.size > (24 << 20) {
                 return None;
             }
-            native_bytes(path, &item.name, cap)
+            native_bytes(path, &item.name, password, cap)
         }
         // .csa / tar 流没有逐条目读取的入口：解压时才会展开
         _ => None,
@@ -213,7 +220,7 @@ fn read_entry(path: &Path, item: &Item, password: Option<&str>, cap: u64) -> Opt
 }
 
 /// ISO / CAB / LZH / CPIO 等原生格式：解选中条目到临时目录，读前 `cap` 字节。
-fn native_bytes(path: &Path, name: &str, cap: u64) -> Option<Vec<u8>> {
+fn native_bytes(path: &Path, name: &str, password: Option<&str>, cap: u64) -> Option<Vec<u8>> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -229,7 +236,7 @@ fn native_bytes(path: &Path, name: &str, cap: u64) -> Option<Vec<u8>> {
         path,
         &dir,
         std::slice::from_ref(&name.to_string()),
-        None,
+        password,
         &prog,
         &conflicts,
     )

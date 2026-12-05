@@ -571,6 +571,8 @@ pub(super) fn algo_grid(app: &mut App, sk: &mut Sk, y: f32) {
 pub(super) fn param_pane(app: &mut App, sk: &mut Sk, y: f32) {
     let p = sk.pal.clone();
     let sevenz = app.opt.format == Format::SevenZ;
+    // 只有 7z 与 ZIP 支持分卷：7z 是 `.001` 字节切分，ZIP 是 WinZip `.z01…zip`
+    let splittable = sevenz || app.opt.format == Format::Zip;
     sk.card(0.0, y, 490.0, if sevenz { 264.0 } else { 180.0 });
     sk.text(18.0, y + 19.0, Align2::LEFT_CENTER, "压缩参数", theme::ui(11.5), p.text3);
 
@@ -620,9 +622,9 @@ pub(super) fn param_pane(app: &mut App, sk: &mut Sk, y: f32) {
     }
     sk.text(vx, th_cy, Align2::RIGHT_CENTER, app.opt.threads.to_string(), theme::mono(11.0), p.accent);
 
-    // 7z 没有「分块」概念，这一行换成它的分卷大小；其余格式仍是 .csa 分块
+    // 7z / ZIP 没有「分块」概念，这一行换成分卷大小；其余格式仍是 .csa 分块
     let row_cy = y + 118.0;
-    if sevenz {
+    if splittable {
         sk.text(lx, row_cy, Align2::LEFT_CENTER, "分卷", theme::ui(12.0), p.text2);
         let sel = match app.opt.vol_mb {
             0 => 0,

@@ -27,6 +27,11 @@ const S_FALSE: Hresult = 1;
 const E_ABORT: Hresult = -2147467260; // 0x80004004
 const E_OUTOFMEMORY: Hresult = -2147024882; // 0x8007000E
 
+/// WinZip 分卷 ZIP 要打开最后的 `.zip`，由 7z.dll 再去索要 `.z01` 等。
+fn real_src(src: &Path) -> PathBuf {
+    crate::engine::archive::winzip_split_zip(src).unwrap_or_else(|| src.to_path_buf())
+}
+
 /// 解压过程中的共享状态。回调由 7z.dll 在我们调用 `Extract` 的线程上同步触发，
 /// 所以内部不需要锁，只需要一个稳定的地址。
 struct Sink<'a> {
@@ -264,6 +269,8 @@ pub fn extract_all(
     if !super::available() {
         bail!("缺少原生引擎 7z.dll：解压这种归档需要它，请使用完整的安装版或便携包");
     }
+    let src = real_src(src);
+    let src = src.as_path();
     let dir = src.parent().unwrap_or_else(|| Path::new("."));
     let name = src
         .file_name()
@@ -331,6 +338,8 @@ pub fn extract_selected(
     if !super::available() {
         bail!("缺少原生引擎 7z.dll：解压这种归档需要它，请使用完整的安装版或便携包");
     }
+    let src = real_src(src);
+    let src = src.as_path();
     let dir = src.parent().unwrap_or_else(|| Path::new("."));
     let name = src
         .file_name()
@@ -392,6 +401,42 @@ pub fn extract_selected(
             conflicts,
         )
     }
+}
+
+/// 列条目，带卷回调与密码。分卷 RAR 的目录只有 7z.dll 能完整读出。
+pub fn list_entries(src: &Path, password: Option<&str>) -> Result<Vec<Entry>> {
+    if !super::available() {
+        bail!("缺少原生引擎 7z.dll：解压这种归档需要它，请使用完整的安装版或便携包");
+    }
+    let src = real_src(src);
+    let src = src.as_path();
+    let dir = src.parent().unwrap_or_else(|| Path::new("."));
+    let name = src
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let volume = VolumeCb {
+        vtbl: &VOLUME_VTBL,
+        refs: 1,
+        dir,
+        name,
+    };
+    let volume_ptr = &volume as *const VolumeCb as *mut VolumeCb;
+    let crypto = CryptoCb {
+        vtbl: &CRYPTO_VTBL,
+        refs: 1,
+        password: password.unwrap_or("").to_string(),
+    };
+    let crypto_ptr = &crypto as *const CryptoCb as *mut CryptoCb;
+    let open_cb = OpenCb {
+        vtbl: &OPEN_VTBL,
+        refs: 1,
+        volume: volume_ptr,
+        crypto: crypto_ptr,
+    };
+    let open_ptr = &open_cb as *const OpenCb as *mut c_void;
+    let (arch, _stream, _handler) = unsafe { super::open_with(src, open_ptr)? };
+    unsafe { read_items(arch.ptr, arch.vtbl) }
 }
 
 /// `indices` 为 `None` 时解全部；否则只解这些下标（7-Zip 的 `Extract` 原生支持）。

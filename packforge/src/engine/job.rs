@@ -67,7 +67,7 @@ pub struct JobOptions {
     pub algo: Algo,
     pub level: i32,
     pub block_mb: u32,
-    /// 7z 分卷大小（MB）。0 = 不分卷；其它格式忽略。
+    /// 7z / ZIP 分卷大小（MB）。0 = 不分卷；其它格式忽略。
     pub volume_mb: u32,
     /// 7z 头加密（`-hp`）：文件名也一起加密，必须有密码
     pub head_encrypt: bool,
@@ -286,6 +286,8 @@ fn run_job(
                 }
                 Format::Zip => {
                     let name = named("zip");
+                    let split = opts.volume_mb > 0;
+                    // 分卷以最后一卷 `.zip` 落名，同名检查也按它来
                     if let Some(dst) = ask_dst(conflicts, prog, opts.out_dir.join(&name), true)? {
                         let part = TempFile::beside(&dst);
                         let n = archive::create_zip(
@@ -297,9 +299,31 @@ fn run_job(
                             // ZIP 是唯一带标准加密的输出格式；其它格式带着密码却悄悄不加密才是事故
                             opts.password.as_deref().filter(|s| !s.is_empty()),
                         )?;
-                        part.commit(&dst)?;
+                        if split {
+                            archive::split_zip_volumes(
+                                part.path(),
+                                &dst,
+                                opts.volume_mb as u64 * 1024 * 1024,
+                                prog,
+                            )?;
+                            part.discard();
+                        } else {
+                            part.commit(&dst)?;
+                        }
                         out_bytes += n;
                         files += 1;
+                        let _ = tx.send(Event::Log(if split {
+                            format!(
+                                "✔ ZIP 分卷（{} MB/卷，WinZip 格式）→ {}",
+                                opts.volume_mb,
+                                dst.file_name().unwrap_or_default().to_string_lossy()
+                            )
+                        } else {
+                            format!(
+                                "✔ ZIP → {}",
+                                dst.file_name().unwrap_or_default().to_string_lossy()
+                            )
+                        }));
                     } else {
                         let _ = tx.send(Event::Log(format!("跳过同名输出：{name}")));
                     }

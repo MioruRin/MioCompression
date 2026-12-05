@@ -46,6 +46,25 @@ pub fn extract(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
+    // 分卷必须在调用 unrar 之前分流：unrar 0.5.8 的跨卷回调在 Windows 上会
+    // 拿着无效指针构造宽字符串（未定义行为，直接 abort），不能让它走到读卷。
+    if is_multipart(&src) {
+        if super::native::available() {
+            return super::native::extract_all(
+                &src,
+                out_dir,
+                pw.as_deref(),
+                prog,
+                conflicts,
+                out_dest,
+            );
+        }
+        return Err(anyhow::anyhow!(
+            "这是分卷 RAR，跨卷解压需要原生引擎 7z.dll。\n\
+             请使用完整的安装版或便携包（里面带 7z.dll），不要只拿走一个 exe。"
+        ));
+    }
+
     // 先列目录：拿到总体积（进度条用）并判定内部结构（决定是否套子目录）
     let (layout, total, more_volumes) = probe(&src, pw.as_ref())?;
     if more_volumes {
@@ -151,59 +170,6 @@ pub fn extract(
     Ok(Outcome { files, bytes })
 }
 
-/// 列出归档内容摘要（诊断用，不写任何文件）。
-/// 对应用户视角的「为什么这个包解不开」——能立刻看出是否加密、有多少条目、体积多大。
-pub fn list(path: &Path, pw: Option<&str>) -> Result<()> {
-    let src = first_volume(path);
-    let pw: Option<String> = pw.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    println!("归档 {}", path.display());
-    if src != path {
-        println!("  分卷首卷 {}", src.display());
-    }
-    let mut total = 0u64;
-    let mut files = 0usize;
-    let mut dirs = 0usize;
-    let mut enc = 0usize;
-    let mut shown = 0usize;
-    let listing = opener(&src, pw.as_ref())
-        .open_for_listing()
-        .map_err(|e| hint(e, pw.is_some()))
-        .context("无法读取归档目录")?;
-    for item in listing {
-        let e = item.map_err(|e| hint(e, pw.is_some())).context("目录读取中断")?;
-        if e.is_directory() {
-            dirs += 1;
-        } else {
-            files += 1;
-            total += e.unpacked_size;
-        }
-        if e.is_encrypted() {
-            enc += 1;
-        }
-        if shown < 40 {
-            println!(
-                "  {}{}  {}",
-                if e.is_directory() { "[D] " } else { "" },
-                e.filename.to_string_lossy(),
-                if e.is_directory() {
-                    String::new()
-                } else {
-                    format!("{:.2} MiB", e.unpacked_size as f64 / 1048576.0)
-                }
-            );
-            shown += 1;
-        }
-    }
-    println!(
-        "  … 共 {} 个文件 / {} 个目录，原始体积 {:.2} MiB，加密条目 {}",
-        files,
-        dirs,
-        total as f64 / 1048576.0,
-        enc
-    );
-    Ok(())
-}
-
 /// 列目录：返回（内部结构，解压后总字节数，是否还有后续分卷）
 fn probe(p: &Path, pw: Option<&String>) -> Result<(Layout, u64, bool)> {
     let listing = opener(p, pw)
@@ -264,7 +230,7 @@ fn hint(e: unrar::error::UnrarError, had_pw: bool) -> anyhow::Error {
 
 /// 多分卷时自动切到第一卷（用户在资源管理器里往往随手点中 part06）。
 /// 分卷缺失则保留原路径，让解码器报出明确错误。
-fn first_volume(p: &Path) -> PathBuf {
+pub(crate) fn first_volume(p: &Path) -> PathBuf {
     let a = Archive::new(p);
     if !a.is_multipart() {
         return p.to_path_buf();
@@ -273,4 +239,9 @@ fn first_volume(p: &Path) -> PathBuf {
         Some(fp) if fp != p && fp.exists() => fp,
         _ => p.to_path_buf(),
     }
+}
+
+/// 是否是分卷 RAR。预览和选中解压据此切到原生引擎，unrar 高层封装不支持跨卷。
+pub(crate) fn is_multipart(p: &Path) -> bool {
+    Archive::new(p).is_multipart()
 }
