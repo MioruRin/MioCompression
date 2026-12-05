@@ -76,6 +76,9 @@ powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 ├── packaging/          MioCompression.iss + build.ps1
 ├── assets/             logo 源文件与各格式 ico 源件
 ├── docs/               备份源码（backup/）、截图与视觉回归脚本（不入库，见 .gitignore）
+├── .github/workflows/  CI：push / PR 时跑 cargo check + cargo test
+├── CHANGELOG.md        变更记录（Keep a Changelog 格式）
+├── LICENSE             MIT
 └── DEVELOPMENT.md      本文件
 ```
 
@@ -445,6 +448,8 @@ App::poll_job 每帧 try_recv，完成后切任务窗口到结果页
 ### 9.4 版本控制约定
 
 - 提交信息用中文 conventional：`feat: 关于页检查更新`、`fix: 卸载后仍显示已安装`、`docs: 开发指南`。
+- 发版时除了三处版本号，还要在 `CHANGELOG.md` 顶部补一节（格式固定：新增 / 修复 / 变更）。
+- 许可证是 MIT（根目录 `LICENSE`），贡献代码即视为同意以同一许可证分发。
 - 不提交：`target/`、`target-shot/`、`dist/`、`docs/shots/`、`docs/screenshots/`、`*.pdb`（见 `.gitignore`）。
 - `docs/backup/` 是拆分前的源码快照，只作对照，不要在那边改代码。
 
@@ -454,7 +459,8 @@ App::poll_job 每帧 try_recv，完成后切任务窗口到结果页
 
 | 手段 | 覆盖什么 |
 | --- | --- |
-| `cargo test --offline --bins` | 输出名推导、CSA 往返、elevate 作业文件、Zip 分块、冲突闸门、预览分页、版本比较、JSON 取字段等 |
+| GitHub Actions（`.github/workflows/ci.yml`） | push / PR 时在 windows-latest 上跑 `cargo check --locked` 与 `cargo test --locked --bins`；clippy 只作提示不阻塞 |
+| `cargo test --offline --bins` | 输出名推导、CSA 往返、elevate 作业文件、Zip 分块、冲突闸门、预览分页、版本比较、URL 取 tag 等 |
 | `--selftest` | 全算法往返一致性 + 真实吞吐 + 密码库 |
 | `--jobtest` | 任务编排路径（CSA / ZIP / TAR / 单流） |
 | `shot` 特性 + `MIO_*` | 视觉回归：把界面摆成指定状态后截图比对 |

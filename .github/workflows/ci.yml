@@ -1,0 +1,55 @@
+name: CI
+
+# 只做确定性的事：编译检查 + 单元测试。
+# 性能自检（--selftest / --jobtest）在共享 runner 上吞吐阈值不稳定，留给本机与发布前手工跑。
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  packforge:
+    name: 主程序
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: packforge
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packforge
+
+      # 这里不能用 --offline：CI 上没有本机的 cargo 缓存，必须联网拉一次依赖
+      - name: 编译检查
+        run: cargo check --locked
+
+      - name: 单元测试
+        run: cargo test --locked --bins
+
+      # clippy 先只当信号：历史代码里的风格告警不该挡住功能提交
+      - name: Clippy（仅提示，不阻塞）
+        continue-on-error: true
+        run: cargo clippy --locked --all-targets
+
+  menu:
+    name: 右键菜单 DLL
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: menu
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: menu
+
+      - name: 编译检查
+        run: cargo check --locked

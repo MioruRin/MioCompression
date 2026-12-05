@@ -7,6 +7,8 @@
     <img src="https://img.shields.io/badge/Rayon-1.10-6C5CE7?style=flat-square" alt="Rayon 1.10">
     <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Windows 10 / 11 x64">
     <img src="https://img.shields.io/badge/Inno%20Setup-7-5E5E5E?style=flat-square" alt="Inno Setup 7">
+    <img src="https://github.com/MioruRin/MioCompression/actions/workflows/ci.yml/badge.svg" alt="CI">
+    <img src="https://img.shields.io/badge/License-MIT-3DA639?style=flat-square" alt="MIT License">
   </p>
 </div>
 
@@ -151,6 +153,10 @@ DEVELOPMENT.md         开发指南：架构、线程模型、控件规范与踩
 发布编译配置见 `packforge/.cargo/config.toml`：固定 `x86-64-v3` 并启用静态 CRT，避免使用构建机专属的 `native` 指令集。
 
 动手改代码前请先读 **[DEVELOPMENT.md](DEVELOPMENT.md)**：里面是模块地图、线程模型、构建打包流程、控件设计规范和逐条踩坑记录。
+
+## 许可证
+
+本项目以 [MIT 许可证](LICENSE) 发布，Copyright (c) 2026 MioruRin。可以自由使用、修改与再分发，保留版权声明即可。
 
 ## 捐赠支持
 
