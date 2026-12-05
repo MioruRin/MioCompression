@@ -29,6 +29,7 @@
 - CPIO / DEB / RPM / WIM 解压
   - 按魔数识别（newc / odc / 二进制 CPIO、ar + `debian-binary`、RPM、`MSWIM`），支持目录预览与整包解压
   - 与 ISO / CAB / LZH 共用同一条原生解压路径，支持整包与「解出选中项」
+  - 预览窗口双击文本 / 图片可直接查看；超过 24 MiB 的条目不做内容预览
 - RAR 分卷解压
   - 走 `7z.dll` 的 `IArchiveOpenVolumeCallback`，跨卷时由官方解码器主动索取下一卷
   - 支持 `.part1.rar`、`.part01.rar`、`.r00` 三种命名，单卷仍走原有 `unrar` 路径

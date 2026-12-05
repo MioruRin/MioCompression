@@ -199,9 +199,52 @@ fn read_entry(path: &Path, item: &Item, password: Option<&str>, cap: u64) -> Opt
         Container::Zip => zip_bytes(path, item.index, password, cap),
         Container::SevenZ => sevenz_bytes(path, &item.name, password, cap),
         Container::Rar => rar_bytes(path, item.index, cap),
+        Container::Native => {
+            // 7z.dll 没有公开「按条目读流」的接口，只能先解到临时目录；
+            // 超过 24 MiB 的条目不值得为一次预览整条写盘
+            if item.size > (24 << 20) {
+                return None;
+            }
+            native_bytes(path, &item.name, cap)
+        }
         // .csa / tar 流没有逐条目读取的入口：解压时才会展开
         _ => None,
     }
+}
+
+/// ISO / CAB / LZH / CPIO 等原生格式：解选中条目到临时目录，读前 `cap` 字节。
+fn native_bytes(path: &Path, name: &str, cap: u64) -> Option<Vec<u8>> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = std::env::temp_dir()
+        .join("MioCompression")
+        .join("peek")
+        .join(format!("{}-{stamp}", std::process::id()));
+    std::fs::create_dir_all(&dir).ok()?;
+    let prog = crate::engine::Progress::new();
+    let conflicts = crate::engine::Conflicts::with_policy(crate::engine::ConflictAct::Overwrite);
+    let ok = crate::engine::native::extract_selected(
+        path,
+        &dir,
+        std::slice::from_ref(&name.to_string()),
+        None,
+        &prog,
+        &conflicts,
+    )
+    .is_ok();
+    let data = if ok {
+        entry_file(&dir, name).and_then(|f| {
+            let mut buf = Vec::new();
+            std::fs::File::open(f).ok()?.take(cap).read_to_end(&mut buf).ok()?;
+            Some(buf)
+        })
+    } else {
+        None
+    };
+    let _ = std::fs::remove_dir_all(&dir);
+    data
 }
 
 fn zip_bytes(path: &Path, index: usize, password: Option<&str>, cap: u64) -> Option<Vec<u8>> {
@@ -358,6 +401,56 @@ mod tests {
         match read(&path, &item(1, "b.txt", gbk.len() as u64), None) {
             Peek::Text { text, .. } => assert_eq!(text, "中文测试"),
             _ => panic!("GBK 文本没有走 Text 分支"),
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// CPIO 用标准 newc 头现场合成，验证原生格式的内容预览（解到临时目录再读）。
+    #[test]
+    fn cpio_text_preview() {
+        if !crate::engine::native::available() {
+            eprintln!("跳过：没找到 7z.dll");
+            return;
+        }
+        fn entry(name: &str, data: &[u8], out: &mut Vec<u8>) {
+            out.extend_from_slice(b"070701");
+            for v in [
+                1u32,
+                0o100644,
+                0,
+                0,
+                1,
+                0,
+                data.len() as u32,
+                0,
+                0,
+                0,
+                0,
+                (name.len() + 1) as u32,
+                0,
+            ] {
+                out.extend_from_slice(format!("{v:08X}").as_bytes());
+            }
+            out.extend_from_slice(name.as_bytes());
+            out.push(0);
+            while out.len() % 4 != 0 {
+                out.push(0);
+            }
+            out.extend_from_slice(data);
+            while out.len() % 4 != 0 {
+                out.push(0);
+            }
+        }
+        let path = std::env::temp_dir().join(format!("mio-pv-{}-cpio.cpio", std::process::id()));
+        let body = "cpio 预览\n".as_bytes();
+        let mut buf = Vec::new();
+        entry("hello.txt", body, &mut buf);
+        entry("TRAILER!!!", b"", &mut buf);
+        std::fs::write(&path, buf).unwrap();
+
+        match read(&path, &item(0, "hello.txt", body.len() as u64), None) {
+            Peek::Text { text, .. } => assert_eq!(text, "cpio 预览\n"),
+            _ => panic!("CPIO 文本没有走 Text 分支"),
         }
         let _ = std::fs::remove_file(path);
     }
