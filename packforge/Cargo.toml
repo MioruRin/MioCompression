@@ -84,6 +84,10 @@ windows-sys = { version = "0.59", features = [
     # 检查更新：系统 WinHTTP（WinHttpOpen / SendRequest / ReadData）。
     # 自带 TLS 与系统代理，比引一套 HTTP + rustls 依赖树轻得多
     "Win32_Networking_WinHttp",
+    # 原生引擎：按绝对路径加载 7z.dll（LoadLibraryW / GetProcAddress）
+    "Win32_System_LibraryLoader",
+    # 原生引擎：释放 7z.dll 返回的 BSTR（SysFreeString）
+    "Win32_System_Ole",
 ] }
 sevenz-rust2 = { version = "0.27.0", default-features = false, features = ["aes256", "brotli", "bzip2", "deflate", "lz4", "ppmd", "util", "zstd"] }
 

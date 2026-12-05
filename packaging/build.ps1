@@ -44,7 +44,10 @@ $stage = Join-Path $env:TEMP "miocompression-portable"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force (Join-Path $stage "menu") | Out-Null
 New-Item -ItemType Directory -Force (Join-Path $stage "res") | Out-Null
+New-Item -ItemType Directory -Force (Join-Path $stage "licenses") | Out-Null
 Copy-Item $exe $stage -Force
+Copy-Item (Join-Path $root "packforge\native\x64\7z.dll") $stage -Force
+Copy-Item (Join-Path $root "packforge\native\LICENSE-7-Zip.txt") (Join-Path $stage "licenses") -Force
 Copy-Item $dll (Join-Path $stage "menu") -Force
 foreach ($icon in @("StoreLogo.png", "Square150x150Logo.png", "Square44x44Logo.png", "miocompression.ico")) {
     Copy-Item (Join-Path $root ("packforge\res\" + $icon)) (Join-Path $stage "res") -Force

@@ -28,7 +28,7 @@ const DLL_BASE: &str = "MioCompressionMenu";
 
 /// 清单里的 `<Logo>` / `Square*Logo` 必须是**真实存在**的 PNG：缺了它，
 /// 右键菜单里那一组的图标会退成一张白纸（本机实测：调试目录里没有 `res\` 时
-/// 就是这样）。安装包与便携包都会带 `res\`，但裸 exe / 调试目录不会，
+/// 就是这样）。安装包与便携包都会带 `res\`，调试目录不会，
 /// 所以这里内嵌一份 256 px 的 logo，缺什么补什么。
 const LOGO_PNG: &[u8] = include_bytes!("../res/logo256.png");
 
@@ -411,7 +411,7 @@ pub fn install() -> Result<String> {
     let dir = app_dir(&exe);
     let Some(src_dll) = find_dll(&dir) else {
         anyhow::bail!(
-            "缺少右键菜单组件 {DLL_BASE}.dll：请把安装包或便携包里的 menu 文件夹放在程序目录下（裸 exe 不带菜单组件）。"
+            "缺少右键菜单组件 {DLL_BASE}.dll：请把安装包或便携包里的 menu 文件夹放在程序目录下。"
         );
     };
 

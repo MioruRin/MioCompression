@@ -131,6 +131,7 @@ engine/
   zipwrite.rs   多线程 ZIP 写入
   rar.rs        RAR4 / RAR5 解压（unrar）
   sevenz.rs     7z 解压（含 AES-256）
+  native/       7z.dll 原生引擎：加载、COM 绑定、格式探测、列条目
   algo.rs       算法注册表与编解码实现（zstd / brotli / xz / bzip2 / deflate / lz4 / snappy / store）
   progress.rs   进度上报：原子计数 + 短锁 + 带版本号的行快照
   conflicts.rs  同名冲突闸门：工作线程排队，界面每帧取一次请求
@@ -141,7 +142,43 @@ engine/
   selftest.rs   --selftest / --jobtest
 ```
 
-### 4.1 `.csa` 布局（小端）
+### 4.1 原生引擎（`native/`，7z.dll）
+
+从 0.2.0 起引入 7-Zip 官方引擎，选型原则是「官方 C++ 实现优先，Rust 只在官方没有或没有收益时使用」，对标 PeaZip 的做法。
+
+**责任边界**
+
+| 交给 7z.dll | 留在 Rust |
+| --- | --- |
+| 7z 创建（LZMA2 / BZip2 / Deflate，固实、加密、多线程） | `.csa` 自有容器 |
+| RAR4 / RAR5 解压（含分卷） | ZIP 的 Store / Deflate / AES 读写 |
+| ISO、CAB、LZH、ZPAQ、CPIO、DEB、RPM 解压 | TAR 及 tar.gz / xz / zst 等组合 |
+| ZIP 的 BZip2 / LZMA / Zstd / Deflate64 方法 | 单流 gz / xz / bz2 / zst / lz4 / br / sz |
+| 传统 ZIP 分卷（`.z01`） | 7z / ZIP 的字节切分分卷、通用 `.001` 拼接 |
+| WIM 读写（创建走 wimlib） | 任务调度、进度、错误映射、预览、校验 |
+
+**加载规则**
+
+`native/mod.rs` 只从程序目录按绝对路径加载 `7z.dll`，不读 PATH、不读当前目录，避免同名 DLL 劫持。候选路径就一条：`current_exe()/7z.dll`；debug 构建额外接受仓库里的 `packforge/native/x64/7z.dll`，省去手工复制到 `target`。加载失败返回 `None`，界面给出「缺少原生引擎」提示，不做静默降级。
+
+**COM 绑定**
+
+7z.dll 没有头文件，接口是 COM 风格 vtable。`native/sevenzip.rs` 手写布局：
+
+- `IInArchive` 只声明前七个槽位（`QueryInterface`、`AddRef`、`Release`、`Open`、`Close`、`GetNumberOfItems`、`GetProperty`），后面的方法不声明也不影响调用，因为 vtable 顺序固定；
+- `IInStream` 由我们实现，包一层 `std::fs::File`，`Read` / `Seek` 直接转发；
+- 格式列表不硬编码 CLSID，用 `GetNumberOfFormats` + `GetHandlerProperty2` 枚举，`kClassID` 的返回值是特例：`vt` 仍是 `VT_BSTR`，内容却是 16 字节 GUID 二进制；
+- `BSTR` 的长度前缀在指针前 4 字节，读完必须 `SysFreeString`，否则每次列目录都会泄漏。
+
+**分发与许可**
+
+`7z.dll` 随安装版和便携包分发，放在 exe 同目录；许可证文本放 `licenses/LICENSE-7-Zip.txt`。7-Zip 是 LGPL-2.1 并带 unRAR 限制条款，动态加载、保留可替换的 dll 文件即满足要求，不修改其源码。
+
+**调试提示**
+
+COM 调用失败只会返回 `E_FAIL` 之类的 HRESULT，没有堆栈。`hr_text` 输出十六进制码，对照 7-Zip 源码的常量排查；先确认 `available()` 为真，再看 `handlers()` 里有没有目标扩展名，最后才看 `Open` 是否返回 `S_OK`。
+
+### 4.2 `.csa` 布局（小端）
 
 ```
 0    magic "PFARC\0\0\1"  (8)
@@ -156,7 +193,7 @@ end  [可选] 32 字节 BLAKE3，整文件校验
 
 `flags` 的 bit0 表示载荷是 tar 流（多文件归档），bit1 表示末尾带 BLAKE3。分块默认 4 MiB，界面可选 1/2/4/8/16。每块独立编码、独立 CRC32，所以解压也能按块并行，坏块不影响其它块。改格式要同步 `csa.rs` 读写两侧和自检。
 
-### 4.2 任务流
+### 4.3 任务流
 
 ```
 App::start_job → engine::job::start_with(opts, conflicts)
@@ -173,7 +210,7 @@ App::poll_job 每帧 try_recv，完成后把任务窗口切到结果页
 
 进度行：只留最近 `ROW_CAP = 600` 行，带版本号，版本没变时界面不重复拷贝。
 
-### 4.3 提权
+### 4.4 提权
 
 目标目录写不进去时（Program Files、公共桌面等）：
 
@@ -350,6 +387,7 @@ DLL 用版本化文件名 `MioCompressionMenu-v<unix秒>.dll`，从不覆盖已�
 1. `packaging\build.ps1`：先编 `packforge` 的 release，再编 `menu`，然后用 ISCC 出安装包，最后在临时目录压便携包。
 2. `packaging\MioCompression.iss`：按用户安装（`PrivilegesRequired=lowest`），默认目录 `%LOCALAPPDATA%\Programs\MioCompression`；可选任务 `associate` 会在安装完跑 `--register`；卸载钩子先 `--menu-uninstall` 再 `--unregister`，最后才删文件。`AppId` 固定。
 3. 便携包不带安装器，右键菜单要在应用内「系统集成」页手动装，它只写 HKCU。
+4. 原生引擎 `7z.dll` 与 `licenses/LICENSE-7-Zip.txt` 同时进安装包与便携包：两处清单分别写在 `build.ps1`（便携目录）和 `MioCompression.iss`（`[Files]`），新增原生组件时两边都要改，漏一处就会出现「安装版能用、便携版提示缺少引擎」。
 
 ### 9.3 版本号要同步三处
 
@@ -461,3 +499,5 @@ cargo run --offline --features shot
 - 7z 和 RAR 只能解压。加密 ZIP 的 AES 由 `zip` crate 处理，不做其它加密包。
 - 预览只解码 PNG 和 JPEG，GIF、WebP 交给系统缩略图或者显示元信息。
 - 检查更新只比版本号，不下载安装包，打开 Release 页由用户自己决定。
+- 0.2.0 引入 `7z.dll`，当前只接了加载、格式探测与列条目；7z 创建、RAR 分卷、ISO / CAB / LZH / ZPAQ 解压、分卷读写都在后续批次接入，在此之前这些格式仍按旧行为处理。
+- 不提供裸 exe：程序依赖同目录的 `7z.dll`，只拿走一个 exe 会提示缺少引擎。

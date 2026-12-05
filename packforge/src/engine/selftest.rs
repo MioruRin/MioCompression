@@ -147,6 +147,9 @@ pub fn run() {
     println!("\n=== 常用密码库（持久化） ===");
     ok_all &= vault_roundtrip(&dir);
 
+    println!("\n=== 原生引擎（7z.dll） ===");
+    ok_all &= native_probe(&dir);
+
     println!(
         "\n总计: {}",
         if ok_all {
@@ -156,6 +159,48 @@ pub fn run() {
         }
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 验证 7z.dll 能加载、能枚举格式、能打开归档列条目。
+/// 引擎缺失时判失败：安装版与便携版都应把 7z.dll 放在程序目录。
+fn native_probe(dir: &Path) -> bool {
+    if !super::native::available() {
+        println!("{:<8} ✖ 未找到 7z.dll（安装版与便携版应把它放在程序目录）", "状态");
+        return false;
+    }
+    let engine = super::native::engine_path()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    println!("{:<8} {}", "引擎", engine);
+    println!("{:<8} {} 种格式", "处理器", super::native::handlers().len());
+
+    let zip_path = dir.join("native-probe.zip");
+    let made = (|| -> std::io::Result<()> {
+        let f = File::create(&zip_path)?;
+        let mut zw = zip::ZipWriter::new(f);
+        zw.start_file("probe.txt", zip::write::SimpleFileOptions::default())?;
+        zw.write_all(b"native")?;
+        zw.finish()?;
+        Ok(())
+    })();
+    if made.is_err() {
+        println!("{:<8} ✖ 生成样本失败", "列条目");
+        return false;
+    }
+    match super::native::list(&zip_path) {
+        Ok(items) if items.len() == 1 && items[0].path == "probe.txt" => {
+            println!("{:<8} ✔ 打开 zip 并列出 1 条", "列条目");
+            true
+        }
+        Ok(items) => {
+            println!("{:<8} ✖ 条目数不符（{}）", "列条目", items.len());
+            false
+        }
+        Err(e) => {
+            println!("{:<8} ✖ {e}", "列条目");
+            false
+        }
+    }
 }
 
 /// 验证密码库的写入 / 读回 / 去重 / 删除。

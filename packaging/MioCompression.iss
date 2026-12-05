@@ -47,6 +47,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#ProjectRoot}\packforge\native\x64\7z.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#ProjectRoot}\packforge\native\LICENSE-7-Zip.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "{#ProjectRoot}\menu\target\release\MioCompressionMenu.dll"; DestDir: "{app}\menu"; Flags: ignoreversion
 Source: "{#ProjectRoot}\packforge\res\StoreLogo.png"; DestDir: "{app}\res"; Flags: ignoreversion
 Source: "{#ProjectRoot}\packforge\res\Square150x150Logo.png"; DestDir: "{app}\res"; Flags: ignoreversion

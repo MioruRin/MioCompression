@@ -17,6 +17,7 @@ pub mod elevate;
 pub mod error;
 pub mod fsutil;
 pub mod job;
+pub mod native;
 pub mod progress;
 pub mod rar;
 pub mod selftest;

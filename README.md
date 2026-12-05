@@ -74,21 +74,22 @@ Windows 上的多核压缩 / 解压工具，Rust + egui 编写。自研 CSA 分�
 - **双击已关联的压缩文件**，也可以直接拉起快捷解压任务；需先启用文件关联并将对应格式交给 MioCompression。
 - 压缩与解压都在同一个轻量任务流程中完成，可查看实时百分比、速度、剩余时间、当前文件和逐文件状态，结束后可直接打开输出文件夹。
 
-右键入口依赖完整安装版或便携压缩包中的菜单 DLL；仅使用裸 exe 时没有右键入口。
+右键入口依赖完整安装版或便携压缩包中的菜单 DLL。
 
 | 进行中 · 实机截图 | 已完成 · 实机截图 |
 | --- | --- |
 | ![便捷模式任务进行中](docs/images/quick-task-progress.png) | ![便捷模式任务完成](docs/images/quick-task-done.png) |
 
-## 安装版、便携包与裸 exe
+## 安装版与便携包
 
 | 分发形式 | 适用场景 | 右键菜单完整模式 |
 | --- | --- | --- |
-| **安装版 `MioCompression-Setup.exe`** | 标准安装 / 卸载、开始菜单与可选桌面快捷方式、文件关联 | **支持**，安装版包含 `menu\MioCompressionMenu.dll` 和所需清单图标 |
-| **便携压缩包 `MioCompression-Portable.zip`** | 解压即用，保留完整目录结构 | **支持**，便携压缩包同样包含菜单 DLL 和 `res` 资源，可在「更多 → 系统集成」中安装 |
-| **裸 `MioCompression.exe`** | 只需要核心压缩 / 解压功能 | **不支持**，单个 exe 不携带菜单 DLL，系统集成页会提示组件缺失 |
+| **安装版 `MioCompression-Setup.exe`** | 标准安装 / 卸载、开始菜单与可选桌面快捷方式、文件关联 | **支持**，包含 `menu\MioCompressionMenu.dll` 和所需清单图标 |
+| **便携压缩包 `MioCompression-Portable.zip`** | 解压即用，保留完整目录结构 | **支持**，同样包含菜单 DLL 和 `res` 资源，可在「更多 → 系统集成」中安装 |
 
-右键菜单需要 `MioCompressionMenu.dll` 和清单图标，裸 exe 里没有这些。请用安装版或完整便携包，不要只拿走一个 exe。
+两种形式都带有 `7z.dll`（7-Zip 官方引擎）。请整包使用，不要只拿走一个 exe 或单独一个 dll。
+
+右键菜单需要 `MioCompressionMenu.dll` 和清单图标，两者都已包含在安装版与便携包中。
 
 安装版默认安装到 `%LOCALAPPDATA%\Programs\MioCompression`，按当前用户安装，通常不需要管理员权限。右键菜单使用 Windows 11 稀疏包与 `IExplorerCommand`，只作用于当前用户；未签名稀疏包在部分系统上可能需要开启开发者模式。若菜单没有立即刷新，可重启资源管理器。
 
@@ -99,6 +100,7 @@ Windows 上的多核压缩 / 解压工具，Rust + egui 编写。自研 CSA 分�
 - Windows 10 / 11 x64；Windows 11 新版右键菜单仅适用于 Windows 11。
 - 处理器需支持 **x86-64-v3** 基线（AVX2、BMI2、FMA 等）。
 - 无需另装 VC++ 运行库，发布配置使用静态 CRT。
+- 容器引擎随包分发 `7z.dll`（7-Zip 官方，LGPL-2.1 + unRAR 限制），不需要系统预装 7-Zip；`7z.dll` 必须与 `MioCompression.exe` 同目录。
 - 「引擎与硬件」页可查看处理器、线程、指令集及加速状态。
 
 ## 已知问题与限制
