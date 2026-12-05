@@ -27,6 +27,8 @@ mod winfx;
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
+    // 上次异常退出可能留下分卷合并的临时文件，先清掉过期的
+    crate::engine::archive::clean_volume_cache();
     // 本程序以 GUI 子系统链接（双击不弹黑框），但带参数运行时需要能打印到终端：
     // 主动附加到父进程的控制台，让 --selftest / --list / --extract 的输出可见。
     #[cfg(windows)]
@@ -37,6 +39,7 @@ fn main() -> eframe::Result<()> {
     // 命令行任务（图标 / 关联 / 菜单 / 自检 / 解压）：处理完就退出，不开窗口。
     // `--open` / `--compress` 不归这里管：它们走快捷模式，只开任务窗口（见下）
     if cli::handle() {
+        crate::engine::archive::clear_volume_cache();
         return Ok(());
     }
 
@@ -74,11 +77,13 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
-    eframe::run_native(
+    let r = eframe::run_native(
         "MioCompression",
         options,
         Box::new(|cc| Ok(Box::new(app::App::new(cc)))),
-    )
+    );
+    crate::engine::archive::clear_volume_cache();
+    r
 }
 
 #[cfg(feature = "shot")]

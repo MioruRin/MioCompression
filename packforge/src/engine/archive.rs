@@ -191,21 +191,15 @@ pub fn base_stem(path: &Path) -> String {
 
 /// `.7z.001` / `.001` 这类字节切分分卷合并后的临时文件。
 ///
-/// Drop 时连同临时目录一起删掉，调用方只需要把结果活到解压/列目录结束。
+/// 合并结果会进进程内缓存（见 [`join_volumes`]），所以 guard 本身不删文件：
+/// 由缓存淘汰或退出时统一清理，预览翻页、双击预览才不会每次都重拼一遍。
 pub struct VolumeJoin {
-    dir: PathBuf,
     path: PathBuf,
 }
 
 impl VolumeJoin {
     pub fn path(&self) -> &Path {
         &self.path
-    }
-}
-
-impl Drop for VolumeJoin {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -242,6 +236,10 @@ pub fn join_volumes(path: &Path, prog: Option<&Progress>) -> Result<Option<Volum
     let Some(parts) = split_parts(path) else {
         return Ok(None);
     };
+    let sig = volume_sig(&parts);
+    if let Some(hit) = cache_lookup(&parts[0], &sig) {
+        return Ok(Some(VolumeJoin { path: hit }));
+    }
     let first_name = parts[0]
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
@@ -251,14 +249,12 @@ pub fn join_volumes(path: &Path, prog: Option<&Progress>) -> Result<Option<Volum
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!(
-        "miocompression-join-{}-{stamp}",
-        std::process::id()
-    ));
+    let root = volume_cache_root();
+    let dir = root.join(format!("{}-{stamp}", std::process::id()));
     fs::create_dir_all(&dir)?;
+    let merged = dir.join(stem);
     let joined = VolumeJoin {
-        path: dir.join(stem),
-        dir,
+        path: merged.clone(),
     };
 
     let total: u64 = parts
@@ -295,7 +291,112 @@ pub fn join_volumes(path: &Path, prog: Option<&Progress>) -> Result<Option<Volum
     if let Some(p) = prog {
         p.clear_current();
     }
+    cache_insert(parts[0].clone(), sig, dir, merged);
     Ok(Some(joined))
+}
+
+// ---------------------------------------------------------------------------
+// 分卷合并缓存：同一组分卷只拼一次，预览翻页 / 双击 / 解压共用
+// ---------------------------------------------------------------------------
+
+/// 最多留几份合并结果。每份可能和原分卷一样大，所以不能无限增长。
+const VOL_CACHE_MAX: usize = 2;
+
+struct VolCacheEntry {
+    first: PathBuf,
+    /// 各卷的 (大小, 修改时间)；任何一卷变了就算另一份归档
+    sig: Vec<(u64, u128)>,
+    dir: PathBuf,
+    path: PathBuf,
+}
+
+fn volume_cache_root() -> PathBuf {
+    std::env::temp_dir().join("MioCompression-vol-cache")
+}
+
+fn volume_cache() -> &'static std::sync::Mutex<Vec<VolCacheEntry>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Vec<VolCacheEntry>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+fn volume_sig(parts: &[PathBuf]) -> Vec<(u64, u128)> {
+    parts
+        .iter()
+        .map(|p| {
+            let md = fs::metadata(p).ok();
+            let len = md.as_ref().map(|m| m.len()).unwrap_or(0);
+            let mt = md
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            (len, mt)
+        })
+        .collect()
+}
+
+fn cache_lookup(first: &Path, sig: &[(u64, u128)]) -> Option<PathBuf> {
+    let mut q = volume_cache().lock().ok()?;
+    let pos = q
+        .iter()
+        .position(|e| e.first == first && e.sig == sig && e.path.is_file())?;
+    let hit = q.remove(pos);
+    let path = hit.path.clone();
+    q.push(hit); // 最近使用放末尾
+    Some(path)
+}
+
+fn cache_insert(first: PathBuf, sig: Vec<(u64, u128)>, dir: PathBuf, path: PathBuf) {
+    let Ok(mut q) = volume_cache().lock() else {
+        return;
+    };
+    // 同一组卷换了内容：旧合并文件已经没人要，先删掉
+    if let Some(pos) = q.iter().position(|e| e.first == first) {
+        let old = q.remove(pos);
+        let _ = fs::remove_dir_all(&old.dir);
+    }
+    while q.len() >= VOL_CACHE_MAX {
+        let old = q.remove(0);
+        let _ = fs::remove_dir_all(&old.dir);
+    }
+    q.push(VolCacheEntry {
+        first,
+        sig,
+        dir,
+        path,
+    });
+}
+
+/// 退出时清掉本次进程留下的合并文件。
+pub fn clear_volume_cache() {
+    let Ok(mut q) = volume_cache().lock() else {
+        return;
+    };
+    for e in q.drain(..) {
+        let _ = fs::remove_dir_all(&e.dir);
+    }
+}
+
+/// 启动时清掉异常退出留下的旧目录（超过 24 小时）。
+pub fn clean_volume_cache() {
+    let root = volume_cache_root();
+    let Ok(rd) = fs::read_dir(&root) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    for e in rd.flatten() {
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .map(|d| d.as_secs() > 24 * 3600)
+            .unwrap_or(false);
+        if old {
+            let _ = fs::remove_dir_all(e.path());
+        }
+    }
 }
 
 pub fn unique_path(p: PathBuf) -> PathBuf {    if !p.exists() {
@@ -1518,6 +1619,34 @@ mod entry_tests {
         fs::write(&lzh, &buf).unwrap();
         assert!(matches!(sniff(&lzh).unwrap().container, Container::Native));
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 分卷合并结果要缓存：预览翻页、双击、解压都复用，卷变了才重拼。
+    #[test]
+    fn volume_join_reuses_cached_merge() {
+        let root = std::env::temp_dir().join(format!("mio-vol-cache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let first = root.join("vol.7z.001");
+        fs::write(&first, b"AAA").unwrap();
+        fs::write(root.join("vol.7z.002"), b"BBB").unwrap();
+
+        let j1 = join_volumes(&first, None).unwrap().unwrap();
+        let p1 = j1.path().to_path_buf();
+        assert_eq!(fs::read(&p1).unwrap(), b"AAABBB");
+        drop(j1);
+
+        // 第二次命中缓存：路径不变，文件还在
+        let j2 = join_volumes(&first, None).unwrap().unwrap();
+        assert_eq!(p1, j2.path());
+        drop(j2);
+
+        // 改动第二卷：大小变了，必须重拼
+        fs::write(root.join("vol.7z.002"), b"CCCC").unwrap();
+        let j3 = join_volumes(&first, None).unwrap().unwrap();
+        assert_ne!(p1, j3.path());
+        assert_eq!(fs::read(j3.path()).unwrap(), b"AAACCCC");
         let _ = fs::remove_dir_all(&root);
     }
 
