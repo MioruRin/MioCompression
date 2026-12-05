@@ -25,7 +25,7 @@
   - 按魔数识别（ISO9660 / UDF、`MSCF`、LHA 方法名），扩展名被改也能认
   - 目录预览走 `7z.dll` 列条目，整包解压复用原生引擎的 `IArchiveExtractCallback`
   - 预览窗口的「解出选中项」同样可用，按包内路径落盘
-- 系统集成支持 ISO / CAB / LZH：右键菜单与可选文件关联都能识别，图标随注册生成
+- 系统集成支持 ISO / CAB / LZH / CPIO / DEB / RPM / WIM：右键菜单与可选文件关联都能识别，图标随注册生成
 - CPIO / DEB / RPM / WIM 解压
   - 按魔数识别（newc / odc / 二进制 CPIO、ar + `debian-binary`、RPM、`MSWIM`），支持目录预览与整包解压
   - 与 ISO / CAB / LZH 共用同一条原生解压路径，支持整包与「解出选中项」

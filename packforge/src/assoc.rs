@@ -42,6 +42,10 @@ pub const KINDS: &[Kind] = &[
     Kind { ext: "iso", desc: "光盘映像" },
     Kind { ext: "cab", desc: "CAB 压缩文件" },
     Kind { ext: "lzh", desc: "LZH 压缩文件" },
+    Kind { ext: "cpio", desc: "CPIO 归档" },
+    Kind { ext: "deb", desc: "Debian 安装包" },
+    Kind { ext: "rpm", desc: "RPM 安装包" },
+    Kind { ext: "wim", desc: "WIM 映像" },
 ];
 
 pub fn progid(ext: &str) -> String {
