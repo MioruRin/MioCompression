@@ -43,8 +43,8 @@ fn main() {
          1 ICON \"{}\"\n\
          \n\
          1 VERSIONINFO\n\
-         FILEVERSION 0,1,0,0\n\
-         PRODUCTVERSION 0,1,0,0\n\
+         FILEVERSION 0,1,1,0\n\
+         PRODUCTVERSION 0,1,1,0\n\
          FILEOS 0x40004\n\
          FILETYPE 0x1\n\
          BEGIN\n\
@@ -54,8 +54,8 @@ fn main() {
          \x20   BEGIN\n\
          \x20     VALUE \"FileDescription\", \"MioCompression 压缩工坊\"\n\
          \x20     VALUE \"ProductName\", \"MioCompression\"\n\
-         \x20     VALUE \"FileVersion\", \"0.1.0.0\"\n\
-         \x20     VALUE \"ProductVersion\", \"0.1.0.0\"\n\
+         \x20     VALUE \"FileVersion\", \"0.1.1.0\"\n\
+         \x20     VALUE \"ProductVersion\", \"0.1.1.0\"\n\
          \x20     VALUE \"OriginalFilename\", \"MioCompression.exe\"\n\
          \x20   END\n\
          \x20 END\n\

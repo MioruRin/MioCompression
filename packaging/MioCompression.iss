@@ -3,7 +3,7 @@
 ; 默认按用户安装到 %LOCALAPPDATA%\Programs，不需要管理员权限。
 
 #define AppName "MioCompression"
-#define AppVersion "0.1.0"
+#define AppVersion "0.1.1"
 #define ProjectRoot ".."
 #define AppExe ProjectRoot + "\packforge\target\release\MioCompression.exe"
 
