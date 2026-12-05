@@ -81,6 +81,15 @@ pub const IID_ICRYPTOGETTEXTPASSWORD: Guid = Guid {
     d4: [0, 0, 0, 0x05, 0, 0x10, 0, 0],
 };
 
+/// {23170F69-40C1-278A-0000-000500110000}
+/// 创建加密包时 7-Zip 会通过它询问「有没有密码」。
+pub const IID_ICRYPTOGETTEXTPASSWORD2: Guid = Guid {
+    d1: 0x2317_0F69,
+    d2: 0x40C1,
+    d3: 0x278A,
+    d4: [0, 0, 0, 0x05, 0, 0x11, 0, 0],
+};
+
 /// 7z 格式处理器的类 ID。创建归档时不需要遍历格式表，直接用它。
 /// {23170F69-40C1-278A-1000-000110070000}
 pub const CLSID_7Z: Guid = Guid {

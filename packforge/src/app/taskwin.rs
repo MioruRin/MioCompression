@@ -275,11 +275,11 @@ const FORMATS: [(Format, &str, &str); 5] = [
     (Format::Raw, "单文件流", "无目录 · 只支持单个文件"),
 ];
 
-/// 密码行是否出现。解压总有；压缩只有 ZIP 带加密——但已经输了密码又切到别的格式时
-/// 行不能凭空消失，否则「密码只对 ZIP 生效」这句提示就无处可指。
+/// 密码行是否出现。解压总有；压缩只有 ZIP / 7z 带加密——但已经输了密码又切到别的
+/// 格式时行不能凭空消失，否则「密码只对 ZIP / 7z 生效」这句提示就无处可指。
 fn show_pw(app: &App) -> bool {
     app.ui.page == Page::Extract
-        || app.opt.format == Format::Zip
+        || matches!(app.opt.format, Format::Zip | Format::SevenZ)
         || !app.pw.comp_pw.trim().is_empty()
         || !app.pw.comp_pw2.trim().is_empty()
 }
@@ -372,12 +372,10 @@ fn setup_page(app: &mut App, sk: &mut Sk, w: f32, extra: f32) {
         ("加密的归档才需要密码", p.text3)
     } else if mismatch {
         ("两次输入不一致", p.err)
-    } else if app.opt.format == Format::Zip {
+    } else if matches!(app.opt.format, Format::Zip | Format::SevenZ) {
         ("留空则不加密 · AES-256", p.text3)
-    } else if app.opt.format == Format::SevenZ {
-        ("LZMA2 · 由系统 7z.dll 编码", p.text3)
     } else if show_pw(app) {
-        ("密码只对 ZIP 生效", p.warn)
+        ("密码只对 ZIP / 7z 生效", p.warn)
     } else {
         ("", p.text3)
     };

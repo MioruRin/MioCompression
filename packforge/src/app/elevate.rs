@@ -57,6 +57,7 @@ impl App {
             algo: self.opt.algo,
             level: self.opt.level,
             block_mb: self.opt.block_mb,
+            volume_mb: self.opt.vol_mb,
             threads: self.opt.threads.max(1),
             verify: self.opt.verify,
             out_name: compress.then(|| self.out_file_name()),

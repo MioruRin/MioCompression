@@ -972,9 +972,58 @@ pub fn create_7z(
     dst: &Path,
     level: i32,
     threads: usize,
+    password: Option<&str>,
     prog: &Progress,
 ) -> Result<u64> {
-    super::native::create_7z(inputs, dst, level, threads, prog)
+    super::native::create_7z(inputs, dst, level, threads, password, prog)
+}
+
+/// 把单文件归档按固定大小切成 `.001` / `.002` 分卷。
+///
+/// 7-Zip 的分卷就是对归档字节流的顺序切分，拼回去仍是一个完整文件；
+/// 因此可以先写单文件再切，比在编码回调里维护多卷流简单得多，产物也完全等价。
+pub fn split_volumes(
+    src: &Path,
+    first: &Path,
+    volume_bytes: u64,
+    prog: &Progress,
+) -> Result<u64> {
+    if volume_bytes == 0 {
+        return Err(anyhow::anyhow!("分卷大小必须大于 0"));
+    }
+    let size = fs::metadata(src)?.len();
+    // `first` 的目录与名字（含 `.7z`），去掉 `.001` 后作为其余卷的前缀
+    let s = first.to_string_lossy();
+    let base = s.strip_suffix(".001").unwrap_or(&s).to_string();
+    let count = ((size + volume_bytes - 1) / volume_bytes).max(1);
+    prog.set_total_floor(prog.done() + size);
+    prog.set_phase(&format!("切分 {count} 卷…"));
+
+    let mut r = BufReader::with_capacity(1 << 20, File::open(src)?);
+    let mut buf = vec![0u8; 1 << 20];
+    let mut done = 0u64;
+    for i in 0..count {
+        check(prog)?;
+        let want = (size - done).min(volume_bytes);
+        let path = PathBuf::from(format!("{base}.{:03}", i + 1));
+        let mut w = BufWriter::with_capacity(1 << 20, File::create(&path)?);
+        let mut left = want;
+        while left > 0 {
+            check(prog)?;
+            let cap = (buf.len() as u64).min(left) as usize;
+            let n = r.read(&mut buf[..cap])?;
+            if n == 0 {
+                break;
+            }
+            w.write_all(&buf[..n])?;
+            left -= n as u64;
+            done += n as u64;
+            prog.add_done(n as u64);
+        }
+        w.flush()?;
+    }
+    prog.clear_current();
+    Ok(done)
 }
 
 /// 创建 ZIP（Deflate）。

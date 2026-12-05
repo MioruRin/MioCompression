@@ -67,6 +67,8 @@ pub struct JobOptions {
     pub algo: Algo,
     pub level: i32,
     pub block_mb: u32,
+    /// 7z 分卷大小（MB）。0 = 不分卷；其它格式忽略。
+    pub volume_mb: u32,
     pub threads: usize,
     pub verify: bool,
     pub inputs: Vec<PathBuf>,
@@ -298,7 +300,14 @@ fn run_job(
                 }
                 Format::SevenZ => {
                     let name = named("7z");
-                    if let Some(dst) = ask_dst(conflicts, prog, opts.out_dir.join(&name), true)? {
+                    let split = opts.volume_mb > 0;
+                    // 分卷时落盘的是 `.001`，同名检查也按它来
+                    let probe = if split {
+                        format!("{name}.001")
+                    } else {
+                        name.clone()
+                    };
+                    if let Some(dst) = ask_dst(conflicts, prog, opts.out_dir.join(&probe), true)? {
                         // 先写临时文件再改名：编码失败或取消时不留半截包
                         let part = TempFile::beside(&dst);
                         let n = archive::create_7z(
@@ -306,17 +315,36 @@ fn run_job(
                             part.path(),
                             level,
                             opts.threads.max(1),
+                            opts.password.as_deref().filter(|s| !s.is_empty()),
                             prog,
                         )?;
-                        part.commit(&dst)?;
+                        if split {
+                            archive::split_volumes(
+                                part.path(),
+                                &dst,
+                                opts.volume_mb as u64 * 1024 * 1024,
+                                prog,
+                            )?;
+                            part.discard();
+                        } else {
+                            part.commit(&dst)?;
+                        }
                         out_bytes += n;
                         files += 1;
-                        let _ = tx.send(Event::Log(format!(
-                            "✔ 7z → {}",
-                            dst.file_name().unwrap_or_default().to_string_lossy()
-                        )));
+                        let _ = tx.send(Event::Log(if split {
+                            format!(
+                                "✔ 7z 分卷（{} MB/卷）→ {}",
+                                opts.volume_mb,
+                                dst.file_name().unwrap_or_default().to_string_lossy()
+                            )
+                        } else {
+                            format!(
+                                "✔ 7z → {}",
+                                dst.file_name().unwrap_or_default().to_string_lossy()
+                            )
+                        }));
                     } else {
-                        let _ = tx.send(Event::Log(format!("跳过同名输出：{name}")));
+                        let _ = tx.send(Event::Log(format!("跳过同名输出：{probe}")));
                     }
                 }
                 Format::Tar => {
@@ -503,6 +531,7 @@ mod name_tests {
             algo: Algo::Deflate,
             level: 3,
             block_mb: 4,
+            volume_mb: 0,
             threads: 2,
             verify: false,
             inputs: vec![input],

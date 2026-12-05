@@ -25,6 +25,7 @@ use crate::engine::progress::{Progress, RowState};
 const E_ABORT: Hresult = -2147467260; // 0x80004004
 const E_OUTOFMEMORY: Hresult = -2147024882; // 0x8007000E
 const E_INVALIDARG: Hresult = -2147024809; // 0x80070057
+const S_FALSE: Hresult = 1;
 
 type QiFn = unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> Hresult;
 type AddRefFn = unsafe extern "system" fn(*mut c_void) -> u32;
@@ -105,6 +106,133 @@ struct UpdateCb<'a> {
     vtbl: *const UpdateVtbl,
     refs: u32,
     sink: *mut Sink<'a>,
+    crypto1: *mut Crypto1Cb,
+    crypto2: *mut Crypto2Cb,
+}
+
+// ---------- ICryptoGetTextPassword / ICryptoGetTextPassword2 ----------
+//
+// 创建加密包时 7-Zip 会向更新回调要密码：v2 先问「有没有密码」，
+// v1 只取文本。两个接口的 vtable 布局不同，只能各建一个对象再在 QI 里分派。
+
+#[repr(C)]
+struct CryptoVtbl {
+    qi: QiFn,
+    add_ref: AddRefFn,
+    release: ReleaseFn,
+    get_password: unsafe extern "system" fn(*mut c_void, *mut *mut u16) -> Hresult,
+}
+
+#[repr(C)]
+struct Crypto2Vtbl {
+    qi: QiFn,
+    add_ref: AddRefFn,
+    release: ReleaseFn,
+    get_password2: unsafe extern "system" fn(*mut c_void, *mut i32, *mut *mut u16) -> Hresult,
+}
+
+#[repr(C)]
+struct Crypto1Cb {
+    vtbl: *const CryptoVtbl,
+    refs: u32,
+    password: String,
+}
+
+#[repr(C)]
+struct Crypto2Cb {
+    vtbl: *const Crypto2Vtbl,
+    refs: u32,
+    password: String,
+}
+
+static CRYPTO1_VTBL: CryptoVtbl = CryptoVtbl {
+    qi: crypto1_qi,
+    add_ref: cb_add_ref,
+    release: cb_release,
+    get_password: crypto1_get,
+};
+
+static CRYPTO2_VTBL: Crypto2Vtbl = Crypto2Vtbl {
+    qi: crypto2_qi,
+    add_ref: cb_add_ref,
+    release: cb_release,
+    get_password2: crypto2_get,
+};
+
+unsafe extern "system" fn crypto1_qi(
+    this: *mut c_void,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> Hresult {
+    if iid.is_null() || out.is_null() {
+        return E_NOINTERFACE;
+    }
+    if *iid == IID_IUNKNOWN || *iid == IID_ICRYPTOGETTEXTPASSWORD {
+        cb_add_ref(this);
+        *out = this;
+        S_OK
+    } else {
+        E_NOINTERFACE
+    }
+}
+
+unsafe extern "system" fn crypto2_qi(
+    this: *mut c_void,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> Hresult {
+    if iid.is_null() || out.is_null() {
+        return E_NOINTERFACE;
+    }
+    if *iid == IID_IUNKNOWN || *iid == IID_ICRYPTOGETTEXTPASSWORD2 {
+        cb_add_ref(this);
+        *out = this;
+        S_OK
+    } else {
+        E_NOINTERFACE
+    }
+}
+
+/// v1：空密码回 `S_FALSE`，与解压侧的约定一致。
+unsafe extern "system" fn crypto1_get(this: *mut c_void, out: *mut *mut u16) -> Hresult {
+    if out.is_null() {
+        return E_INVALIDARG;
+    }
+    *out = std::ptr::null_mut();
+    let cb = &*(this as *const Crypto1Cb);
+    if cb.password.is_empty() {
+        return S_FALSE;
+    }
+    let b = alloc_bstr(&cb.password);
+    if b.is_null() {
+        return E_OUTOFMEMORY;
+    }
+    *out = b;
+    S_OK
+}
+
+/// v2：`passwordIsDefined` 明确告诉 7-Zip 是否启用加密。
+unsafe extern "system" fn crypto2_get(
+    this: *mut c_void,
+    defined: *mut i32,
+    out: *mut *mut u16,
+) -> Hresult {
+    if defined.is_null() || out.is_null() {
+        return E_INVALIDARG;
+    }
+    *out = std::ptr::null_mut();
+    let cb = &*(this as *const Crypto2Cb);
+    if cb.password.is_empty() {
+        *defined = 0;
+        return S_OK;
+    }
+    let b = alloc_bstr(&cb.password);
+    if b.is_null() {
+        return E_OUTOFMEMORY;
+    }
+    *defined = 1;
+    *out = b;
+    S_OK
 }
 
 struct Sink<'a> {
@@ -142,10 +270,28 @@ unsafe extern "system" fn cb_qi(
     if *iid == IID_IUNKNOWN || *iid == IID_IARCHIVEUPDATECALLBACK {
         cb_add_ref(this);
         *out = this;
-        S_OK
-    } else {
-        E_NOINTERFACE
+        return S_OK;
     }
+    let cb = &*(this as *const UpdateCb);
+    if *iid == IID_ICRYPTOGETTEXTPASSWORD {
+        let c = cb.crypto1 as *mut c_void;
+        if c.is_null() {
+            return E_NOINTERFACE;
+        }
+        cb_add_ref(c);
+        *out = c;
+        return S_OK;
+    }
+    if *iid == IID_ICRYPTOGETTEXTPASSWORD2 {
+        let c = cb.crypto2 as *mut c_void;
+        if c.is_null() {
+            return E_NOINTERFACE;
+        }
+        cb_add_ref(c);
+        *out = c;
+        return S_OK;
+    }
+    E_NOINTERFACE
 }
 
 /// 所有回调对象的头部布局相同：vtbl 指针 + 引用计数。
@@ -450,11 +596,13 @@ unsafe extern "system" fn out_set_size(this: *mut c_void, size: u64) -> Hresult 
 ///
 /// `level` 会被夹到 0..=9（7-Zip 的等级区间），`threads` 通过 `mt` 属性
 /// 交给 LZMA2；属性设置失败不会中断创建，退回处理器默认参数。
+/// `password` 非空时由 7-Zip 用 AES-256 加密数据（文件名仍可见）。
 pub fn create_7z(
     inputs: &[PathBuf],
     dst: &Path,
     level: i32,
     threads: usize,
+    password: Option<&str>,
     prog: &Progress,
 ) -> Result<u64> {
     if !super::available() {
@@ -477,12 +625,15 @@ pub fn create_7z(
         OutArchiveGuard { ptr: obj, vtbl }
     };
 
-    // 属性只是锦上添花：失败就按处理器默认值走
+    // 属性只是锦上添花：失败就按处理器默认值走。
+    // 必须一次传完：7-Zip 的 SetProperties 会先重置全部方法属性，分两次调用
+    // 会把前一次的等级冲掉（表现为等级永远退回默认值）。
     unsafe {
-        let level = PropVariant::ui4(level.clamp(0, 9) as u32);
-        set_one_prop(arch.ptr, arch.vtbl, "x", level);
-        let mt = PropVariant::ui4(threads.max(1) as u32);
-        set_one_prop(arch.ptr, arch.vtbl, "mt", mt);
+        let values = [
+            PropVariant::ui4(level.clamp(0, 9) as u32),
+            PropVariant::ui4(threads.max(1) as u32),
+        ];
+        set_props(arch.ptr, arch.vtbl, &["x", "mt"], &values);
     }
 
     let out = Box::into_raw(Box::new(FileOut {
@@ -500,10 +651,22 @@ pub fn create_7z(
         failed: None,
         aborted: false,
     };
+    let crypto1 = Crypto1Cb {
+        vtbl: &CRYPTO1_VTBL,
+        refs: 1,
+        password: password.unwrap_or("").to_string(),
+    };
+    let crypto2 = Crypto2Cb {
+        vtbl: &CRYPTO2_VTBL,
+        refs: 1,
+        password: password.unwrap_or("").to_string(),
+    };
     let cb = UpdateCb {
         vtbl: &UPDATE_VTBL,
         refs: 1,
         sink: &mut sink as *mut Sink,
+        crypto1: &crypto1 as *const Crypto1Cb as *mut Crypto1Cb,
+        crypto2: &crypto2 as *const Crypto2Cb as *mut Crypto2Cb,
     };
     let cb_ptr = &cb as *const UpdateCb as *mut c_void;
 
@@ -527,15 +690,29 @@ pub fn create_7z(
     Ok(len)
 }
 
-unsafe fn set_one_prop(arch: *mut c_void, vtbl: *const OutArchiveVtbl, name: &str, value: PropVariant) {
+unsafe fn set_props(
+    arch: *mut c_void,
+    vtbl: *const OutArchiveVtbl,
+    names: &[&str],
+    values: &[PropVariant],
+) {
     let mut p: *mut c_void = std::ptr::null_mut();
-    if ((*vtbl).qi)(arch, &IID_ISETPROPERTIES, &mut p) != S_OK || p.is_null() {
+    let qi = ((*vtbl).qi)(arch, &IID_ISETPROPERTIES, &mut p);
+    if qi != S_OK || p.is_null() {
         return;
     }
     let spv = (*(p as *const SetProps)).vtbl;
-    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
-    let names = [wide.as_ptr()];
-    let _ = ((*spv).set_properties)(p, names.as_ptr(), &value, 1);
+    let wide: Vec<Vec<u16>> = names
+        .iter()
+        .map(|n| n.encode_utf16().chain([0]).collect())
+        .collect();
+    let ptrs: Vec<*const u16> = wide.iter().map(|w| w.as_ptr()).collect();
+    let _ = ((*spv).set_properties)(
+        p,
+        ptrs.as_ptr(),
+        values.as_ptr(),
+        values.len().min(ptrs.len()) as u32,
+    );
     ((*spv).release)(p);
 }
 
@@ -644,7 +821,7 @@ mod tests {
 
         let out = dir.join("out.7z");
         let prog = Progress::new();
-        create_7z(&[root.clone()], &out, 5, 2, &prog).unwrap();
+        create_7z(&[root.clone()], &out, 5, 2, None, &prog).unwrap();
         assert!(out.is_file());
 
         let items = crate::engine::native::list(&out).unwrap();
@@ -668,7 +845,7 @@ mod tests {
         let src = dir.join("one.txt");
         fs::write(&src, vec![b'z'; 100_000]).unwrap();
         let out = dir.join("one.7z");
-        create_7z(&[src], &out, 9, 2, &Progress::new()).unwrap();
+        create_7z(&[src], &out, 9, 2, None, &Progress::new()).unwrap();
         let r = std::process::Command::new(exe)
             .arg("t")
             .arg(&out)
@@ -677,6 +854,92 @@ mod tests {
         assert!(
             r.status.success(),
             "7z t 失败：{}",
+            String::from_utf8_lossy(&r.stdout)
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 加密包：文件名仍然可见，数据必须凭密码才能校验通过。
+    #[test]
+    fn encrypted_archive_needs_password() {
+        let exe = Path::new("C:\\Program Files\\7-Zip\\7z.exe");
+        if !crate::engine::native::available() || !exe.is_file() {
+            eprintln!("跳过：缺少 7z.dll 或 7z.exe");
+            return;
+        }
+        let dir = temp("encrypted");
+        let src = dir.join("secret.txt");
+        fs::write(&src, vec![b's'; 200_000]).unwrap();
+        let out = dir.join("secret.7z");
+        create_7z(&[src], &out, 5, 2, Some("pw-7z"), &Progress::new()).unwrap();
+
+        // 只加密数据：条目名不加密，列表仍能看到
+        let items = crate::engine::native::list(&out).unwrap();
+        assert!(items.iter().any(|e| e.path.ends_with("secret.txt")));
+
+        let good = std::process::Command::new(exe)
+            .arg("t")
+            .arg("-ppw-7z")
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(
+            good.status.success(),
+            "正确密码校验失败：{}",
+            String::from_utf8_lossy(&good.stdout)
+        );
+        let bad = std::process::Command::new(exe)
+            .arg("t")
+            .arg("-pwrong")
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(!bad.status.success(), "错误密码不该通过校验");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 分卷：拼回去等于单文件，7-Zip 也能直接从 `.001` 打开。
+    #[test]
+    fn split_volumes_roundtrip() {
+        let exe = Path::new("C:\\Program Files\\7-Zip\\7z.exe");
+        if !crate::engine::native::available() || !exe.is_file() {
+            eprintln!("跳过：缺少 7z.dll 或 7z.exe");
+            return;
+        }
+        let dir = temp("volumes");
+        let src = dir.join("big.bin");
+        fs::write(&src, vec![9u8; 300_000]).unwrap();
+        let single = dir.join("vol.7z");
+        // 等级 0 = 仅存储，保证包体大于分卷阈值，能真正切出多卷
+        create_7z(&[src], &single, 0, 2, None, &Progress::new()).unwrap();
+
+        let first = dir.join("vol.7z.001");
+        let size = fs::metadata(&single).unwrap().len();
+        crate::engine::archive::split_volumes(
+            &single,
+            &first,
+            64 * 1024,
+            &Progress::new(),
+        )
+        .unwrap();
+        assert!(first.is_file());
+        assert!(dir.join("vol.7z.002").is_file(), "没有切出第二卷");
+        let total: u64 = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with("vol.7z."))
+            .map(|e| e.metadata().unwrap().len())
+            .sum();
+        assert_eq!(total, size, "分卷总大小与单文件不一致");
+
+        let r = std::process::Command::new(exe)
+            .arg("t")
+            .arg(&first)
+            .output()
+            .unwrap();
+        assert!(
+            r.status.success(),
+            "7z t .001 失败：{}",
             String::from_utf8_lossy(&r.stdout)
         );
         let _ = fs::remove_dir_all(&dir);

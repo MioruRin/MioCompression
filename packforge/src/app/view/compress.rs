@@ -38,7 +38,7 @@ pub(super) fn compress(app: &mut App, sk: &mut Sk) -> f32 {
     let fmt_desc = match app.opt.format {
         Format::Csa => "自研容器 · 分块并行 · 可选校验",
         Format::Zip => "通用兼容 · 多线程压缩 · 可设 AES-256 密码",
-        Format::SevenZ => "7-Zip 原生格式 · 官方 LZMA2 引擎",
+        Format::SevenZ => "7-Zip 原生格式 · 官方 LZMA2 · 可设 AES-256 密码",
         Format::Tar => "仅打包不压缩 · 适合再交给别的工具",
         Format::Raw => "无目录 · 单文件压缩流",
     };
@@ -46,8 +46,8 @@ pub(super) fn compress(app: &mut App, sk: &mut Sk) -> f32 {
     seg_card(app, sk, y + 12.0);
     y += 12.0 + 52.0 + 24.0;
 
-    // ---- 压缩密码：只有 ZIP 带标准加密，紧跟着输出格式出现，别的格式不出这张卡 ----
-    if app.opt.format == Format::Zip {
+    // ---- 压缩密码：ZIP 与 7z 都带标准 AES-256 加密，别的格式不出这张卡 ----
+    if matches!(app.opt.format, Format::Zip | Format::SevenZ) {
         pw_pane(app, sk, y);
         y += 80.0 + 24.0;
     }
@@ -615,32 +615,66 @@ pub(super) fn param_pane(app: &mut App, sk: &mut Sk, y: f32) {
     }
     sk.text(vx, th_cy, Align2::RIGHT_CENTER, app.opt.threads.to_string(), theme::mono(11.0), p.accent);
 
-    // 分块（「自动」留在这一行右端：线程那行的拉杆就能一直拉到标准右边距）
-    let bl_cy = y + 118.0;
-    sk.text(lx, bl_cy, Align2::LEFT_CENTER, "分块", theme::ui(12.0), p.text2);
-    let sel = match app.opt.block_mb {
-        1 => 0,
-        2 => 1,
-        4 => 2,
-        8 => 3,
-        _ => 4,
-    };
-    if let Some(i) = sk.seg(tx, bl_cy - 14.0, &["1M", "2M", "4M", "8M", "16M"], sel, 34.0, "blk") {
-        app.opt.block_mb = [1, 2, 4, 8, 16][i];
-    }
-    // 「自动」挪到这一行右端：线程那行的拉杆就能一直拉到标准右边距
-    let auto = sk.rect(vx - 46.0, bl_cy - 12.0, 46.0, 24.0);
-    if sk.button(auto, "自动", None, Btn::Card).clicked() {
-        app.opt.threads = crate::engine::sys::recommended_threads().min(app.sys.hw.logical.max(1));
+    // 7z 没有「分块」概念，这一行换成它的分卷大小；其余格式仍是 .csa 分块
+    let row_cy = y + 118.0;
+    if sevenz {
+        sk.text(lx, row_cy, Align2::LEFT_CENTER, "分卷", theme::ui(12.0), p.text2);
+        let sel = match app.opt.vol_mb {
+            0 => 0,
+            10 => 1,
+            50 => 2,
+            100 => 3,
+            _ => 4,
+        };
+        if let Some(i) = sk.seg(
+            tx,
+            row_cy - 14.0,
+            &["关", "10M", "50M", "100M", "500M"],
+            sel,
+            34.0,
+            "vol",
+        ) {
+            app.opt.vol_mb = [0, 10, 50, 100, 500][i];
+        }
+    } else {
+        sk.text(lx, row_cy, Align2::LEFT_CENTER, "分块", theme::ui(12.0), p.text2);
+        let sel = match app.opt.block_mb {
+            1 => 0,
+            2 => 1,
+            4 => 2,
+            8 => 3,
+            _ => 4,
+        };
+        if let Some(i) = sk.seg(
+            tx,
+            row_cy - 14.0,
+            &["1M", "2M", "4M", "8M", "16M"],
+            sel,
+            34.0,
+            "blk",
+        ) {
+            app.opt.block_mb = [1, 2, 4, 8, 16][i];
+        }
+        // 「自动」挪到这一行右端：线程那行的拉杆就能一直拉到标准右边距
+        let auto = sk.rect(vx - 46.0, row_cy - 12.0, 46.0, 24.0);
+        if sk.button(auto, "自动", None, Btn::Card).clicked() {
+            app.opt.threads =
+                crate::engine::sys::recommended_threads().min(app.sys.hw.logical.max(1));
+        }
     }
 
     // 校验独立一行：分块那行本来就挤，BLAKE3 挪下来才和上面的分块块对齐
     let vf_cy = y + 154.0;
     sk.text(lx, vf_cy, Align2::LEFT_CENTER, "校验", theme::ui(12.0), p.text2);
-    if sk.switch(tx, vf_cy, app.opt.verify).clicked() {
-        app.opt.verify = !app.opt.verify;
+    if sevenz {
+        // 7z 的 CRC32 由官方编码器顺带写入，没有可关的开关
+        sk.text(tx, vf_cy, Align2::LEFT_CENTER, "CRC32 · 由 7z.dll 写入", theme::ui(11.5), p.text3);
+    } else {
+        if sk.switch(tx, vf_cy, app.opt.verify).clicked() {
+            app.opt.verify = !app.opt.verify;
+        }
+        sk.text(tx + 40.0, vf_cy, Align2::LEFT_CENTER, "BLAKE3", theme::ui(11.5), p.text2);
     }
-    sk.text(tx + 40.0, vf_cy, Align2::LEFT_CENTER, "BLAKE3", theme::ui(11.5), p.text2);
 }
 
 pub(super) fn out_pane(app: &mut App, sk: &mut Sk, y: f32) {

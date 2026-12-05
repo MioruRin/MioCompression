@@ -39,6 +39,8 @@ pub struct JobSpec {
     pub algo: super::algo::Algo,
     pub level: i32,
     pub block_mb: u32,
+    /// 7z 分卷大小（MB），0 = 不分卷
+    pub volume_mb: u32,
     pub threads: usize,
     pub verify: bool,
     /// 输出文件名（整名、已带扩展名）。`None` = 引擎按输入推导（命令行 / 自检）
@@ -57,6 +59,7 @@ impl Default for JobSpec {
             algo: super::algo::Algo::Zstd,
             level: 0,
             block_mb: 4,
+            volume_mb: 0,
             threads: super::sys::recommended_threads().max(1),
             verify: true,
             out_name: None,
@@ -90,6 +93,7 @@ impl JobSpec {
         line("algo", &self.algo.id().to_string());
         line("lvl", &self.level.to_string());
         line("blk", &self.block_mb.to_string());
+        line("vol", &self.volume_mb.to_string());
         line("thr", &self.threads.to_string());
         line("vrf", if self.verify { "1" } else { "0" });
         if let Some(n) = &self.out_name {
@@ -146,6 +150,11 @@ impl JobSpec {
                 Some(("blk", v)) => {
                     if let Ok(n) = v.parse::<u32>() {
                         spec.block_mb = n;
+                    }
+                }
+                Some(("vol", v)) => {
+                    if let Ok(n) = v.parse::<u32>() {
+                        spec.volume_mb = n;
                     }
                 }
                 Some(("thr", v)) => {
@@ -494,6 +503,7 @@ fn opts_of(spec: &JobSpec) -> super::JobOptions {
         algo: spec.algo,
         level: spec.level,
         block_mb: spec.block_mb,
+        volume_mb: spec.volume_mb,
         threads: spec.threads.max(1),
         verify: spec.verify,
         inputs: spec.inputs.clone(),
@@ -527,6 +537,7 @@ mod spec_tests {
             algo: Algo::Brotli,
             level: 7,
             block_mb: 8,
+            volume_mb: 50,
             threads: 6,
             verify: false,
             out_name: Some("测试 备份.zip".into()),
@@ -543,6 +554,7 @@ mod spec_tests {
         assert!(matches!(got.format, Format::Zip));
         assert_eq!(got.algo.id(), Algo::Brotli.id());
         assert_eq!((got.level, got.block_mb, got.threads), (7, 8, 6));
+        assert_eq!(got.volume_mb, 50);
         assert!(!got.verify);
         assert_eq!(got.out_name.as_deref(), Some("测试 备份.zip"));
         assert_eq!(got.inputs.len(), 2);

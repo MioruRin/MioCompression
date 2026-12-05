@@ -107,6 +107,8 @@ pub(crate) struct Opt {
     pub algo: Algo,
     pub level: i32,
     pub block_mb: u32,
+    /// 7z 分卷大小（MB）；0 = 不分卷
+    pub vol_mb: u32,
     pub threads: usize,
     pub verify: bool,
     pub same_dir: bool,
@@ -403,6 +405,11 @@ impl App {
                 } else {
                     4
                 },
+                vol_mb: if matches!(prefs.vol_mb, 0 | 10 | 50 | 100 | 500) {
+                    prefs.vol_mb
+                } else {
+                    0
+                },
                 threads,
                 verify: prefs.verify,
                 same_dir: prefs.same_dir,
@@ -583,9 +590,11 @@ impl App {
         if self.ui.page == Page::Compress {
             let pw = self.pw.comp_pw.trim();
             let pw2 = self.pw.comp_pw2.trim();
-            // 压缩侧只有 ZIP 带标准加密：别的格式收了密码却做不出加密包，等于骗人
-            if (!pw.is_empty() || !pw2.is_empty()) && self.opt.format != Format::Zip {
-                return Some("密码只对 ZIP 生效：把输出格式换回 ZIP，或清空密码");
+            // 压缩侧只有 ZIP / 7z 带标准加密：别的格式收了密码却做不出加密包，等于骗人
+            if (!pw.is_empty() || !pw2.is_empty())
+                && !matches!(self.opt.format, Format::Zip | Format::SevenZ)
+            {
+                return Some("密码只对 ZIP / 7z 生效：把输出格式换回 ZIP 或 7z，或清空密码");
             }
             if !pw.is_empty() && pw != pw2 {
                 return Some("两次输入的密码不一致");
@@ -619,6 +628,7 @@ impl App {
             algo: algo_code(self.opt.algo).to_string(),
             level: self.opt.level,
             block_mb: self.opt.block_mb,
+            vol_mb: self.opt.vol_mb,
             threads: self.opt.threads,
             verify: self.opt.verify,
             same_dir: self.opt.same_dir,

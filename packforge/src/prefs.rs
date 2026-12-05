@@ -32,6 +32,8 @@ pub struct Prefs {
     pub level: i32,
     /// .csa 分块大小（MB）
     pub block_mb: u32,
+    /// 7z 分卷大小（MB）；0 = 不分卷
+    pub vol_mb: u32,
     /// 并行线程；0 表示按物理核自动
     pub threads: usize,
     pub verify: bool,
@@ -69,6 +71,7 @@ impl Default for Prefs {
             algo: "zstd".into(),
             level: -1,
             block_mb: 4,
+            vol_mb: 0,
             threads: 0,
             verify: true,
             same_dir: true,
@@ -138,6 +141,7 @@ impl Prefs {
                 // 数字解析失败就保持默认，不让一行坏数据毁掉全部偏好
                 "level" => me.level = v.parse().unwrap_or(-1),
                 "block_mb" => me.block_mb = v.parse().unwrap_or(4),
+                "vol_mb" => me.vol_mb = v.parse().unwrap_or(0),
                 "threads" => me.threads = v.parse().unwrap_or(0),
                 "verify" => me.verify = on,
                 "same_dir" => me.same_dir = on,
@@ -183,6 +187,7 @@ impl Prefs {
              algo={}\n\
              level={}\n\
              block_mb={}\n\
+             vol_mb={}\n\
              threads={}\n\
              verify={}\n\
              same_dir={}\n\
@@ -204,6 +209,7 @@ impl Prefs {
             self.algo,
             self.level,
             self.block_mb,
+            self.vol_mb,
             self.threads,
             self.verify as u8,
             self.same_dir as u8,
