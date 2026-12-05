@@ -12,8 +12,46 @@ fn usage_extract() {
     eprintln!("      --skip  同名文件跳过（默认覆盖）");
 }
 
+fn help_text() -> String {
+    format!(
+        "MioCompression {}\n\
+         \n\
+         用法:\n\
+         \x20 MioCompression.exe                          打开图形界面\n\
+         \x20 MioCompression.exe <归档|文件...>           打开并预览 / 解压\n\
+         \n\
+         压缩与解压:\n\
+         \x20 --extract <归档> [-o 目录] [-p 密码] [--skip]  解压，可重复多组\n\
+         \x20 --list <归档> [-p 密码]                       列出归档内容\n\
+         \x20 --selftest                                    算法与引擎自检\n\
+         \x20 --jobtest                                     任务编排自检\n\
+         \n\
+         系统集成:\n\
+         \x20 --register [--no-icons]                       注册文件关联与右键菜单\n\
+         \x20 --unregister                                 移除全部关联与菜单\n\
+         \x20 --menu-install / --menu-uninstall            只安装 / 卸载右键菜单\n\
+         \n\
+         维护:\n\
+         \x20 --make-icons <目录>                           生成归档格式图标\n\
+         \x20 --extract-job <作业> --report <状态>          内部提权任务，不面向用户\n\
+         \x20 -h, --help                                     显示本帮助\n\
+         \x20 -V, --version                                  显示版本号\n\
+         \n\
+         退出码: 0 成功；1 运行失败或被取消；2 参数缺失\n",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
 pub fn handle() -> bool {
     let argv: Vec<String> = std::env::args().collect();
+    if argv.iter().any(|a| a == "--help" || a == "-h") {
+        print!("{}", help_text());
+        return true;
+    }
+    if argv.iter().any(|a| a == "--version" || a == "-V") {
+        println!("MioCompression {}", env!("CARGO_PKG_VERSION"));
+        return true;
+    }
     // 开关 → 是否带一个值
     let valued: &[&str] = &[
         "--make-icons", "--list", "--extract", "--extract-job", "--report", "-o", "-p",
@@ -260,5 +298,33 @@ fn human(n: u64) -> String {
         format!("{n} B")
     } else {
         format!("{v:.2} {}", U[i])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 帮助里必须能找到每个对外开关，避免加了参数忘了写文档。
+    #[test]
+    fn help_covers_all_switches() {
+        let h = help_text();
+        for f in [
+            "--extract",
+            "--list",
+            "--selftest",
+            "--jobtest",
+            "--register",
+            "--unregister",
+            "--menu-install",
+            "--menu-uninstall",
+            "--make-icons",
+            "--extract-job",
+            "--help",
+            "--version",
+        ] {
+            assert!(h.contains(f), "帮助缺少 {f}");
+        }
+        assert!(h.contains(env!("CARGO_PKG_VERSION")));
     }
 }

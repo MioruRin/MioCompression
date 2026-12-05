@@ -1,0 +1,151 @@
+# 配置与接入说明
+
+适用于 MioCompression 0.2.0。本文只描述**当前真实行为**；命令行是最稳定的接入面，`ui.cfg` 与提权作业文件属于内部实现，可能随版本调整。
+
+## 1. 配置文件
+
+界面偏好与工作状态保存在：
+
+```
+%APPDATA%\MioCompression\ui.cfg
+```
+
+- 纯文本 `key=value`，UTF-8，一行一个键；`#` 开头为注释。
+- 文件不存在、某一行写坏、读失败都只影响对应项，程序回到默认值。
+- 删除整个文件即恢复默认；旧版 `PackForge\ui.cfg` 会在首次启动时自动复制过来。
+- 密码库不写在这里，密码库是独立存储。
+
+### 1.1 键表
+
+| 键 | 默认 | 取值 / 说明 |
+| --- | --- | --- |
+| `dark` | `1` | 深色主题 |
+| `follow_dark` | `0` | 跟随系统深浅色；关闭后回到 `dark` |
+| `accent` | 空 | 6 位十六进制主题色，非法值按空处理（内置蓝） |
+| `follow_accent` | `0` | 跟随系统强调色 |
+| `nav_collapsed` | `0` | 左侧导航收起为图标栏 |
+| `open_after` | `1` | 任务完成后打开输出目录 |
+| `update_check` | `1` | 启动时检查更新；关闭后除手动点击外不联网 |
+| `format` | `csa` | 输出格式：`csa` / `zip` / `7z` / `tar` / `raw` |
+| `algo` | `zstd` | 算法：`store` / `lz4` / `snappy` / `zstd` / `brotli` / `deflate` / `bzip2` / `xz` |
+| `level` | `-1` | 压缩等级；`-1` 表示沿用算法默认等级 |
+| `block_mb` | `4` | `.csa` 分块大小（MB），其它格式忽略 |
+| `vol_mb` | `0` | 7z 分卷大小（MB），`0` = 不分卷 |
+| `head_encrypt` | `0` | 7z 头加密（`-hp`），必须有密码 |
+| `solid` | `1` | 7z 固实（`-ms`） |
+| `dict_mb` | `16` | 7z 字典大小（MB），建议取 16 / 32 / 64 / 128 / 256 |
+| `threads` | `0` | 并行线程；`0` = 按物理核自动 |
+| `verify` | `1` | `.csa` 写入 CRC32 / BLAKE3 校验 |
+| `same_dir` | `1` | 输出到源文件所在目录 |
+| `out_dir` | 空 | 自定义输出目录；空 = 默认桌面 |
+| `save_pw` | `0` | 解压成功后把密码存入常用库 |
+| `task_geom` | 空 | 任务窗口 `x,y,w,h`，内部状态 |
+| `pv_side` | `1` | 预览窗口左侧目录栏展开 |
+| `pv_panel` | `1` | 预览窗口右侧预览栏展开 |
+| `pv_view` | `grid` | 预览视图：`grid` / `list` |
+| `pv_geom` | 空 | 预览窗口 `x,y,w,h`，内部状态 |
+
+## 2. 压缩输出与参数
+
+### 2.1 格式矩阵
+
+| `format` | 扩展名 | 编码器 | 等级 | 其它参数 |
+| --- | --- | --- | --- | --- |
+| `csa` | `.csa` | 所选算法 | 按算法 | `block_mb`、`threads`、`verify` |
+| `zip` | `.zip` | 固定 Deflate | `0`–`9` | 有密码时用 AES-256；不支持分块 / 自定义线程 |
+| `7z` | `.7z` | 固定 LZMA2（官方 `7z.dll`） | `0`–`9` | `solid`、`dict_mb`、`vol_mb`、密码、`head_encrypt` |
+| `tar` | `.tar` / `.tar.<算法>` | 所选算法 | 按算法 | `store` 产出 `.tar`，其余产出 `.tar.zst` / `.tar.xz` 等 |
+| `raw` | 按算法 | 所选算法 | 按算法 | 仅支持单文件；无目录结构 |
+
+7z 细节：
+
+- 等级 `0` 为仅存储，此时字典参数会被忽略（7-Zip 的 Copy 方法不接受字典）。
+- `head_encrypt=1` 必须同时提供密码，否则启动前会被拦下。
+- 分卷产物为 `.7z.001`、`.002`…，应用内可直接打开 `.001` 预览或解压。
+
+### 2.2 算法
+
+| `algo` | 单流扩展名 | 等级范围 | 默认等级 | 说明 |
+| --- | --- | --- | --- | --- |
+| `store` | `.raw` | 0 | 0 | 仅打包 |
+| `lz4` | `.lz4` | 0 | 0 | 极速 |
+| `snappy` | `.sz` | 0 | 0 | 极速 |
+| `zstd` | `.zst` | 1–22 | 3 | 支持原生多线程 |
+| `brotli` | `.br` | 0–11 | 9 | 文本压缩率高 |
+| `deflate` | `.gz` | 0–9 | 6 | 兼容性最广 |
+| `bzip2` | `.bz2` | 1–9 | 9 | 块排序 |
+| `xz` | `.xz` | 0–9 | 6 | LZMA2，压缩最慢 |
+
+## 3. 命令行
+
+`MioCompression.exe` 不带参数时打开图形界面。完整列表可用 `--help` 查看。
+
+| 参数 | 说明 |
+| --- | --- |
+| `--extract <归档> [-o 目录] [-p 密码] [--skip]` | 解压；可重复多组。默认覆盖同名文件，`--skip` 改为跳过 |
+| `--list <归档> [-p 密码]` | 列出归档内容 |
+| `--selftest` | 算法、归档、密码库、原生引擎自检 |
+| `--jobtest` | 任务编排路径自检 |
+| `--register [--no-icons]` | 注册文件关联与右键菜单 |
+| `--unregister` | 移除全部关联与菜单 |
+| `--menu-install` / `--menu-uninstall` | 只安装 / 卸载右键菜单 |
+| `--make-icons <目录>` | 生成格式图标 |
+| `--extract-job <作业> --report <状态>` | 提权子进程内部入口，不面向用户 |
+| `-h, --help` | 帮助 |
+| `-V, --version` | 版本号 |
+
+示例：
+
+```powershell
+# 解压到指定目录，遇到同名跳过
+MioCompression.exe --extract .\game.7z.001 -o D:\Games --skip
+
+# 加密分卷 RAR
+MioCompression.exe --extract .\pack.part1.rar -p "secret"
+
+# 只看目录
+MioCompression.exe --list .\data.zip
+```
+
+退出码：`0` 成功；`1` 运行失败或被取消；`2` 参数缺失。
+
+说明：
+
+- `--extract` 与图形界面走同一条引擎路径，冲突策略在命令行下固定为「覆盖」或「跳过」，不会等待交互。
+- 密码只通过 `-p` 传入，不读环境变量，也不会写进日志。
+
+## 4. 兼容性
+
+### 4.1 能读
+
+| 类型 | 说明 |
+| --- | --- |
+| `.csa` | 自研分块容器 |
+| `.zip` | 含 WinZip AES-256 加密 |
+| `.rar` | RAR4 / RAR5，含固实、加密、`.part1.rar` / `.part01.rar` / `.r00` 分卷 |
+| `.7z` | 含 AES-256、`-hp` 头加密、`.7z.001` 分卷 |
+| `.tar` 系列 | `.tar`、`.tar.gz`、`.tar.xz`、`.tar.bz2`、`.tar.zst`、`.tar.lz4` |
+| 单流 | `.gz`、`.xz`、`.bz2`、`.zst`、`.lz4`、`.br`、`.sz` |
+| 光盘映像 | ISO9660 / UDF |
+| 其它 | CAB、LZH / LHA、CPIO、DEB、RPM、WIM / SWM / ESD |
+
+格式按魔数识别，扩展名被改也能尝试打开。ISO / CAB / LZH / CPIO / DEB / RPM / WIM 支持目录预览、整包解压和「解出选中项」；文本与图片（含 GIF、WebP）可内容预览，单条超过 24 MiB 不做内容预览。
+
+### 4.2 能写
+
+`.csa`、`.zip`（AES-256）、`.7z`（AES-256、`-hp`、分卷、固实 / 字典）、`.tar`、`.tar.gz` / `.tar.xz` / `.tar.bz2` / `.tar.zst` / `.tar.lz4`，以及 `.gz` / `.xz` / `.bz2` / `.zst` / `.lz4` / `.br` / `.sz` / `.raw` 单流。
+
+不创建 RAR、ISO、CAB、LZH、CPIO、DEB、RPM、WIM。
+
+### 4.3 运行环境
+
+- Windows 10 / 11 x64，要求 x86-64-v3（AVX2、BMI2、FMA）。
+- 必须与 `7z.dll` 同目录；安装版和便携包已内置，裸 exe 不可用。
+- ARM64 未验证；不提供 32 位版本。
+
+## 5. 接入建议
+
+1. **优先用命令行**：`--extract`、`--list`、`--version`、退出码是当前最稳定的接入面。
+2. **不要解析 `ui.cfg`**：它是界面状态，不是配置 API；字段可能随版本调整。
+3. **不要调用 `--extract-job`**：这是提权子进程的内部协议，作业文件格式不保证兼容。
+4. 需要长时间集成时，先固定 MioCompression 版本，再按 `--help` 与本文核对参数。

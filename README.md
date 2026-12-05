@@ -151,12 +151,13 @@ packforge/             主程序、压缩引擎、界面与内嵌资源
 menu/                  Windows 11 右键菜单 COM 组件
 packaging/             Inno Setup 脚本与一键打包脚本
 docs/images/           README 使用的最新界面截图与捐赠码
+docs/CONFIG.md         配置键、压缩参数、命令行与兼容性说明
 DEVELOPMENT.md         开发指南
 ```
 
 发布编译配置在 `packforge/.cargo/config.toml`，固定 `x86-64-v3`，静态链接 CRT。
 
-改代码前先看 [DEVELOPMENT.md](DEVELOPMENT.md)，模块地图、线程模型、构建打包、控件规范和踩坑记录都在里面。
+改代码前先看 [DEVELOPMENT.md](DEVELOPMENT.md)，模块地图、线程模型、构建打包、控件规范和踩坑记录都在里面；配置项与命令行接入看 [docs/CONFIG.md](docs/CONFIG.md)。
 
 ## 致谢与第三方组件
 
