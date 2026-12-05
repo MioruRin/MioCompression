@@ -73,6 +73,14 @@ pub const IID_IARCHIVEEXTRACTCALLBACK: Guid = Guid {
     d4: [0, 0, 0, 0x06, 0, 0x20, 0, 0],
 };
 
+/// {23170F69-40C1-278A-0000-000500100000}
+pub const IID_ICRYPTOGETTEXTPASSWORD: Guid = Guid {
+    d1: 0x2317_0F69,
+    d2: 0x40C1,
+    d3: 0x278A,
+    d4: [0, 0, 0, 0x05, 0, 0x10, 0, 0],
+};
+
 /// PROPVARIANT。x64 上结构体 24 字节：8 字节头 + 16 字节联合体。
 /// 只读 `vt` 与联合体前 8 字节（BSTR 指针 / 布尔 / 整数），够列目录用。
 #[repr(C)]

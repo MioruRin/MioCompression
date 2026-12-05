@@ -5,8 +5,8 @@
 //! 7z.dll 会向调用方要下一卷的文件名，我们按同目录打开即可。`unrar` 0.5.8
 //! 的高层封装把这一步直接拒绝了，所以单卷仍走原来的 Rust 路径。
 //!
-//! 目前不支持加密分卷：`ICryptoGetTextPassword` 没有实现，遇到加密归档会
-//! 失败并提示需要密码。单卷加密 RAR 继续由 `unrar` 处理，不受影响。
+//! 加密分卷通过 `ICryptoGetTextPassword` 取密码，`-p`（只加密数据）与
+//! `-hp`（连文件名一起加密）两种都支持；密码错误时返回 `Fail::NeedPassword`。
 
 use std::ffi::c_void;
 use std::fs::{self, File};
@@ -47,6 +47,7 @@ struct ExtractCb<'a> {
     vtbl: *const ExtractVtbl,
     refs: u32,
     sink: *mut Sink<'a>,
+    crypto: *mut CryptoCb,
 }
 
 type QiFn = unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> Hresult;
@@ -103,6 +104,72 @@ struct OpenCb<'a> {
     vtbl: *const OpenVtbl,
     refs: u32,
     volume: *mut VolumeCb<'a>,
+    crypto: *mut CryptoCb,
+}
+
+/// 单独的密码回调对象。`ICryptoGetTextPassword` 的 vtable 与
+/// Extract / Open 回调的布局不同（第四槽是取密码），
+/// 所以不能在原对象上直接应答 QI，只能另建一个对象返回。
+#[repr(C)]
+struct CryptoCb {
+    vtbl: *const CryptoVtbl,
+    refs: u32,
+    password: String,
+}
+
+#[repr(C)]
+struct CryptoVtbl {
+    qi: QiFn,
+    add_ref: AddRefFn,
+    release: ReleaseFn,
+    get_text_password: unsafe extern "system" fn(*mut c_void, *mut *mut u16) -> Hresult,
+}
+
+static CRYPTO_VTBL: CryptoVtbl = CryptoVtbl {
+    qi: crypto_qi,
+    add_ref: cb_add_ref,
+    release: cb_release,
+    get_text_password: crypto_get_text_password,
+};
+
+unsafe extern "system" fn crypto_qi(
+    this: *mut c_void,
+    iid: *const Guid,
+    out: *mut *mut c_void,
+) -> Hresult {
+    if iid.is_null() || out.is_null() {
+        return E_NOINTERFACE;
+    }
+    if *iid == iid_unknown() || *iid == IID_ICRYPTOGETTEXTPASSWORD {
+        cb_add_ref(this);
+        *out = this;
+        S_OK
+    } else {
+        E_NOINTERFACE
+    }
+}
+
+/// 返回 `S_OK` 并给出密码；没有密码时返回 `S_FALSE`，
+/// 7-Zip 会按空密码继续尝试。
+unsafe extern "system" fn crypto_get_text_password(
+    this: *mut c_void,
+    out: *mut *mut u16,
+) -> Hresult {
+    if out.is_null() {
+        return E_FAIL;
+    }
+    *out = std::ptr::null_mut();
+    let cb = &*(this as *const CryptoCb);
+    if cb.password.is_empty() {
+        return S_FALSE;
+    }
+    let wide: Vec<u16> = cb.password.encode_utf16().chain([0]).collect();
+    let b = windows_sys::Win32::Foundation::SysAllocString(wide.as_ptr());
+    if b.is_null() {
+        return E_OUTOFMEMORY;
+    }
+    *out = b as *mut u16;
+    S_OK
 }
 
 #[repr(C)]
@@ -193,9 +260,8 @@ pub fn extract_all(
     conflicts: &Conflicts,
     out_dest: &mut PathBuf,
 ) -> Result<Outcome> {
-    if password.map(|p| !p.trim().is_empty()).unwrap_or(false) {
-        // 加密分卷目前没有接 ICryptoGetTextPassword，提前说清楚
-        bail!("分卷归档暂不支持密码：请先用 7-Zip 或 WinRAR 解出后再处理");
+    if !super::available() {
+        bail!("缺少原生引擎 7z.dll：分卷解压需要它，请使用完整的安装版或便携包");
     }
     let dir = src.parent().unwrap_or_else(|| Path::new("."));
     let name = src
@@ -209,10 +275,17 @@ pub fn extract_all(
         name,
     };
     let volume_ptr = &volume as *const VolumeCb as *mut VolumeCb;
+    let crypto = CryptoCb {
+        vtbl: &CRYPTO_VTBL,
+        refs: 1,
+        password: password.unwrap_or("").to_string(),
+    };
+    let crypto_ptr = &crypto as *const CryptoCb as *mut CryptoCb;
     let open_cb = OpenCb {
         vtbl: &OPEN_VTBL,
         refs: 1,
         volume: volume_ptr,
+        crypto: crypto_ptr,
     };
     let open_ptr = &open_cb as *const OpenCb as *mut c_void;
 
@@ -254,6 +327,7 @@ pub fn extract_all(
             vtbl: &EXTRACT_VTBL,
             refs: 1,
             sink: &mut sink as *mut Sink,
+            crypto: crypto_ptr,
         };
         let cb_ptr = &cb as *const ExtractCb as *mut c_void;
 
@@ -316,10 +390,18 @@ unsafe extern "system" fn extract_qi(
     if *iid == iid_unknown() || *iid == IID_IARCHIVEEXTRACTCALLBACK {
         cb_add_ref(this);
         *out = this;
-        S_OK
-    } else {
-        E_NOINTERFACE
+        return S_OK;
     }
+    if *iid == IID_ICRYPTOGETTEXTPASSWORD {
+        let c = (*(this as *mut ExtractCb)).crypto;
+        if c.is_null() {
+            return E_NOINTERFACE;
+        }
+        cb_add_ref(c as *mut c_void);
+        *out = c as *mut c_void;
+        return S_OK;
+    }
+    E_NOINTERFACE
 }
 
 const fn iid_unknown() -> Guid {
@@ -552,6 +634,15 @@ unsafe extern "system" fn open_qi(
         let vol = (*(this as *mut OpenCb)).volume as *mut c_void;
         cb_add_ref(vol);
         *out = vol;
+        return S_OK;
+    }
+    if *iid == IID_ICRYPTOGETTEXTPASSWORD {
+        let c = (*(this as *mut OpenCb)).crypto;
+        if c.is_null() {
+            return E_NOINTERFACE;
+        }
+        cb_add_ref(c as *mut c_void);
+        *out = c as *mut c_void;
         return S_OK;
     }
     E_NOINTERFACE

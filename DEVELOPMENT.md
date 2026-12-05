@@ -505,5 +505,5 @@ cargo run --offline --features shot
 - 预览只解码 PNG 和 JPEG，GIF、WebP 交给系统缩略图或者显示元信息。
 - 检查更新只比版本号，不下载安装包，打开 Release 页由用户自己决定。
 - 0.2.0 引入 `7z.dll`，已接入加载、格式探测、列条目与 RAR 分卷解压；7z 创建、ISO / CAB / LZH / ZPAQ 解压、分卷读写仍在后续批次，未接入前这些格式按旧行为处理。
-- RAR 分卷解压依赖 `7z.dll` 的 `IArchiveOpenVolumeCallback`；加密分卷尚未接 `ICryptoGetTextPassword`，会提示改用 7-Zip 解出。单卷加密 RAR 仍由 `unrar` 处理。
+- RAR 分卷解压依赖 `7z.dll` 的 `IArchiveOpenVolumeCallback`，加密分卷通过 `ICryptoGetTextPassword` 取密码，`-p` 与 `-hp` 都支持；单卷加密 RAR 仍由 `unrar` 处理。
 - 不提供裸 exe：程序依赖同目录的 `7z.dll`，只拿走一个 exe 会提示缺少引擎。
