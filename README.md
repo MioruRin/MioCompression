@@ -1,171 +1,161 @@
-# MioCompression · 压缩工坊
+<div align="center">
+  <img src="docs/images/logo.png" alt="MioCompression 软件图标" width="120">
+  <h1>MioCompression · 压缩工坊</h1>
+  <p>
+    <img src="https://img.shields.io/badge/Rust-2021-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 2021">
+    <img src="https://img.shields.io/badge/egui-0.31-4B8BBE?style=flat-square" alt="egui 0.31">
+    <img src="https://img.shields.io/badge/Rayon-1.10-6C5CE7?style=flat-square" alt="Rayon 1.10">
+    <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4?style=flat-square&logo=windows&logoColor=white" alt="Windows 10 / 11 x64">
+    <img src="https://img.shields.io/badge/Inno%20Setup-7-5E5E5E?style=flat-square" alt="Inno Setup 7">
+  </p>
+</div>
 
-现代多核压缩 / 解压工具。Rust + egui 自绘界面，浅色 / 深色双主题（中性黑白灰底 + 粉色强调）。
-支持 CSA（自研分块容器）、ZIP、TAR、以及 10 种单流算法，全程 rayon 并行 + 硬件加速。
+一款面向现代 Windows 的多核压缩 / 解压工具。使用 Rust + egui 构建，自研 CSA 分块容器配合并行编码、硬件加速校验和浅色 / 深色双主题，兼顾速度、兼容性与操作体验。
 
----
+当前版本：**0.1.0**。
 
-## 目录结构
+## 开发初衷
 
-```
-.
-├── dist/                        构建产物（由 packaging/build.ps1 生成）
-│   ├── MioCompression-Setup.exe ★ 安装包（Inno Setup 7，双击安装，带卸载信息）
-│   └── MioCompression-Portable.zip 便携包（解压即用，不写注册表）
-├── packaging/                   ★ 打包：Inno Setup 脚本与一键构建
-│   ├── MioCompression.iss        安装包定义（按用户安装、快捷方式、文件关联、卸载）
-│   └── build.ps1                 构建主程序 + 菜单 DLL → 安装包 + 便携包
-├── README.md                    本文件
-├── .cargo/config.toml           ★ 分发安全编译配置（x86-64-v3 + 静态 CRT）
-│
-├── packforge/                   主程序源码
-│   ├── src/
-│   │   ├── main.rs                入口、命令行参数、图标数据
-│   │   ├── app.rs                 状态、任务编排、系统对话框排队、调试钩子
-│   │   ├── layout.rs              ★ 绝对定位绘制层（Sk 画笔 + 基础控件）
-│   │   ├── view.rs                ★ 六个页面 + 覆盖层（弹窗 / 提示 / 拖拽 / 二级菜单）
-│   │   ├── taskwin.rs             独立任务窗口（多视口）
-│   │   ├── sysdlg.rs              ★ 系统原生文件 / 文件夹对话框（rfd）
-│   │   ├── widgets.rs             图标字体映射（Ic::ch）+ 动画小工具
-│   │   ├── theme.rs               ★ 全部配色 + 内嵌字体注册（改主题只改这里）
-│   │   ├── preview.rs             ★ 归档内容预览（zip / rar / csa 只读列目录）
-│   │   ├── prefs.rs               界面偏好与工作状态持久化（%APPDATA%\MioCompression\ui.cfg）
-│   │   ├── icons.rs               文件类型 ICO 生成（含高清字形）
-│   │   ├── assoc.rs               文件关联 / 图标注册（仅 HKCU）
-│   │   ├── menu.rs                Win11 右键菜单（稀疏包）
-│   │   ├── vault.rs               常用密码库
-│   │   ├── winfx.rs               标题栏毛玻璃 / DWM
-│   │   └── engine/                压缩引擎（算法、归档、CSA、系统探测、自检）
-│   ├── res/                       构建期嵌入资源（logo.rgba、miocompression.ico、
-│   │                               MiSans-Medium.ttf、MiSans-Demibold.ttf）
-│   └── build.rs                   exe 图标 + 版本信息（rc.exe）
-│
-├── packforge-menu/              右键菜单 COM 组件源码（cdylib）
-├── assets/                      源文件：logo、图标 ICO、预览图
-├── docs/
-│   ├── icon_review.html          旧自绘字形审查页（已废弃，仅存档）
-│   └── screenshots/              开发过程截图归档
-├── menu/                        右键菜单 DLL 副本
-└── tools/                       开发辅助脚本与测试样本
-```
+市面上缺少一款能够同时做好**自带密码管理、高级算法与格式支持、现代美观界面**的解压缩软件。MioCompression 希望把这三件事放进同一个连贯、易用的工具中，而不是让用户在功能、性能与体验之间取舍。
 
----
+## 下一步目标：开放、统一、可持续扩展
 
-## 给最终用户
+以下是后续的演进方向，**不是当前版本已经完成的算法插件功能**：
 
-### 两种用法
+- **统一行为和接口**：收敛不同算法的参数、任务、进度、错误与校验行为，让新增算法遵循同一套调用约定。
+- **补齐配置文档**：提供清晰的算法配置、接口接入与兼容性说明，降低用户和第三方开发者的接入成本。
+- **开放算法导入**：让用户可以通过配置文件与开放接口自行导入、配置和更新算法，不必等待主程序逐个内置。
+- **追求长期兼容**：以稳定接口、可版本化配置和持续扩展为设计目标，尽量避免算法生态变化让软件过时。
 
-**便携包**：解压 `MioCompression-Portable.zip` 到任意位置（`MioCompression.exe` + 右键菜单 DLL），
-双击主程序即用。logo、图标、字体全部内嵌，**不向所在目录释放任何文件**。
-需要落盘的数据只有两类：界面偏好（`ui.cfg`）和密码库（`vault.dat`），都写在 `%APPDATA%\MioCompression`。
+## 功能特性
 
-**安装版**：双击 `dist\MioCompression-Setup.exe`，走 Windows 标准安装向导（简体中文 / English），
-默认位置 `%LOCALAPPDATA%\Programs\MioCompression`，也可以改到别的目录，全程不需要管理员权限。
-可选「关联压缩格式」（仅写 HKCU，加入「打开方式」并替换图标）和桌面快捷方式；
-安装完成立即能在「设置 → 应用」里找到并卸载，卸载时会自动撤销文件关联与右键菜单。
+- **多核并行压缩**：CSA 将输入切分为独立块，通过 rayon 并行编码；Zstd 还可使用原生多线程后端。
+- **8 种算法**：LZ4、Snappy、Zstd、Brotli、Deflate、Bzip2、XZ / LZMA2、Store，可调整等级、线程、分块大小与 BLAKE3 校验。
+- **17 种压缩输出**：`.csa`、`.zip`、`.tar`、多种 `.tar.*` 组合，以及 `.zst`、`.gz`、`.xz`、`.bz2`、`.lz4`、`.br`、`.sz` 单文件流。
+- **广泛的解压支持**：CSA、ZIP、RAR4 / RAR5、7z、TAR 及常见压缩流；按文件魔数识别格式，扩展名被改动也可尝试解压。
+- **加密归档**：支持创建 WinZip AES-256 加密 ZIP，以及解密受支持的加密 ZIP、RAR、7z。
+- **安全解压与冲突处理**：检查归档内路径，遇到同名文件时可覆盖、跳过或取消，并可对剩余冲突应用同一选择。
+- **归档预览与任务窗口**：解压前查看内容；独立任务窗口展示进度、速度和逐文件状态，支持需要权限的输出目录通过 UAC 提权。
+- **常用密码库**：保存、填入和管理常用密码。注意：密码库采用混淆而非真正的加密，共用电脑上请勿保存敏感密码。
+- **现代界面**：浅色 / 深色主题、自定义强调色、跟随系统外观、拖放添加、可编辑路径、自定义输出文件名和偏好持久化。
+- **Windows 集成**：文件关联、格式图标，以及 Windows 11 新版资源管理器右键菜单。
+- **命令行与自检**：支持列目录、命令行解压、算法往返自检和任务编排测试。
 
-### 界面行为
-- **状态持久化**：主题、导航收起、输出格式、算法、等级、分块大小、线程数、校验开关、
-  输出目录、「完成后打开所在目录」、解压时保存密码等 13 项，都会写到
-  `%APPDATA%\MioCompression\ui.cfg`（纯文本 `key=value`），下次启动原样恢复。
-  改设置后 0.6 秒节流落盘，关窗时 `on_exit` 再强制落盘一次；写盘用「临时文件 + rename」，
-  中途崩溃不会留下半截配置。删掉该文件即恢复默认。
-- **打开压缩文件先预览**：解压页选好归档后会显示「内容预览」卡片，zip / rar 只读列出内部文件
-  （名称 + 大小，最多 400 项），CSA 显示算法/分块数/分块大小/原始大小/校验值，其它格式给出格式说明；
-  **不会**先把文件解压出来。
-- **完成后打开所在目录**：压缩页 / 解压页的输出位置卡片各有一个勾选框，任务成功后自动用
-  资源管理器打开输出目录（状态随偏好持久化）。
-- **同名冲突当场问**：压缩输出已存在、解压遇到同名文件都会暂停任务并弹窗，
-  可选「覆盖 / 跳过 / 取消」，勾选「剩余同名文件按同样方式处理」后本次任务不再重复打断。
-- **选择目录不弹系统对话框**：所有「解压到… / 压缩到… / 添加文件」都用应用内的自绘选择器。
-  主窗口是无边框 + 透明 + DWM 亚克力，系统对话框作为另一个顶层窗口压上来会让 Win11 合成错乱
-  （边框、圆角、阴影花掉，关掉后还可能留白边），所以全程只有一个窗口。
-- **字体**：MiSans 由 `include_bytes!` 编译期内嵌（正文 Medium、标题 Demibold），
-  不读 `%WINDIR%\Fonts`、不随包外带字体文件，换机器也不会掉字或变字形。
-  代价是单文件体积变大：主程序约 25 MB，安装包（LZMA2 压缩）约 14 MB，其中字体占约 15 MB。
+## 最新截图
 
-### 目标环境
-- 系统：Windows 11
-- 硬件：Intel 11 代及以后 / AMD 同期及以后（x86-64-v3 基线，含 AVX2/BMI2/FMA）
-- 无需预装 VC++ 运行库（CRT 已静态链接）
-- 软件内 **「引擎与硬件」** 页实时显示每项加速是否生效；不支持的硬件自动走标量路径并标明「硬件不支持」，功能不受影响。
+### 压缩与解压
 
-### 卸载
-在「设置 → 应用 → 已安装的应用」里卸载 MioCompression（或运行安装目录下的 `unins000.exe`）。
-卸载器会先撤销右键菜单与文件关联，再删除程序文件；密码库与界面偏好保留在 `%APPDATA%\MioCompression`。
+| 深色主题 | 浅色主题 |
+| --- | --- |
+| ![深色压缩界面](docs/images/compress-dark.png) | ![浅色压缩界面](docs/images/compress-light.png) |
 
----
+![归档预览与解压设置](docs/images/extract-dark.png)
 
-## 给开发者
+### 个性化与密码管理
 
-> 架构、模块地图、线程模型、构建打包与全部踩坑清单见 **[DEVELOPMENT.md](DEVELOPMENT.md)**（本文件的目录树停留在模块拆分之前）。
+| 外观设置 | 常用密码库 |
+| --- | --- |
+| ![外观设置](docs/images/appearance-dark.png) | ![密码库](docs/images/vault-dark.png) |
 
-### 环境
-- Rust 稳定版（rustup）、Windows SDK（提供 `rc.exe` 用于 exe 图标）
-- 字体运行时从 `%WINDIR%\Fonts` 读取，不随包分发
+### 硬件信息与系统集成
 
-### 构建
+| 引擎与硬件 | Windows 系统集成 |
+| --- | --- |
+| ![引擎与硬件](docs/images/engine-dark.png) | ![系统集成](docs/images/integration-dark.png) |
+
+## 便捷模式：无需打开完整主界面
+
+便捷模式会直接拉起独立的快捷任务窗口，**不展开完整主程序界面**，适合在资源管理器里随手处理文件：
+
+- **右键文件或文件夹**，选择「使用 MioCompression 压缩」，直接进入压缩准备与参数设置。
+- **右键受支持的压缩包**，选择「使用 MioCompression 打开（解压）」，直接设置解压位置和密码。
+- **双击已关联的压缩文件**，也可以直接拉起快捷解压任务；需先启用文件关联并将对应格式交给 MioCompression。
+- 压缩与解压都在同一个轻量任务流程中完成，可查看实时百分比、速度、剩余时间、当前文件和逐文件状态，结束后可直接打开输出文件夹。
+
+右键入口依赖完整安装版或便携压缩包中的菜单 DLL；仅使用裸 exe 时没有右键入口。
+
+| 进行中 · 实机截图 | 已完成 · 实机截图 |
+| --- | --- |
+| ![便捷模式任务进行中](docs/images/quick-task-progress.png) | ![便捷模式任务完成](docs/images/quick-task-done.png) |
+
+## 安装版、便携包与裸 exe
+
+| 分发形式 | 适用场景 | 右键菜单完整模式 |
+| --- | --- | --- |
+| **安装版 `MioCompression-Setup.exe`** | 标准安装 / 卸载、开始菜单与可选桌面快捷方式、文件关联 | **支持**，安装版包含 `menu\MioCompressionMenu.dll` 和所需清单图标 |
+| **便携压缩包 `MioCompression-Portable.zip`** | 解压即用，保留完整目录结构 | **支持**，便携压缩包同样包含菜单 DLL 和 `res` 资源，可在「更多 → 系统集成」中安装 |
+| **裸 `MioCompression.exe`** | 只需要核心压缩 / 解压功能 | **不支持**，单个 exe 不携带菜单 DLL，系统集成页会提示组件缺失 |
+
+**右键菜单完整模式依赖 `MioCompressionMenu.dll`。** 它不是仅靠自己内嵌全部组件的裸 exe 功能；请使用完整安装版或完整便携压缩包，不要只解压或复制其中的 exe。
+
+安装版默认安装到 `%LOCALAPPDATA%\Programs\MioCompression`，按当前用户安装，通常不需要管理员权限。右键菜单使用 Windows 11 稀疏包与 `IExplorerCommand`，只作用于当前用户；未签名稀疏包在部分系统上可能需要开启开发者模式。若菜单没有立即刷新，可重启资源管理器。
+
+界面偏好和密码库分别保存在 `%APPDATA%\MioCompression\ui.cfg` 与 `vault.dat`。只有主动启用文件关联或右键菜单时，才会写入相应的当前用户注册表项。
+
+## 运行环境
+
+- Windows 10 / 11 x64；Windows 11 新版右键菜单仅适用于 Windows 11。
+- 处理器需支持 **x86-64-v3** 基线（AVX2、BMI2、FMA 等）。
+- 无需另装 VC++ 运行库，发布配置使用静态 CRT。
+- 「引擎与硬件」页可查看处理器、线程、指令集及加速状态。
+
+## 已知问题与限制
+
+- **极少数窗口状态下仍有短暂旧框架残留**：Windows 11 无边框窗口在激活状态变化、弹窗勾选等局部重绘时，DWM 可能短暂合成旧系统框架，随后自行恢复；已接受的视觉瑕疵，不影响任务数据。
+- **分卷 RAR**：当前仅支持单卷 RAR4 / RAR5，不完整支持跨分卷解压。
+- **实机覆盖仍有限**：尚未对所有格式、超大文件、复杂权限与各类加密 / 固实归档组合进行完整回归，后续会持续补齐测试并修复问题。
+
+## 从源码构建
+
+### 环境要求
+
+- Rust 稳定版（MSVC 工具链）
+- Visual Studio C++ 生成工具与 Windows SDK（`rc.exe` 用于 exe 图标和版本资源）
+- 仅构建安装包时需要 [Inno Setup 7](https://jrsoftware.org/isinfo.php)
+
+### 一键构建安装版与便携包
+
 ```powershell
-# 一键打包（主程序 + 右键菜单 DLL → 安装包 + 便携包）
-powershell -ExecutionPolicy Bypass -File packaging\build.ps1
-
-# 产物
-#   dist\MioCompression-Setup.exe      Inno Setup 7 安装包
-#   dist\MioCompression-Portable.zip   便携包
+powershell -ExecutionPolicy Bypass -File .\packaging\build.ps1
 ```
 
-打包依赖 [Inno Setup 7](https://jrsoftware.org/isinfo.php)（`winget install JRSoftware.InnoSetup.7`）。
-只改代码、想快速重打包时加 `-SkipBuild` 跳过 cargo；安装包定义在 `packaging\MioCompression.iss`
-（AppId 固定，别改，否则覆盖安装会变成两个程序）。
+产物写入 `dist\`：
 
-### 编译配置说明（`packforge/.cargo/config.toml`）
-- `target-cpu=x86-64-v3`：覆盖 Win11 + 11 代以后目标机；**不要用 native**（AVX-512 在 12/13/14 代默认关闭会崩）。
-  blake3 / zstd 内部是运行时 CPUID 分发，遇到 AVX-512 机器仍会自动启用。
-- `target-feature=+crt-static`：VC++ 运行库静态链接，目标机免装 Redistributable。
+- `MioCompression-Setup.exe`
+- `MioCompression-Portable.zip`
 
-### 自检
-```bash
-MioCompression.exe --selftest   # 全算法往返 + 吞吐 + 密码库
-MioCompression.exe --jobtest    # 任务编排路径（CSA/ZIP/TAR/单流）
+已有最新构建产物时，可加 `-SkipBuild` 只重新打包。
+
+### 单独构建与测试
+
+```powershell
+cd .\packforge
+cargo build --release
+cargo test --release
+.\target\release\MioCompression.exe --selftest
+.\target\release\MioCompression.exe --jobtest
 ```
 
-### 维护约定
-- **界面分层**：只有两层，别再加第三层。
-  - `layout.rs`：绝对定位绘制层（`Sk` 画笔 + 按钮/开关/滑杆等基础控件）；
-  - `view.rs`：六个页面 + 覆盖层（弹窗 / 轻提示 / 拖拽 / 二级菜单）。
-  页面坐标写设计稿单位（`DW = 1000` 宽），`Sk` 负责横向缩放与纵向 1:1 映射。
-  **不要用 `ui.horizontal()/vertical()` 去拼版**——egui 的 `item_spacing` 和像素取整会一路累积，
-  设计稿上对齐的东西落地就歪；间距只走 4/8/12/16/24。
-- **覆盖层不能用 `egui::Area`**：Area 在首帧的 sizing pass 会把画笔置为「渐变到透明」，
-  之后 `set_opacity()` 救不回来，自己实现的淡入动画会让整层消失（截图里表现为弹窗全空）。
-  统一走 `view::overlay_ui()`（直接建 `Order::Foreground` 图层上的 Ui）。
-- **系统对话框**：文件 / 文件夹一律走 `sysdlg.rs`（`rfd` → Windows `IFileOpenDialog`），
-  不要再写应用内文件浏览器。弹窗前先把请求塞进 `App::pickq`，`run_pick()` 再起工作线程去
-  `Show()`，结果回到主线程落地。两件事缺一不可：
-  - **必须挂 owner**（`set_parent`）：不挂的话对话框不属于主窗口——不跟主窗口居中、
-    任务栏多一个条目、点一下主窗口就能把它压到后面。
-  - **必须在工作线程里跑**：`IFileDialog::Show` 是阻塞调用，放在 UI 线程上会把消息循环停住，
-    Windows 判定窗口「无响应」，DWM 于是给自绘的无边框窗口画一条**带标题栏的幽灵框**——
-    看起来就像凭空长出系统标题栏 + 四周一圈白边，对话框关掉后又自己消失。这类现象截图
-    抓 GL 画面是看不见的（`EFRAME_SCREENSHOT_TO` 只截 framebuffer），要用 GDI `CopyFromScreen`。
-  - 等待期间每 120ms 请求一次重绘，保证 DWM 合成的始终是我们自己画的画面。
-- **配色**：只在 `theme.rs::pal()` 改，其余代码一律取 `Pal` 字段；写死颜色只允许放在
-  `theme::kind`（文件类型语义色）等集中位置。
-- **图标**：全部来自 **Lucide 子集**（`res/icons.ttf`，39 个字形，13.5 KB，ISC），按字形绘制。
-  `widgets.rs::Ic::ch()` 是「语义变体 → 码位」的唯一映射表，100 多处调用点只认 `Ic` 变体，
-  换图标只改这张表。
-  - 加图标/换图标：改 `res/subset_icons.py` 的 `WANT` → `python res/subset_icons.py`
-    （缺源字体时脚本会自己从 CDN 下载；它会先摘掉 GSUB，否则 fontTools 子集化会崩）→
-    把新码位填进 `Ic::ch()`。
-  - `widgets::icon()` 内部把字号乘 0.92：Lucide 字形在 24 网格四周留约 2.5 的空隙，
-    视觉边长约字号的 0.85，乘完 `size` 才等于「看上去这么大」。
-  - 垂直居中不需要补偏移（`y_offset_factor: 0.0`）：Lucide 的 ascent 1000 / descent 0，
-    字形压在基线上，egui 按 ascent/descent 居中后正好落在文字的视觉中线上。
-  - 自绘版实现留在 `docs/backup/widgets-self-drawn.rs.bak`，仅作对照，不要再改回。
-  视觉回归钩子（配合 `--features shot`）：`MIO_THEME=dark|light`、`MIO_PAGE=compress|extract|vault|engine|integrate|about`、
-  `MIO_MODAL` / `MIO_PICKER` / `MIO_CONFLICT`（二三级弹窗）、`MIO_TOAST=err`、`MIO_DROP`、
-  `MIO_MENU`、`MIO_BUSY` / `MIO_TASK=run|fail|done`，以及 `MIO_NOANIM=1` 关动画。
-- **主题切换过渡**：`App::fade_to()` 记录起止色板，`theme::blend()` 在 0.35s 内 ease-in-out 插值，
-  `update()` 中每帧刷样式并请求重绘；新增主题入口一律走 `fade_to()`，不要直接改 `self.dark`。
-- **硬件加速**：`engine/sys.rs` 用运行时 CPUID 探测；状态页根据 `HwInfo` 显示「生效 / 硬件不支持」，
-  不支持时不启用对应路径，但绝不删除加速实现。
+右键菜单 DLL 位于独立的 `menu` crate，可执行 `cd menu; cargo build --release` 单独构建。
+
+## 源码结构
+
+```text
+packforge/             主程序、压缩引擎、界面与内嵌资源
+menu/                  Windows 11 右键菜单 COM 组件
+packaging/             Inno Setup 脚本与一键打包脚本
+docs/images/           README 使用的最新界面截图与捐赠码
+DEVELOPMENT.md         开发指南：架构、线程模型、控件规范与踩坑清单
+```
+
+发布编译配置见 `packforge/.cargo/config.toml`：固定 `x86-64-v3` 并启用静态 CRT，避免使用构建机专属的 `native` 指令集。
+
+动手改代码前请先读 **[DEVELOPMENT.md](DEVELOPMENT.md)**：里面是模块地图、线程模型、构建打包流程、控件设计规范和逐条踩坑记录。
+
+## 捐赠支持
+
+我会持续维护这个项目，继续更新功能、修复问题并优化使用体验。如果 MioCompression 对你有帮助，欢迎自愿捐赠支持；捐赠完全自愿，不影响任何功能的使用。
+
+| 微信支付 | 支付宝 |
+| :---: | :---: |
+| <img src="docs/images/donate-wechat.png" alt="微信捐赠码" width="240"> | <img src="docs/images/donate-alipay.jpg" alt="支付宝捐赠码" width="240"> |
