@@ -63,7 +63,7 @@ unrar = "0.5.8"
 
 # 预览窗口的图片解码。只开 PNG / JPEG：GIF / WebP 的依赖没进本地缓存，
 # 而且这两类在归档里本来就是「看个大概」，不值得为它多背一套解码器
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 
 # 系统集成（文件关联、右键菜单、图标刷新）：只碰 HKCU，不需要管理员
 winreg = "0.52"

@@ -37,7 +37,7 @@ pub enum Peek {
 }
 
 fn is_image(ext: &str) -> bool {
-    matches!(ext, "jpg" | "jpeg" | "png")
+    matches!(ext, "jpg" | "jpeg" | "png" | "gif" | "webp")
 }
 
 /// 视频不解码，只问系统要首帧缩略图。
@@ -403,6 +403,17 @@ mod tests {
             _ => panic!("GBK 文本没有走 Text 分支"),
         }
         let _ = std::fs::remove_file(path);
+    }
+
+    /// GIF / WebP 走内置解码；动图只取第一帧。
+    #[test]
+    fn gif_image_preview() {
+        let gif: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\
+\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
+        match decode_image(gif) {
+            Some(Peek::Image { w, h, .. }) => assert_eq!((w, h), (1, 1)),
+            _ => panic!("GIF 没有走内置解码"),
+        }
     }
 
     /// CPIO 用标准 newc 头现场合成，验证原生格式的内容预览（解到临时目录再读）。

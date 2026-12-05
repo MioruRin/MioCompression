@@ -518,7 +518,7 @@ cargo run --offline --features shot
 
 - README 里的结构图早于模块拆分，新增文件以本文为准。
 - 只支持 Windows 10/11 x64，ARM64 没验证过，`x86-64-v3` 编译目标也不适用。
-- 预览只解码 PNG 和 JPEG，GIF、WebP 交给系统缩略图或者显示元信息。
+- 预览内置解码 PNG / JPEG / GIF / WebP，动图只取第一帧；其余格式交给系统缩略图或者显示元信息。
 - 检查更新只比版本号，不下载安装包，打开 Release 页由用户自己决定。
 - 0.2.0 引入 `7z.dll`，已接入加载、格式探测、列条目、7z 创建（AES-256、`-hp` 头加密、分卷、固实 / 字典）、`.001` 分卷读取、RAR 分卷解压，以及 ISO / CAB / LZH / CPIO / DEB / RPM / WIM 的预览与整包解压。
 - RAR 分卷解压依赖 `7z.dll` 的 `IArchiveOpenVolumeCallback`，加密分卷通过 `ICryptoGetTextPassword` 取密码，`-p` 与 `-hp` 都支持；单卷加密 RAR 仍由 `unrar` 处理。
