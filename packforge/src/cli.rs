@@ -25,6 +25,7 @@ fn help_text() -> String {
          \x20 --list <归档> [-p 密码]                       列出归档内容\n\
          \x20 --selftest                                    算法与引擎自检\n\
          \x20 --jobtest                                     任务编排自检\n\
+         \x20 --algorithms                                  校验自定义算法配置\n\
          \n\
          系统集成:\n\
          \x20 --register [--no-icons]                       注册文件关联与右键菜单\n\
@@ -50,6 +51,33 @@ pub fn handle() -> bool {
     }
     if argv.iter().any(|a| a == "--version" || a == "-V") {
         println!("MioCompression {}", env!("CARGO_PKG_VERSION"));
+        return true;
+    }
+    if argv.iter().any(|a| a == "--algorithms") {
+        let set = crate::engine::custom::load();
+        if let Some(p) = crate::engine::custom::config_path() {
+            println!("配置文件：{}", p.display());
+        }
+        for a in &set.algos {
+            println!(
+                "  {:<14} {:<20} .{:<10} 等级 {}-{}  {}",
+                a.id,
+                a.label,
+                a.ext,
+                a.level_min,
+                a.level_max,
+                if a.enabled { "启用" } else { "停用" }
+            );
+        }
+        if set.algos.is_empty() && set.errors.is_empty() {
+            println!("没有自定义算法（可选创建 algorithms.cfg，格式见 docs/CONFIG.md）");
+        }
+        for e in &set.errors {
+            eprintln!("✖ {e}");
+        }
+        if !set.errors.is_empty() {
+            std::process::exit(1);
+        }
         return true;
     }
     // 开关 → 是否带一个值
@@ -139,13 +167,41 @@ pub fn handle() -> bool {
         return true;
     }
 
-    // 列出归档内容：--list <归档> [-p 密码]
+    // 列出归档内容：--list <归档> [-p 密码]。所有格式走同一条预览读取路径。
     if let Some(i) = items.iter().position(|(k, _)| k == "--list") {
         if let Some(src) = items[i].1.clone() {
             let pw = items.iter().find(|(k, _)| k == "-p").and_then(|(_, v)| v.clone());
-            if let Err(e) = crate::engine::rar::list(Path::new(&src), pw.as_deref()) {
-                eprintln!("✖ {e:#}");
-                std::process::exit(1);
+            match crate::preview::load_pw(Path::new(&src), pw.as_deref()) {
+                crate::preview::Preview::List { items, .. } => {
+                    for it in &items {
+                        println!(
+                            "{} {:>12}  {}",
+                            if it.is_dir { "d" } else { "-" },
+                            it.size,
+                            it.name
+                        );
+                    }
+                }
+                crate::preview::Preview::Info { lines, note } => {
+                    for (k, v) in lines {
+                        println!("{k}: {v}");
+                    }
+                    if !note.is_empty() {
+                        println!("{note}");
+                    }
+                }
+                crate::preview::Preview::Locked { wrong } => {
+                    if wrong {
+                        eprintln!("✖ 密码不对，无法读取目录");
+                    } else {
+                        eprintln!("✖ 目录已加密，请用 -p <密码> 提供密码");
+                    }
+                    std::process::exit(1);
+                }
+                crate::preview::Preview::Failed(e) => {
+                    eprintln!("✖ {e}");
+                    std::process::exit(1);
+                }
             }
             return true;
         }
@@ -314,6 +370,7 @@ mod tests {
             "--list",
             "--selftest",
             "--jobtest",
+            "--algorithms",
             "--register",
             "--unregister",
             "--menu-install",

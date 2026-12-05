@@ -1788,7 +1788,101 @@ mod entry_tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// 分卷合并结果要缓存：预览翻页、双击、解压都复用，卷变了才重拼。
+    /// 合成最小 DEB（ar + debian-binary + control.tar + data.tar），
+    /// 跑通识别、目录预览和整包解压，补上真实安装包之外的可重复样本。
+    #[test]
+    fn extracts_synthetic_deb_end_to_end() {
+        if !crate::engine::native::available() {
+            eprintln!("跳过：没找到 7z.dll");
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("mio-deb-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        fn tar_bytes(name: &str, data: &[u8]) -> Vec<u8> {
+            let mut out = Vec::new();
+            {
+                let mut b = tar::Builder::new(&mut out);
+                let mut h = tar::Header::new_gnu();
+                h.set_path(name).unwrap();
+                h.set_size(data.len() as u64);
+                h.set_mode(0o644);
+                h.set_mtime(0);
+                h.set_cksum();
+                b.append(&h, data).unwrap();
+                b.finish().unwrap();
+            }
+            out
+        }
+        fn ar_add(out: &mut Vec<u8>, name: &str, data: &[u8]) {
+            let hdr = format!(
+                "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
+                name,
+                "0",
+                "0",
+                "0",
+                "100644",
+                data.len()
+            );
+            assert_eq!(hdr.len(), 60, "ar 头必须是 60 字节");
+            out.extend_from_slice(hdr.as_bytes());
+            out.extend_from_slice(data);
+            if data.len() % 2 == 1 {
+                out.push(b'\n');
+            }
+        }
+
+        let control = tar_bytes("./control", b"Package: demo\nVersion: 1.0\nArchitecture: all\n");
+        let data_tar = tar_bytes("./usr/share/demo/hello.txt", b"hello deb");
+        let mut deb_bytes = b"!<arch>\n".to_vec();
+        ar_add(&mut deb_bytes, "debian-binary", b"2.0\n");
+        ar_add(&mut deb_bytes, "control.tar", &control);
+        ar_add(&mut deb_bytes, "data.tar", &data_tar);
+        let deb = root.join("demo.deb");
+        fs::write(&deb, &deb_bytes).unwrap();
+
+        match crate::preview::load(&deb) {
+            crate::preview::Preview::List { items, .. } => {
+                assert!(items.iter().any(|i| i.name.ends_with("control.tar")));
+                assert!(items.iter().any(|i| i.name.ends_with("data.tar")));
+            }
+            _ => panic!("DEB 目录读取失败"),
+        }
+
+        let out = root.join("out");
+        fs::create_dir_all(&out).unwrap();
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+        let conflicts = Conflicts::with_policy(ConflictAct::Skip);
+        let mut top = PathBuf::new();
+        let res = extract(
+            &pool,
+            &deb,
+            &out,
+            &Progress::new(),
+            None,
+            &conflicts,
+            &mut top,
+        )
+        .unwrap();
+        assert_eq!(res.files, 2, "DEB 应解出 control.tar 与 data.tar");
+        fn find(dir: &Path, name: &str) -> Option<PathBuf> {
+            for e in fs::read_dir(dir).ok()?.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if let Some(f) = find(&p, name) {
+                        return Some(f);
+                    }
+                } else if p.file_name().map(|n| n == name).unwrap_or(false) {
+                    return Some(p);
+                }
+            }
+            None
+        }
+        assert_eq!(fs::read(find(&out, "control.tar").unwrap()).unwrap(), control);
+        assert_eq!(fs::read(find(&out, "data.tar").unwrap()).unwrap(), data_tar);
+        let _ = fs::remove_dir_all(&root);
+    }
     #[test]
     fn volume_join_reuses_cached_merge() {
         let root = std::env::temp_dir().join(format!("mio-vol-cache-{}", std::process::id()));

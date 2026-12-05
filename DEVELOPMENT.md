@@ -60,7 +60,7 @@ powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 ├── menu/               右键菜单 COM 组件（cdylib，产物 MioCompressionMenu.dll）
 ├── packaging/          MioCompression.iss + build.ps1
 ├── assets/             logo 源文件与各格式 ico 源件
-├── docs/               备份源码（backup/）、截图与视觉回归脚本，不入库，见 .gitignore
+├── docs/               CONFIG.md、备份源码（backup/）、截图与视觉回归脚本，后两者不入库
 ├── .github/workflows/  CI：push / PR 时跑 cargo check + cargo test
 ├── CHANGELOG.md        变更记录
 ├── LICENSE             MIT
@@ -74,7 +74,7 @@ powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 | 文件 | 职责 |
 | --- | --- |
 | `main.rs` | 入口。先走 `cli::handle()`，命令行任务处理完即退出；否则建主窗口或快捷模式根窗口，并提供 logo 数据 |
-| `cli.rs` | 所有带参数启动、干完就退的路径：`--make-icons` / `--register` / `--unregister` / `--menu-install` / `--menu-uninstall` / `--selftest` / `--jobtest` / `--list` / `--extract` / `--extract-job` |
+| `cli.rs` | 所有带参数启动、干完就退的路径：`--make-icons` / `--register` / `--unregister` / `--menu-install` / `--menu-uninstall` / `--selftest` / `--jobtest` / `--algorithms` / `--list` / `--extract` / `--extract-job` / `--help` / `--version` |
 | `app/mod.rs` | 应用状态（`App` / `Ui` / `Files` / `Pw` / `Task` / `TaskWin` / `Sys`）、页面枚举、启动参数解析、偏好落盘、快捷键、关窗拦截 |
 | `app/view/` | 界面层，见 §3.2 |
 | `app/job.rs` | 任务生命周期：开始、轮询进度与事件、收尾、取消、同名冲突应答 |
@@ -128,6 +128,7 @@ engine/
   job.rs        任务编排：JobOptions → 工作线程 → Summary / Event
   csa.rs        .csa 分块容器（读写）
   archive.rs    标准归档识别、创建、解压，魔数优先、扩展名兜底
+  custom.rs     外部算法配置解析与校验（0.2.0 只读，不执行命令）
   zipwrite.rs   多线程 ZIP 写入
   rar.rs        RAR4 / RAR5 解压（unrar）
   sevenz.rs     7z 解压（含 AES-256）

@@ -13,6 +13,7 @@ pub mod algo;
 pub mod archive;
 pub mod conflicts;
 pub mod csa;
+pub mod custom;
 pub mod elevate;
 pub mod error;
 pub mod fsutil;

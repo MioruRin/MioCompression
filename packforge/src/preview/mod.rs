@@ -154,8 +154,17 @@ pub enum LoadMsg {
 
 /// 读一个归档的目录信息。失败不抛错——预览失败不该影响解压。
 pub fn load(path: &Path) -> Preview {
+    load_pw(path, None)
+}
+
+/// 带密码读目录；`None` 与 [`load`] 等价。
+pub fn load_pw(path: &Path, password: Option<&str>) -> Preview {
     let (tx, rx) = std::sync::mpsc::channel();
-    load_stream(path.to_path_buf(), None, tx);
+    load_stream(
+        path.to_path_buf(),
+        password.map(str::to_string),
+        tx,
+    );
     let mut items = Vec::new();
     let (mut files, mut bytes, mut more) = (0usize, 0u64, false);
     while let Ok(msg) = rx.try_recv() {

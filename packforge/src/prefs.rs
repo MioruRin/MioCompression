@@ -7,6 +7,9 @@
 use std::fs;
 use std::path::PathBuf;
 
+/// 配置格式版本。旧文件没有这一行，按 1 处理；更高版本直接回默认值。
+pub const SCHEMA_VERSION: u32 = 1;
+
 #[derive(Clone, PartialEq)]
 pub struct Prefs {
     pub dark: bool,
@@ -104,9 +107,8 @@ impl Prefs {
     }
 
     pub fn load() -> Self {
-        let mut me = Self::default();
         let Some(p) = Self::path() else {
-            return me;
+            return Self::default();
         };
         if !p.exists() {
             if let Ok(old) = std::env::var("APPDATA") {
@@ -116,9 +118,15 @@ impl Prefs {
                 }
             }
         }
-        let Ok(text) = fs::read_to_string(p) else {
-            return me;
-        };
+        match fs::read_to_string(p) {
+            Ok(text) => Self::parse_text(&text),
+            Err(_) => Self::default(),
+        }
+    }
+
+    /// 纯文本解析，单独抽出来便于测试旧版本与未来版本的行为。
+    pub fn parse_text(text: &str) -> Self {
+        let mut me = Self::default();
         for line in text.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -130,6 +138,12 @@ impl Prefs {
             let (k, v) = (k.trim(), v.trim());
             let on = matches!(v, "1" | "true" | "on");
             match k {
+                // 未来版本可能改了键的含义，看不懂就整体回默认，别猜
+                "schema_version" => {
+                    if v.parse::<u32>().unwrap_or(SCHEMA_VERSION) > SCHEMA_VERSION {
+                        return Self::default();
+                    }
+                }
                 "dark" => me.dark = on,
                 "follow_dark" => me.follow_dark = on,
                 // 只存 6 位；大小写、# 前缀、非法值都在这里洗掉
@@ -188,6 +202,7 @@ impl Prefs {
         let text = format!(
             "# MioCompression 界面偏好与工作状态\n\
              # 删掉本文件即恢复默认\n\
+             schema_version={}\n\
              dark={}\n\
              follow_dark={}\n\
              accent={}\n\
@@ -213,6 +228,7 @@ impl Prefs {
              pv_panel={}\n\
              pv_view={}\n\
              pv_geom={}\n",
+            SCHEMA_VERSION,
             self.dark as u8,
             self.follow_dark as u8,
             self.accent,
@@ -248,5 +264,34 @@ impl Prefs {
         if fs::write(&tmp, text).is_ok() {
             let _ = fs::rename(&tmp, &p);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_file_without_version_still_loads() {
+        let p = Prefs::parse_text("format=7z\nalgo=xz\nlevel=5\nhead_encrypt=1\n");
+        assert_eq!(p.format, "7z");
+        assert_eq!(p.algo, "xz");
+        assert_eq!(p.level, 5);
+        assert!(p.head_encrypt);
+    }
+
+    #[test]
+    fn version_one_is_accepted() {
+        let p = Prefs::parse_text("schema_version=1\nformat=zip\n");
+        assert_eq!(p.format, "zip");
+    }
+
+    #[test]
+    fn future_version_falls_back_to_defaults() {
+        let p = Prefs::parse_text("schema_version=99\nformat=zip\n");
+        let d = Prefs::default();
+        assert_eq!(p.format, d.format);
+        assert_eq!(p.algo, d.algo);
+        assert!(!p.head_encrypt);
     }
 }
