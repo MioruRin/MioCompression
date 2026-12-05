@@ -31,6 +31,7 @@ mod job;
 mod elevate;
 mod inputs;
 mod integrate;
+mod update;
 mod paint;
 
 // paint 里的自由函数（logo、窗口按钮、边缘拖拽）原本就和 app 同层，
@@ -281,6 +282,10 @@ pub(crate) struct Ui {
     /// 值：(是否启用, 结果通道)，Ok 为成功后的提示，Err 为失败原因
     pub assoc_job: Option<(bool, std::sync::mpsc::Receiver<Result<String, String>>)>,
 
+    /// 检查更新的状态（关于页显示）与后台线程的结果通道
+    pub update: crate::update::State,
+    pub update_rx: Option<std::sync::mpsc::Receiver<crate::update::State>>,
+
     /// 解压列表 / 快捷模式清单里右键压缩包弹的小菜单：归档路径 + 屏幕坐标
     pub q_pv: Option<(std::path::PathBuf, egui::Pos2)>,
     /// 二级弹窗入场动画起点（密码编辑 / 密码选择共用）
@@ -485,6 +490,8 @@ impl App {
                 pick_job: None,
                 menu_job: None,
                 assoc_job: None,
+                update: crate::update::State::Idle,
+                update_rx: None,
                 q_pv: None,
                 // 首帧直接是最终状态，避免启动就淡入（截图与冷启动都更稳）
                 dlg_t0: Instant::now() - std::time::Duration::from_secs(9),
@@ -998,6 +1005,7 @@ impl eframe::App for App {
         self.poll_sizes(ctx);
         self.poll_menu(ctx);
         self.poll_assoc_job(ctx);
+        self.poll_update(ctx);
         self.take_dropped(ctx);
         self.shortcuts(ctx);
         self.guard_close(ctx);

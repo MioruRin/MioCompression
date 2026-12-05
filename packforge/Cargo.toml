@@ -3,7 +3,7 @@ name = "miocompression"
 version = "0.1.0"
 edition = "2021"
 description = "MioCompression - 现代多核硬件加速压缩工具"
-authors = ["MioCompression"]
+authors = ["MioruRin"]
 
 # 包名要合法标识符（小写），成品文件名单独指定：资源管理器里看到的是 MioCompression.exe
 [[bin]]
@@ -81,6 +81,9 @@ windows-sys = { version = "0.59", features = [
     "Win32_Globalization",
     # 预览窗口：归档时间按本地时区显示（GetTimeZoneInformation）
     "Win32_System_Time",
+    # 检查更新：系统 WinHTTP（WinHttpOpen / SendRequest / ReadData）。
+    # 自带 TLS 与系统代理，比引一套 HTTP + rustls 依赖树轻得多
+    "Win32_Networking_WinHttp",
 ] }
 sevenz-rust2 = { version = "0.27.0", default-features = false, features = ["aes256", "brotli", "bzip2", "deflate", "lz4", "ppmd", "util", "zstd"] }
 

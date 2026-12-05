@@ -20,6 +20,7 @@ mod shellicon;
 mod shellthumb;
 mod sysdlg;
 mod syscolor;
+mod update;
 mod widgets;
 mod winfx;
 
