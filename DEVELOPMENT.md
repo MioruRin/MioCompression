@@ -191,7 +191,7 @@ engine/
 - 路径统一用 `\` 分隔；目录条目也要写进去（`kpidIsDir` + 文件属性里的目录位），否则空目录解压后消失。
 - `IOutStream` 由我们实现，除了 `Write` 还要支持 `Seek` 与 `SetSize`：7-Zip 会先写占位头部，编码结束后回填。
 - 等级与线程数用 `ISetProperties` 的 `x` / `mt` 传入，**必须一次调用传完**：`SetProperties` 会先重置全部方法属性，分两次调用会把前一次的等级冲掉（表现为等级永远退回默认值）。失败不影响创建。
-- 加密：更新回调的 QI 同时提供 `ICryptoGetTextPassword`（v1）与 `ICryptoGetTextPassword2`（v2），v2 的 `passwordIsDefined` 决定是否启用 AES-256。只加密数据，未做 `-hp` 头加密。
+- 加密：更新回调的 QI 同时提供 `ICryptoGetTextPassword`（v1）与 `ICryptoGetTextPassword2`（v2），v2 的 `passwordIsDefined` 决定是否启用 AES-256。头加密用 `he` 属性（等价 `-hp`），必须和 `x` / `mt` 在同一次 `SetProperties` 里传，且只在有密码时打开。
 - 分卷：7-Zip 的分卷就是归档字节流的顺序切分，所以先写单文件再按固定大小切成 `.001` / `.002`（`archive::split_volumes`），产物与官方 `-v` 等价。
 - 读取分卷：`archive::join_volumes` 把 `.001`、`.002`… 合并到临时文件，解压、预览列目录、选中项解压与双击预览都复用这条路；大分卷会先占一份临时空间，读完即删。
 
@@ -519,6 +519,6 @@ cargo run --offline --features shot
 - 只支持 Windows 10/11 x64，ARM64 没验证过，`x86-64-v3` 编译目标也不适用。
 - 预览只解码 PNG 和 JPEG，GIF、WebP 交给系统缩略图或者显示元信息。
 - 检查更新只比版本号，不下载安装包，打开 Release 页由用户自己决定。
-- 0.2.0 引入 `7z.dll`，已接入加载、格式探测、列条目、7z 创建（AES-256、分卷）、`.001` 分卷读取与 RAR 分卷解压；`-hp` 头加密、ISO / CAB / LZH / ZPAQ 解压仍在后续批次，未接入前这些格式按旧行为处理。
+- 0.2.0 引入 `7z.dll`，已接入加载、格式探测、列条目、7z 创建（AES-256、`-hp` 头加密、分卷）、`.001` 分卷读取与 RAR 分卷解压；ISO / CAB / LZH / ZPAQ 解压仍在后续批次，未接入前这些格式按旧行为处理。
 - RAR 分卷解压依赖 `7z.dll` 的 `IArchiveOpenVolumeCallback`，加密分卷通过 `ICryptoGetTextPassword` 取密码，`-p` 与 `-hp` 都支持；单卷加密 RAR 仍由 `unrar` 处理。
 - 不提供裸 exe：程序依赖同目录的 `7z.dll`，只拿走一个 exe 会提示缺少引擎。

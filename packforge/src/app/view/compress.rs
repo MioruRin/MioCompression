@@ -665,10 +665,20 @@ pub(super) fn param_pane(app: &mut App, sk: &mut Sk, y: f32) {
 
     // 校验独立一行：分块那行本来就挤，BLAKE3 挪下来才和上面的分块块对齐
     let vf_cy = y + 154.0;
-    sk.text(lx, vf_cy, Align2::LEFT_CENTER, "校验", theme::ui(12.0), p.text2);
+    let vf_label = if sevenz { "头加密" } else { "校验" };
+    sk.text(lx, vf_cy, Align2::LEFT_CENTER, vf_label, theme::ui(12.0), p.text2);
     if sevenz {
-        // 7z 的 CRC32 由官方编码器顺带写入，没有可关的开关
-        sk.text(tx, vf_cy, Align2::LEFT_CENTER, "CRC32 · 由 7z.dll 写入", theme::ui(11.5), p.text3);
+        // -hp：文件名等头信息一起加密，必须有密码才生效
+        if sk.switch(tx, vf_cy, app.opt.head_encrypt).clicked() {
+            app.opt.head_encrypt = !app.opt.head_encrypt;
+        }
+        sk.text(tx + 40.0, vf_cy, Align2::LEFT_CENTER, "加密文件名", theme::ui(11.5), p.text2);
+        let hint = if app.pw.comp_pw.trim().is_empty() {
+            "需先设置密码"
+        } else {
+            "-hp · 头信息也加密"
+        };
+        sk.text(tx + 128.0, vf_cy, Align2::LEFT_CENTER, hint, theme::ui(11.0), p.text3);
     } else {
         if sk.switch(tx, vf_cy, app.opt.verify).clicked() {
             app.opt.verify = !app.opt.verify;
@@ -768,11 +778,16 @@ pub(super) fn pw_pane(app: &mut App, sk: &mut Sk, y: f32) {
         theme::ui(11.5),
         if mismatch { p.err } else { p.text3 },
     );
+    let pw_hint = if app.opt.format == Format::SevenZ && app.opt.head_encrypt {
+        "AES-256 · 文件名也加密"
+    } else {
+        "留空则不加密 · AES-256"
+    };
     sk.text(
         DW - 18.0,
         y + 21.0,
         Align2::RIGHT_CENTER,
-        "留空则不加密 · AES-256",
+        pw_hint,
         theme::ui(11.5),
         p.text3,
     );

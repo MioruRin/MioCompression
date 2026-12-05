@@ -596,13 +596,15 @@ unsafe extern "system" fn out_set_size(this: *mut c_void, size: u64) -> Hresult 
 ///
 /// `level` 会被夹到 0..=9（7-Zip 的等级区间），`threads` 通过 `mt` 属性
 /// 交给 LZMA2；属性设置失败不会中断创建，退回处理器默认参数。
-/// `password` 非空时由 7-Zip 用 AES-256 加密数据（文件名仍可见）。
+/// `password` 非空时由 7-Zip 用 AES-256 加密数据；`header_encrypt`
+/// 再打开 `he` 属性，把文件名等头信息也一起加密（等价 `-hp`）。
 pub fn create_7z(
     inputs: &[PathBuf],
     dst: &Path,
     level: i32,
     threads: usize,
     password: Option<&str>,
+    header_encrypt: bool,
     prog: &Progress,
 ) -> Result<u64> {
     if !super::available() {
@@ -629,11 +631,17 @@ pub fn create_7z(
     // 必须一次传完：7-Zip 的 SetProperties 会先重置全部方法属性，分两次调用
     // 会把前一次的等级冲掉（表现为等级永远退回默认值）。
     unsafe {
-        let values = [
+        let mut names: Vec<&str> = vec!["x", "mt"];
+        let mut values = vec![
             PropVariant::ui4(level.clamp(0, 9) as u32),
             PropVariant::ui4(threads.max(1) as u32),
         ];
-        set_props(arch.ptr, arch.vtbl, &["x", "mt"], &values);
+        // 没有密码时打开 `he` 没有意义，还会让 7-Zip 在头部写入失败
+        if header_encrypt && password.is_some_and(|p| !p.is_empty()) {
+            names.push("he");
+            values.push(PropVariant::boolean(true));
+        }
+        set_props(arch.ptr, arch.vtbl, &names, &values);
     }
 
     let out = Box::into_raw(Box::new(FileOut {
@@ -793,6 +801,14 @@ impl PropVariant {
         p.data[0] = v as usize;
         p
     }
+
+    /// 构造一个 VT_BOOL（`he` 头加密开关）。
+    fn boolean(v: bool) -> Self {
+        let mut p = PropVariant::zeroed();
+        p.vt = VT_BOOL;
+        p.data[0] = usize::from(v);
+        p
+    }
 }
 
 #[cfg(test)]
@@ -821,7 +837,7 @@ mod tests {
 
         let out = dir.join("out.7z");
         let prog = Progress::new();
-        create_7z(&[root.clone()], &out, 5, 2, None, &prog).unwrap();
+        create_7z(&[root.clone()], &out, 5, 2, None, false, &prog).unwrap();
         assert!(out.is_file());
 
         let items = crate::engine::native::list(&out).unwrap();
@@ -845,7 +861,7 @@ mod tests {
         let src = dir.join("one.txt");
         fs::write(&src, vec![b'z'; 100_000]).unwrap();
         let out = dir.join("one.7z");
-        create_7z(&[src], &out, 9, 2, None, &Progress::new()).unwrap();
+        create_7z(&[src], &out, 9, 2, None, false, &Progress::new()).unwrap();
         let r = std::process::Command::new(exe)
             .arg("t")
             .arg(&out)
@@ -871,7 +887,7 @@ mod tests {
         let src = dir.join("secret.txt");
         fs::write(&src, vec![b's'; 200_000]).unwrap();
         let out = dir.join("secret.7z");
-        create_7z(&[src], &out, 5, 2, Some("pw-7z"), &Progress::new()).unwrap();
+        create_7z(&[src], &out, 5, 2, Some("pw-7z"), false, &Progress::new()).unwrap();
 
         // 只加密数据：条目名不加密，列表仍能看到
         let items = crate::engine::native::list(&out).unwrap();
@@ -898,10 +914,63 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// 头加密（-hp）：没有密码时连条目名都读不出来，有密码才能列出。
+    #[test]
+    fn header_encrypted_archive_hides_names() {
+        let exe = Path::new("C:\\Program Files\\7-Zip\\7z.exe");
+        if !crate::engine::native::available() || !exe.is_file() {
+            eprintln!("跳过：缺少 7z.dll 或 7z.exe");
+            return;
+        }
+        let dir = temp("header-enc");
+        let src = dir.join("hidden.txt");
+        fs::write(&src, vec![b'h'; 50_000]).unwrap();
+        let out = dir.join("hidden.7z");
+        create_7z(
+            &[src],
+            &out,
+            5,
+            2,
+            Some("hp-pw"),
+            true,
+            &Progress::new(),
+        )
+        .unwrap();
+
+        // 应用内不带密码列表：必须失败（文件名在加密头里）
+        assert!(
+            crate::engine::native::list(&out).is_err(),
+            "头加密后不带密码不该列出条目"
+        );
+
+        let bad = std::process::Command::new(exe)
+            .arg("l")
+            .arg("-pwrong")
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(!bad.status.success(), "错误密码不该列出条目");
+        let good = std::process::Command::new(exe)
+            .arg("l")
+            .arg("-php-pw")
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(
+            good.status.success(),
+            "正确密码列目录失败：{}",
+            String::from_utf8_lossy(&good.stdout)
+        );
+        assert!(
+            String::from_utf8_lossy(&good.stdout).contains("hidden.txt"),
+            "正确密码下应能看到文件名"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// 分卷：拼回去等于单文件，7-Zip 也能直接从 `.001` 打开。
     #[test]
-    fn split_volumes_roundtrip() {
-        let exe = Path::new("C:\\Program Files\\7-Zip\\7z.exe");
+    fn split_volumes_roundtrip() {        let exe = Path::new("C:\\Program Files\\7-Zip\\7z.exe");
         if !crate::engine::native::available() || !exe.is_file() {
             eprintln!("跳过：缺少 7z.dll 或 7z.exe");
             return;
@@ -911,7 +980,7 @@ mod tests {
         fs::write(&src, vec![9u8; 300_000]).unwrap();
         let single = dir.join("vol.7z");
         // 等级 0 = 仅存储，保证包体大于分卷阈值，能真正切出多卷
-        create_7z(&[src], &single, 0, 2, None, &Progress::new()).unwrap();
+        create_7z(&[src], &single, 0, 2, None, false, &Progress::new()).unwrap();
 
         let first = dir.join("vol.7z.001");
         let size = fs::metadata(&single).unwrap().len();

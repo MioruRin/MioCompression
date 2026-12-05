@@ -69,6 +69,8 @@ pub struct JobOptions {
     pub block_mb: u32,
     /// 7z 分卷大小（MB）。0 = 不分卷；其它格式忽略。
     pub volume_mb: u32,
+    /// 7z 头加密（`-hp`）：文件名也一起加密，必须有密码
+    pub head_encrypt: bool,
     pub threads: usize,
     pub verify: bool,
     pub inputs: Vec<PathBuf>,
@@ -316,6 +318,7 @@ fn run_job(
                             level,
                             opts.threads.max(1),
                             opts.password.as_deref().filter(|s| !s.is_empty()),
+                            opts.head_encrypt,
                             prog,
                         )?;
                         if split {
@@ -532,6 +535,7 @@ mod name_tests {
             level: 3,
             block_mb: 4,
             volume_mb: 0,
+            head_encrypt: false,
             threads: 2,
             verify: false,
             inputs: vec![input],

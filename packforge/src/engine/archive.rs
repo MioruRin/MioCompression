@@ -1087,9 +1087,10 @@ pub fn create_7z(
     level: i32,
     threads: usize,
     password: Option<&str>,
+    header_encrypt: bool,
     prog: &Progress,
 ) -> Result<u64> {
-    super::native::create_7z(inputs, dst, level, threads, password, prog)
+    super::native::create_7z(inputs, dst, level, threads, password, header_encrypt, prog)
 }
 
 /// 把单文件归档按固定大小切成 `.001` / `.002` 分卷。
@@ -1321,6 +1322,7 @@ mod entry_tests {
             0,
             2,
             None,
+            false,
             &Progress::new(),
         )
         .unwrap();
@@ -1366,6 +1368,82 @@ mod entry_tests {
             None
         }
         let got = find(&out).expect("解压后没找到 payload.bin");
+        assert_eq!(fs::read(got).unwrap(), data);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 头加密包：无密码解压失败，带正确密码能完整展开。
+    #[test]
+    fn extracts_header_encrypted_7z_with_password() {
+        if !crate::engine::native::available() {
+            eprintln!("跳过：没找到 7z.dll");
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("mio-hp-extract-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let src = root.join("secret.bin");
+        let data = vec![3u8; 100_000];
+        fs::write(&src, &data).unwrap();
+        let arc = root.join("hp.7z");
+        crate::engine::native::create_7z(
+            &[src],
+            &arc,
+            0,
+            2,
+            Some("hp-pw"),
+            true,
+            &Progress::new(),
+        )
+        .unwrap();
+
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+        let conflicts = Conflicts::with_policy(ConflictAct::Skip);
+        let mut top = PathBuf::new();
+
+        let out_no = root.join("out-no-pw");
+        fs::create_dir_all(&out_no).unwrap();
+        assert!(
+            extract(
+                &pool,
+                &arc,
+                &out_no,
+                &Progress::new(),
+                None,
+                &conflicts,
+                &mut top,
+            )
+            .is_err(),
+            "头加密包不带密码不该解开"
+        );
+
+        let out = root.join("out");
+        fs::create_dir_all(&out).unwrap();
+        let res = extract(
+            &pool,
+            &arc,
+            &out,
+            &Progress::new(),
+            Some("hp-pw"),
+            &conflicts,
+            &mut top,
+        )
+        .unwrap();
+        assert!(res.files >= 1);
+        fn find(dir: &Path) -> Option<PathBuf> {
+            for e in fs::read_dir(dir).ok()?.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if let Some(f) = find(&p) {
+                        return Some(f);
+                    }
+                } else if p.file_name().map(|n| n == "secret.bin").unwrap_or(false) {
+                    return Some(p);
+                }
+            }
+            None
+        }
+        let got = find(&out).expect("解压后没找到 secret.bin");
         assert_eq!(fs::read(got).unwrap(), data);
         let _ = fs::remove_dir_all(&root);
     }

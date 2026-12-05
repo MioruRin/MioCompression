@@ -82,6 +82,7 @@ impl App {
             level: self.opt.level,
             block_mb: self.opt.block_mb,
             volume_mb: self.opt.vol_mb,
+            head_encrypt: self.opt.head_encrypt,
             threads: self.opt.threads.max(1),
             verify: self.opt.verify,
             inputs: self.list().clone(),

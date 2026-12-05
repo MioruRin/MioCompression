@@ -34,6 +34,8 @@ pub struct Prefs {
     pub block_mb: u32,
     /// 7z 分卷大小（MB）；0 = 不分卷
     pub vol_mb: u32,
+    /// 7z 头加密（-hp）：文件名也加密
+    pub head_encrypt: bool,
     /// 并行线程；0 表示按物理核自动
     pub threads: usize,
     pub verify: bool,
@@ -72,6 +74,7 @@ impl Default for Prefs {
             level: -1,
             block_mb: 4,
             vol_mb: 0,
+            head_encrypt: false,
             threads: 0,
             verify: true,
             same_dir: true,
@@ -142,6 +145,7 @@ impl Prefs {
                 "level" => me.level = v.parse().unwrap_or(-1),
                 "block_mb" => me.block_mb = v.parse().unwrap_or(4),
                 "vol_mb" => me.vol_mb = v.parse().unwrap_or(0),
+                "head_encrypt" => me.head_encrypt = v.trim() == "1",
                 "threads" => me.threads = v.parse().unwrap_or(0),
                 "verify" => me.verify = on,
                 "same_dir" => me.same_dir = on,
@@ -188,6 +192,7 @@ impl Prefs {
              level={}\n\
              block_mb={}\n\
              vol_mb={}\n\
+             head_encrypt={}\n\
              threads={}\n\
              verify={}\n\
              same_dir={}\n\
@@ -210,6 +215,7 @@ impl Prefs {
             self.level,
             self.block_mb,
             self.vol_mb,
+            u8::from(self.head_encrypt),
             self.threads,
             self.verify as u8,
             self.same_dir as u8,
