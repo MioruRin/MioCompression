@@ -269,7 +269,7 @@ pub(super) fn queue_card(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
     let mut add_trigger = Rect::from_min_size(Pos2::ZERO, Vec2::ZERO);
     let f = theme::ui(11.5);
     // 从右往左排太容易把误差累积成一个大缝；先算总宽，再从左往右摆
-    let specs: Vec<(&str, u8, f32, f32)> = [("打开", 4u8), ("清空", 0), ("当前目录", 3), ("添加", 1)]
+    let specs: Vec<(&str, u8, f32, f32)> = [("操作", 4u8), ("清空", 0), ("当前目录", 3), ("添加", 1)]
         .into_iter()
         .map(|(label, kind)| {
             let chev = if kind == 1 { 12.0 } else { 0.0 };
@@ -372,20 +372,6 @@ pub(super) fn queue_card(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
         if removed {
             remove = Some(i);
         }
-        // 常显「打开」：与密码库行尾同一款文字动作（24 高、hover 浮底色）
-        if is_archive {
-            let br = Rect::from_center_size(
-                Pos2::new(r.right() - 62.0, r.center().y),
-                Vec2::new(44.0, 24.0),
-            );
-            if s2
-                .text_action(br, egui::Id::new(("qrow-open", i)), "打开", true)
-                .clicked()
-            {
-                app.ui.q_sel = Some(i);
-                super::super::previewwin::open(app, path.clone());
-            }
-        }
         if clicked {
             app.ui.q_sel = Some(i);
         }
@@ -393,10 +379,24 @@ pub(super) fn queue_card(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
             app.ui.q_sel = Some(i);
             super::super::previewwin::open(app, path.clone());
         }
-        // 每一行都能右键：菜单挂在行上，不抢左键的选中 / 拖拽
+        // 右键命中区要先建：后面再建会把「操作」盖住，点击就落到整行上
         let resp = s2.ui.interact(r, egui::Id::new(("q-pv", i)), Sense::click());
         if resp.secondary_clicked() {
             app.ui.q_pv = Some((path.clone(), resp.ctx.pointer_latest_pos().unwrap_or_default()));
+        }
+        // 常显「操作」：与密码库行尾同一款文字动作（24 高、hover 浮底色）
+        if is_archive {
+            let br = Rect::from_center_size(
+                Pos2::new(r.right() - 62.0, r.center().y),
+                Vec2::new(44.0, 24.0),
+            );
+            if s2
+                .text_action(br, egui::Id::new(("qrow-open", i)), "操作", true)
+                .clicked()
+            {
+                app.ui.q_sel = Some(i);
+                super::super::previewwin::open(app, path.clone());
+            }
         }
     }
     // 选中一行后按 Enter 也能进，和双击同一条路

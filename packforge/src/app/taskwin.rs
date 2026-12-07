@@ -591,7 +591,7 @@ fn setup_page(app: &mut App, sk: &mut Sk, w: f32, extra: f32) {
                 Vec2::new(44.0, 24.0),
             );
             if s2
-                .text_action(br, egui::Id::new(("task-open", i)), "打开", true)
+                .text_action(br, egui::Id::new(("task-open", i)), "操作", true)
                 .clicked()
             {
                 super::previewwin::open(app, path.clone());
@@ -603,7 +603,7 @@ fn setup_page(app: &mut App, sk: &mut Sk, w: f32, extra: f32) {
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
-        let items: Vec<(&str, Option<Ic>, &str)> = vec![("打开", Some(Ic::Image), "")];
+        let items: Vec<(&str, Option<Ic>, &str)> = vec![("操作", Some(Ic::Image), "")];
         let ctx = sk.ui.ctx().clone();
         let (open, chosen) = widgets::popup_menu(&ctx, sk.pal, pos, &header, &items);
         if !open {

@@ -51,25 +51,7 @@ pub(super) fn extract(app: &mut App, sk: &mut Sk) -> f32 {
     } else {
         format!("共 {} 项 · 解压后 {}", files, widgets::human_bytes(bytes))
     };
-    sk.sec(y, "归档内容", None);
-    // 右侧常显「在窗口中打开」：归档内容不该只能在这里看，条目操作都在操作窗口里
-    if let Some(path) = app.files.preview.as_ref().map(|(p, _)| p.clone()) {
-        // 页面坐标是相对的，必须走 sk.rect 加上页面原点；直接用绝对 Rect 会画到别处
-        let br = sk.rect(DW - 124.0, y - 13.0, 116.0, 26.0);
-        if sk.button(br, "在窗口中打开", Some(Ic::Archive), Btn::Ghost).clicked() {
-            super::super::previewwin::open(app, path);
-        }
-        sk.text(
-            DW - 136.0,
-            y,
-            Align2::RIGHT_CENTER,
-            &tail,
-            theme::ui(11.5),
-            p.text3,
-        );
-    } else {
-        sk.text(DW, y, Align2::RIGHT_CENTER, &tail, theme::ui(11.5), p.text3);
-    }
+    sk.sec(y, "归档内容", Some((&tail, p.text3)));
     y += 12.0;
 
     let ah = list_h(files);
