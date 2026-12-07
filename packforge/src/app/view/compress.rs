@@ -254,13 +254,14 @@ pub(super) fn queue_card(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
         theme::semibold(12.0),
         p.text2,
     );
-    // 右上：打开选中 / 清空 / 当前目录 / 添加▾。
-    // 「打开」只对列表里选中的那一行生效，避免队列里有多个归档时猜错。
+    // 右上：清空 / 当前目录 / 添加▾。
+    // 「操作」不再放表头：它对哪一行生效全看选中，队列里有多个归档时容易猜错，
+    // 统一挪到每个归档行末尾那一个常显按钮上。
     let sel_archive = app.ui.q_sel.and_then(|i| files.get(i)).and_then(|p| {
         let (name, _) = app.input_label(p);
         let is_dir = p.is_dir();
         let is_vol = app.volume_of(p).is_some();
-        (!is_dir && crate::preview::kind_of(&name, is_vol) == crate::preview::Kind::Archive)
+        (!is_dir && (is_vol || crate::preview::kind_of(&name, false) == crate::preview::Kind::Archive))
             .then(|| p.clone())
     });
     let menu_key = egui::Id::new("queue-add-open");
@@ -268,7 +269,7 @@ pub(super) fn queue_card(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
     let mut add_trigger = Rect::from_min_size(Pos2::ZERO, Vec2::ZERO);
     let f = theme::ui(11.5);
     // 从右往左排太容易把误差累积成一个大缝；先算总宽，再从左往右摆
-    let specs: Vec<(&str, u8, f32, f32)> = [("操作", 4u8), ("清空", 0), ("当前目录", 3), ("添加", 1)]
+    let specs: Vec<(&str, u8, f32, f32)> = [("清空", 0u8), ("当前目录", 3), ("添加", 1)]
         .into_iter()
         .map(|(label, kind)| {
             let chev = if kind == 1 { 12.0 } else { 0.0 };
@@ -285,8 +286,7 @@ pub(super) fn queue_card(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
         if kind == 1 {
             add_trigger = r;
         }
-        let enabled = kind != 4 || sel_archive.is_some();
-        let resp = sk.text_action(r, egui::Id::new(("q", label)), label, enabled);
+        let resp = sk.text_action(r, egui::Id::new(("q", label)), label, true);
         if chev > 0.0 {
             widgets::icon(
                 &sk.painter(),
@@ -310,14 +310,7 @@ pub(super) fn queue_card(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
                     app.add_inputs(vec![dir]);
                     menu_open = false;
                 }
-                _ => {
-                    if let Some(p) = sel_archive.clone() {
-                        super::super::previewwin::open(app, p);
-                    } else {
-                        app.toast("先在列表里选中一个归档", false);
-                    }
-                    menu_open = false;
-                }
+                _ => {}
             }
         }
     }
@@ -352,8 +345,10 @@ pub(super) fn queue_card(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
             format!("{ext} 文档")
         };
         let sub = format!("{} · {}", kind, path.display());
-        let is_archive = !is_dir
-            && crate::preview::kind_of(&name, is_volume) == crate::preview::Kind::Archive;
+        // 分卷组也算归档：`.001` / `.z01` 的 label 结尾不是归档扩展名，
+        // 只看 kind_of 会把这行判成普通文件，行尾「操作」就没了
+        let is_archive =
+            !is_dir && (is_volume || crate::preview::kind_of(&name, false) == crate::preview::Kind::Archive);
         let sel = app.ui.q_sel == Some(i);
         let mut s2 = sk.sub(list);
         let (resp, removed) = prow(
