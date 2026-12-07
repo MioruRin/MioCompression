@@ -1311,7 +1311,12 @@ fn draw_side(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         let resp = sk
             .ui
             .interact(body, egui::Id::new(("pv-dir", d.clone())), Sense::click());
-        let hv = widgets::anim_bool(sk.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.1);
+        let hv = widgets::anim_bool(
+            sk.ui.ctx(),
+            resp.id.with("h"),
+            sk.ui.rect_contains_pointer(tr),
+            0.1,
+        );
         if on {
             sk.fill(tr, 7.0, p.accent_dim);
         } else if hv > 0.001 {
@@ -1627,7 +1632,12 @@ fn search_results(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
             .ui
             .interact(row, egui::Id::new(("pv-hit", i)), Sense::click_and_drag());
         let on = app.pv.sel.contains(&name);
-        let hv = widgets::anim_bool(s.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.1);
+        let hv = widgets::anim_bool(
+            s.ui.ctx(),
+            resp.id.with("h"),
+            s.ui.rect_contains_pointer(row),
+            0.1,
+        );
         if on {
             s.fill(row, 0.0, p.accent_dim);
         } else if hv > 0.001 {
@@ -1830,7 +1840,12 @@ fn table(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, dirs: &[String], files: &
         };
         let resp = s.ui.interact(row, egui::Id::new(("pv-row", i)), Sense::click_and_drag());
         let on = app.pv.sel.contains(&name);
-        let hv = widgets::anim_bool(s.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.1);
+        let hv = widgets::anim_bool(
+            s.ui.ctx(),
+            resp.id.with("h"),
+            s.ui.rect_contains_pointer(row),
+            0.1,
+        );
         if on {
             s.fill(row, 0.0, p.accent_dim);
         } else if hv > 0.001 {
@@ -1962,7 +1977,12 @@ fn grid(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, dirs: &[String], files: &[
             };
             let resp = s.ui.interact(cell, egui::Id::new(("pv-cell", i)), Sense::click_and_drag());
             let on = app.pv.sel.contains(&name);
-            let hv = widgets::anim_bool(s.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.1);
+            let hv = widgets::anim_bool(
+                s.ui.ctx(),
+                resp.id.with("h"),
+                s.ui.rect_contains_pointer(cell),
+                0.1,
+            );
             if on {
                 s.fill(cell, 10.0, p.accent_dim);
                 s.stroke(cell, 10.0, p.accent, 1.2);

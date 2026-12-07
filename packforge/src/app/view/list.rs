@@ -21,8 +21,11 @@ pub(super) fn queue_h(n: usize) -> f32 {
     40.0 + ROW_H * n.clamp(1, LIST_MAX) as f32 + LIST_PAD
 }
 
-/// 队列里的一行：22 方块图标 + 两行文字 + 大小 + 常显「打开」+ 悬停删除。
-/// `reserve` 是右侧「打开」按钮占掉的宽度；返回 (删除, 单击, 双击)。
+/// 队列里的一行：22 方块图标 + 两行文字 + 大小 + 常显「操作」+ 悬停删除。
+/// `reserve` 是右侧「操作」按钮占掉的宽度；返回 (整行 response, 删除是否点了)。
+///
+/// 整行只登记这一个命中区。再叠一个同尺寸的命中区会把它的 hover/click
+/// 抢走（egui 同一层里后登记的在上），行就点不亮了。
 pub(super) fn prow(
     sk: &mut Sk,
     p: &Pal,
@@ -34,7 +37,7 @@ pub(super) fn prow(
     i: usize,
     sel: bool,
     reserve: f32,
-) -> (bool, bool, bool) {
+) -> (egui::Response, bool) {
     let resp = sk
         .ui
         .interact(r, egui::Id::new(("prow", i)), Sense::click());
@@ -47,20 +50,28 @@ pub(super) fn prow(
     let xresp = sk
         .ui
         .interact(xr, egui::Id::new(("prow-x", i)), Sense::click());
-    let hv = widgets::anim_bool(sk.ui.ctx(), resp.id.with("h"), resp.hovered() || xresp.hovered(), 0.1);
+    let hv = widgets::anim_bool(
+        sk.ui.ctx(),
+        resp.id.with("h"),
+        // 指针在整行范围内就算 hover。用 resp.hovered() 时，移到行尾「操作」上会掉，
+        // 行底色跟着闪一下
+        sk.ui.rect_contains_pointer(r),
+        0.1,
+    );
     let painter = sk.painter();
+    // 选中与悬停互斥：选中行上再叠一层悬停色，切换选择时会看到底色先深后浅，像闪一下
+    if !sel && hv > 0.001 {
+        painter.rect_filled(
+            r.shrink2(Vec2::new(6.0, 2.0)),
+            CornerRadius::same(8),
+            theme::alpha(p.accent, (22.0 * hv) as u8),
+        );
+    }
     if sel {
         painter.rect_filled(
             r.shrink2(Vec2::new(6.0, 2.0)),
             CornerRadius::same(8),
             p.accent_dim,
-        );
-    }
-    if hv > 0.001 {
-        painter.rect_filled(
-            r.shrink2(Vec2::new(6.0, 2.0)),
-            CornerRadius::same(8),
-            theme::alpha(p.accent, (22.0 * hv) as u8),
         );
     }
     let ic_r = Rect::from_center_size(Pos2::new(r.left() + 27.0, r.center().y), Vec2::splat(22.0));
@@ -112,16 +123,16 @@ pub(super) fn prow(
             p.card,
         );
     }
-    (xresp.clicked(), resp.clicked(), resp.double_clicked())
+    (resp, xresp.clicked())
 }
 
 pub(super) fn frow(sk: &mut Sk, p: &Pal, r: Rect, name: &str, extra: &str, size: u64, is_dir: bool) {
     let resp = sk.ui.interact(r, egui::Id::new(("frow", name)), Sense::hover());
-    let hv = widgets::anim_bool(sk.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.1);
+    let hv = widgets::anim_bool(sk.ui.ctx(), resp.id.with("h"), sk.ui.rect_contains_pointer(r), 0.1);
     let painter = sk.painter();
     if hv > 0.001 {
         painter.rect_filled(
-            r,
+            r.shrink2(Vec2::new(6.0, 2.0)),
             CornerRadius::same(8),
             theme::alpha(p.text, (if p.dark { 10.0 } else { 14.0 } * hv) as u8),
         );

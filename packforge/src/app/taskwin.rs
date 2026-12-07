@@ -638,12 +638,20 @@ fn sec_line(sk: &Sk, w: f32, y: f32, title: &str, tail: &str) {
 fn input_row(sk: &mut Sk, r: Rect, name: &str, note: &str, size: u64, is_dir: bool, reserve: f32) -> bool {
     let p = sk.pal;
     let resp = sk.ui.interact(r, egui::Id::new(("task-setup-row", name)), Sense::click());
-    let hv = widgets::anim_bool(sk.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.1);
+    let hv = widgets::anim_bool(
+        sk.ui.ctx(),
+        resp.id.with("h"),
+        // 用指针是否在行内判断，而不是 resp.hovered()：
+        // 指针移到行尾「操作」上时 resp 会失焦，hover 底色一帧有一帧没有，看起来就是闪
+        sk.ui.rect_contains_pointer(r),
+        0.1,
+    );
     let painter = sk.painter();
     if hv > 0.001 {
+        // 不要 expand：行外的部分会被列表裁剪，圆角就变成直角
         painter.rect_filled(
-            r.expand2(Vec2::new(6.0, 0.0)),
-            CornerRadius::same(7),
+            r.shrink2(Vec2::new(6.0, 2.0)),
+            CornerRadius::same(8),
             theme::alpha(p.text, (if p.dark { 10.0 } else { 14.0 } * hv) as u8),
         );
     }
@@ -1261,8 +1269,9 @@ fn row(ui: &mut egui::Ui, p: &Pal, r: &Row, t: f32) {
     let painter = ui.painter().clone();
 
     if resp.hovered() {
+        // 收缩而不是外扩，否则圆角会被列表裁剪成直角
         painter.rect_filled(
-            rect.expand2(Vec2::new(6.0, 0.0)),
+            rect.shrink2(Vec2::new(6.0, 2.0)),
             CornerRadius::same(7),
             p.hover,
         );

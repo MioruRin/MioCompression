@@ -238,9 +238,8 @@ pub(super) fn queue_card(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
         app.files.comp_inputs.clone()
     };
     let n = files.len();
-    if n == 0 {
-        app.ui.q_sel = None;
-    } else if app.ui.q_sel.is_some_and(|i| i >= n) {
+    // 只在当前队列非空时夹取。隐藏页也会走一遍，别让它把另一页的选中清掉
+    if n > 0 && app.ui.q_sel.is_some_and(|i| i >= n) {
         app.ui.q_sel = None;
     }
     let h = queue_h(n);
@@ -357,7 +356,7 @@ pub(super) fn queue_card(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
             && crate::preview::kind_of(&name, is_volume) == crate::preview::Kind::Archive;
         let sel = app.ui.q_sel == Some(i);
         let mut s2 = sk.sub(list);
-        let (removed, clicked, dbl) = prow(
+        let (resp, removed) = prow(
             &mut s2,
             &p,
             r,
@@ -372,15 +371,14 @@ pub(super) fn queue_card(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
         if removed {
             remove = Some(i);
         }
-        if clicked {
+        if resp.clicked() {
             app.ui.q_sel = Some(i);
         }
-        if dbl && is_archive {
+        if resp.double_clicked() && is_archive {
             app.ui.q_sel = Some(i);
             super::super::previewwin::open(app, path.clone());
         }
-        // 右键命中区要先建：后面再建会把「操作」盖住，点击就落到整行上
-        let resp = s2.ui.interact(r, egui::Id::new(("q-pv", i)), Sense::click());
+        // 右键菜单挂在行自己的命中区上：另建一个同尺寸的会抢走行的点击
         if resp.secondary_clicked() {
             app.ui.q_pv = Some((path.clone(), resp.ctx.pointer_latest_pos().unwrap_or_default()));
         }
