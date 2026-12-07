@@ -238,6 +238,11 @@ pub(super) fn queue_card(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
         app.files.comp_inputs.clone()
     };
     let n = files.len();
+    if n == 0 {
+        app.ui.q_sel = None;
+    } else if app.ui.q_sel.is_some_and(|i| i >= n) {
+        app.ui.q_sel = None;
+    }
     let h = queue_h(n);
     sk.card(0.0, y, DW, h);
     sk.hair(0.0, y + 34.0, DW);
@@ -250,51 +255,49 @@ pub(super) fn queue_card(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
         theme::semibold(12.0),
         p.text2,
     );
-    // 右上：清空 / 当前目录 / 添加▾。
-    // Windows 的 IFileOpenDialog 只能二选一（文件模式或文件夹模式），没法混选；
-    // 所以「添加」弹一个小菜单，别让用户对着文件夹点「打开」却进到目录里面去。
+    // 右上：打开选中 / 清空 / 当前目录 / 添加▾。
+    // 「打开」只对列表里选中的那一行生效，避免队列里有多个归档时猜错。
+    let sel_archive = app.ui.q_sel.and_then(|i| files.get(i)).and_then(|p| {
+        let (name, _) = app.input_label(p);
+        let is_dir = p.is_dir();
+        let is_vol = app.volume_of(p).is_some();
+        (!is_dir && crate::preview::kind_of(&name, is_vol) == crate::preview::Kind::Archive)
+            .then(|| p.clone())
+    });
     let menu_key = egui::Id::new("queue-add-open");
     let mut menu_open = sk.ui.data(|d| d.get_temp::<bool>(menu_key).unwrap_or(false));
     let mut add_trigger = Rect::from_min_size(Pos2::ZERO, Vec2::ZERO);
-    let mut right = DW - 12.0;
-    for (label, kind) in [("清空", 0u8), ("当前目录", 3), ("添加", 1)] {
-        let f = theme::ui(11.5);
-        // 下拉箭头用图标字体画，别往文字里塞 ▾：UI 字体没有 U+25BE，会渲染成缺字方框
-        let chev = if kind == 1 { 12.0 } else { 0.0 };
-        let bw = sk.measure(label, &f) + 20.0 + chev;
-        right -= bw;
-        let r = sk.rect(right, y + 4.0, bw, 26.0);
+    let f = theme::ui(11.5);
+    // 从右往左排太容易把误差累积成一个大缝；先算总宽，再从左往右摆
+    let specs: Vec<(&str, u8, f32, f32)> = [("打开", 4u8), ("清空", 0), ("当前目录", 3), ("添加", 1)]
+        .into_iter()
+        .map(|(label, kind)| {
+            let chev = if kind == 1 { 12.0 } else { 0.0 };
+            let bw = sk.measure(label, &f) + 20.0 + chev;
+            (label, kind, bw, chev)
+        })
+        .collect();
+    let total = specs.iter().map(|s| s.2).sum::<f32>() + 2.0 * (specs.len() - 1) as f32;
+    let mut x = DW - 16.0 - total;
+    for (label, kind, bw, chev) in specs {
+        // 行内动作统一成密码库行尾那一款：24 高、无边框、hover 才浮底色
+        let r = sk.rect(x, y + 5.0, bw, 24.0);
+        x += bw + 2.0;
         if kind == 1 {
             add_trigger = r;
         }
-        let resp = sk.ui.interact(r, egui::Id::new(("q", label)), Sense::click());
-        let hv = widgets::anim_bool(sk.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.1);
-        if hv > 0.001 {
-            sk.fill(r, 7.0, theme::alpha(p.text2, (24.0 * hv) as u8));
-        }
-        let fg = theme::mix(p.text2, p.text, hv);
-        let tw = sk.measure(label, &f);
-        let tx = r.center().x - chev * 0.5;
-        sk.painter().text(
-            Pos2::new(tx, r.center().y),
-            Align2::CENTER_CENTER,
-            label,
-            f,
-            fg,
-        );
-        if kind == 1 {
+        let enabled = kind != 4 || sel_archive.is_some();
+        let resp = sk.text_action(r, egui::Id::new(("q", label)), label, enabled);
+        if chev > 0.0 {
             widgets::icon(
                 &sk.painter(),
-                Pos2::new(tx + tw * 0.5 + 6.5, r.center().y + 0.5),
+                Pos2::new(r.right() - 12.0, r.center().y + 0.5),
                 11.0,
                 Ic::ChevronDown,
-                fg,
+                p.text3,
                 1.7,
                 p.card,
             );
-        }
-        if resp.hovered() {
-            sk.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if resp.clicked() {
             match kind {
@@ -303,16 +306,22 @@ pub(super) fn queue_card(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
                     menu_open = false;
                 }
                 1 => menu_open = !menu_open,
-                _ => {
+                3 => {
                     let dir = std::path::PathBuf::from(&app.opt.out_dir);
                     app.add_inputs(vec![dir]);
                     menu_open = false;
                 }
+                _ => {
+                    if let Some(p) = sel_archive.clone() {
+                        super::super::previewwin::open(app, p);
+                    } else {
+                        app.toast("先在列表里选中一个归档", false);
+                    }
+                    menu_open = false;
+                }
             }
         }
-        right -= 2.0;
     }
-
     if menu_open {
         let mr = sk.rect(DW - 158.0, y + 32.0, 146.0, 68.0);
         let (open, chosen) = add_pick_menu(sk, &p, mr, add_trigger, 30.0);
@@ -331,29 +340,72 @@ pub(super) fn queue_card(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
     let mut remove = None;
     for (i, r) in sk.scroll_rows(list, n, ROW_H, "q-rows") {
         let path = files[i].clone();
-        let name = path
-            .file_name()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| path.display().to_string());
         let is_dir = path.is_dir();
+        // 分卷归档按归档本名与整组卷数显示（解压页）
+        let is_volume = app.volume_of(&path).is_some();
+        let (name, ext) = app.input_label(&path);
         let size = app.size_of(&path);
-        let kind = if is_dir {
-            "文件夹".to_string()
+        let kind = if is_dir || is_volume {
+            ext
+        } else if ext.is_empty() {
+            "文件".to_string()
         } else {
-            path.extension()
-                .map(|e| e.to_string_lossy().to_uppercase())
-                .map(|e| format!("{e} 文档"))
-                .unwrap_or_else(|| "文件".into())
+            format!("{ext} 文档")
         };
         let sub = format!("{} · {}", kind, path.display());
+        let is_archive = !is_dir
+            && crate::preview::kind_of(&name, is_volume) == crate::preview::Kind::Archive;
+        let sel = app.ui.q_sel == Some(i);
         let mut s2 = sk.sub(list);
-        if prow(&mut s2, &p, r, &name, &sub, size, is_dir, i) {
+        let (removed, clicked, dbl) = prow(
+            &mut s2,
+            &p,
+            r,
+            &name,
+            &sub,
+            size,
+            is_dir,
+            i,
+            sel,
+            if is_archive { 56.0 } else { 0.0 },
+        );
+        if removed {
             remove = Some(i);
+        }
+        // 常显「打开」：与密码库行尾同一款文字动作（24 高、hover 浮底色）
+        if is_archive {
+            let br = Rect::from_center_size(
+                Pos2::new(r.right() - 62.0, r.center().y),
+                Vec2::new(44.0, 24.0),
+            );
+            if s2
+                .text_action(br, egui::Id::new(("qrow-open", i)), "打开", true)
+                .clicked()
+            {
+                app.ui.q_sel = Some(i);
+                super::super::previewwin::open(app, path.clone());
+            }
+        }
+        if clicked {
+            app.ui.q_sel = Some(i);
+        }
+        if dbl && is_archive {
+            app.ui.q_sel = Some(i);
+            super::super::previewwin::open(app, path.clone());
         }
         // 每一行都能右键：菜单挂在行上，不抢左键的选中 / 拖拽
         let resp = s2.ui.interact(r, egui::Id::new(("q-pv", i)), Sense::click());
         if resp.secondary_clicked() {
             app.ui.q_pv = Some((path.clone(), resp.ctx.pointer_latest_pos().unwrap_or_default()));
+        }
+    }
+    // 选中一行后按 Enter 也能进，和双击同一条路
+    if sk.ui.rect_contains_pointer(list)
+        && !sk.ui.ctx().wants_keyboard_input()
+        && sk.ui.input(|i| i.key_pressed(egui::Key::Enter))
+    {
+        if let Some(p) = sel_archive.clone() {
+            super::super::previewwin::open(app, p);
         }
     }
     if let Some((path, pos)) = app.ui.q_pv.clone() {
@@ -386,6 +438,7 @@ pub(super) fn queue_card(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
     }
     if let Some(i) = remove {
         app.remove_input(i);
+        app.ui.q_sel = None;
     }
 }
 

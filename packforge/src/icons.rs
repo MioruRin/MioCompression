@@ -710,19 +710,13 @@ fn build_final_preview() -> (u32, u32, Vec<u8>) {
 
     let mut cv = Canvas::new(w, h, [0xF3, 0xF4, 0xF6, 255]);
     cv.text(
-        "D  STACKED      256 PX  ONLY      SYSTEM DOWNSCALES",
+        &format!("D  STACKED      {} FORMATS      256 PX  ONLY", FORMATS.len()),
         pad as i32,
         (pad - 10) as i32,
         13,
         [0.24, 0.27, 0.31, 1.0],
     );
-    cv.text(
-        "ALL 12 FORMATS AT 96 PX",
-        pad as i32,
-        (row1 + 96 + 8) as i32,
-        10,
-        [0.44, 0.47, 0.51, 1.0],
-    );
+
     cv.text(
         "CSA  /  ZIP  AT 1:1  256 PX",
         (w / 2 - 78) as i32,
@@ -778,10 +772,21 @@ pub fn icon_pixels(size: u32, color: u32, label: &'static str) -> Vec<u8> {
     style_pixels(3, size, color, label)
 }
 
+/// 图标集版本：图标画法变了就跟着改，缓存才会重画。集成面板上每勾一次都会走到
+/// [`write_icons`]，二十张 256px 图标重画一遍没必要。
+const ICON_SET: &str = env!("CARGO_PKG_VERSION");
+
 /// 写出各格式的 ICO 与程序图标。文件关联的 `DefaultIcon` 必须指向一个**真实
 /// 存在**的文件，所以注册前先把它们落地，而不是只依赖 exe 内嵌资源。
 pub fn write_icons(dir: &Path) -> anyhow::Result<()> {
     fs::create_dir_all(dir)?;
+    let stamp = dir.join(".version");
+    let current = fs::read_to_string(&stamp).is_ok_and(|s| s.trim() == ICON_SET)
+        && dir.join("miocompression.ico").is_file()
+        && FORMATS.iter().all(|(name, _, _)| dir.join(format!("{name}.ico")).is_file());
+    if current {
+        return Ok(());
+    }
     let sizes = [ICON_SIZE];
     for (name, color, label) in FORMATS {
         let ico = make_ico(&|s| icon_pixels(s, *color, label), &sizes);
@@ -789,6 +794,7 @@ pub fn write_icons(dir: &Path) -> anyhow::Result<()> {
     }
     let app = make_ico(&|s| logo_pixels(s), &sizes);
     fs::write(dir.join("miocompression.ico"), app)?;
+    fs::write(&stamp, ICON_SET)?;
     Ok(())
 }
 

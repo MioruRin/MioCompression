@@ -76,10 +76,17 @@ windows-sys = { version = "0.59", features = [
     # ShellExecuteW 的门（原本由 rfd 间接开启，去掉 rfd 后要显式声明）
     "Win32_UI_WindowsAndMessaging",
     "Win32_System_Com",
+    # 默认打开方式：当前用户的 SID（OpenProcessToken / ConvertSidToStringSidW）
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Threading",
+    "Win32_System_SystemInformation",
     # 预览窗口：系统文件类型图标（SHGetFileInfoW → HICON → DIB）
     "Win32_Graphics_Gdi",
     # 预览窗口：非 UTF-8 文本按 GB18030 解码（MultiByteToWideChar）
     "Win32_Globalization",
+    # 拖出到资源管理器：SHCreateDataObject / SHParseDisplayName（ITEMIDLIST 在 Shell_Common）
+    "Win32_UI_Shell_Common",
     # 预览窗口：归档时间按本地时区显示（GetTimeZoneInformation）
     "Win32_System_Time",
     # 检查更新：系统 WinHTTP（WinHttpOpen / SendRequest / ReadData）。

@@ -62,6 +62,12 @@ pub(crate) fn task_root() -> bool {
     env_os("MIO_TASKSHOT")
 }
 
+/// `MIO_PVSHOT` 是否被设置：操作窗口改画在根窗口上（仅 shot 版）。
+/// 和 `MIO_TASKSHOT` 同理，只为让 eframe 的截图截得到独立 viewport 里的界面。
+pub(crate) fn pv_root() -> bool {
+    env_os("MIO_PVSHOT")
+}
+
 /// 启动时把界面摆成环境变量指定的状态。
 pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
     // MIO_THEME=light|dark：强制主题
@@ -118,6 +124,16 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
     }
     if let Some(p) = env("MIO_COMPW") {
         app.pw.comp_pw = p;
+    }
+    // MIO_QSEL=<n>：选中队列第 n 行，检查「打开」可用态和选中高亮
+    if let Some(i) = env("MIO_QSEL").and_then(|v| v.parse::<usize>().ok()) {
+        app.ui.q_sel = Some(i);
+    }
+    // MIO_QPV：直接在第一个归档上打开右键菜单，检查标题过长时是否省略
+    if env_os("MIO_QPV") {
+        if let Some(p) = app.files.ext_inputs.first() {
+            app.ui.q_pv = Some((p.clone(), egui::Pos2::new(420.0, 280.0)));
+        }
     }
     // MIO_DEMO_VAULT：往内存里的密码库塞几条示例（只在这一帧的内存里，不落盘）
     if env_os("MIO_DEMO_VAULT") {
@@ -268,6 +284,25 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
                 app.taskwin.err = None;
             } else {
                 app.ui.demo_busy = false;
+                // 造一个真实存在的输出文件，让「打开归档」按钮能出现在截图里。
+                // 只写 _scratch（run.py 已把 LOCALAPPDATA 指过去），不碰真实桌面。
+                let dir = std::env::var("LOCALAPPDATA")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|_| std::env::temp_dir())
+                    .join("mio-shot");
+                let _ = std::fs::create_dir_all(&dir);
+                app.opt.out_dir = dir.display().to_string();
+                let sample = dir.join(app.out_file_name());
+                if !sample.exists() {
+                    // 最小的空 ZIP（EOCD）
+                    let _ = std::fs::write(
+                        &sample,
+                        [
+                            0x50, 0x4b, 0x05, 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                            0, 0, 0,
+                        ],
+                    );
+                }
                 app.task.last = Some(engine::Summary {
                     in_bytes: 48_000_000_000,
                     out_bytes: 21_600_000_000,

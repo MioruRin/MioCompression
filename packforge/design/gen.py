@@ -358,6 +358,7 @@ NAV = [
     ("extract0", "解压 · 空"),
     ("extract", "解压 · 已选"),
     ("vault", "密码库"),
+    ("actions", "设计规范 · 行内动作"),
     ("engine", "引擎与硬件"),
     ("integrate", "系统集成"),
     ("about", "关于"),
@@ -704,6 +705,77 @@ def _vault_page():
 
 def page_vault():
     return shell(_vault_page(), "密码库")
+
+
+# ---------------------------------------------------------------------------
+# 设计规范：行内动作
+# ---------------------------------------------------------------------------
+
+def _actions_page():
+    def row(name, note, size, actions):
+        acts = "".join(
+            f'<span class="btn quiet sm">{a}</span>' for a in actions
+        )
+        return f"""<div class="frow" style="height:44px">
+          <span class="ic">{IC['archive']}</span>
+          <div style="width:250px"><div class="nm">{name}</div>
+            <div class="muted" style="font-size:10.5px">{note}</div></div>
+          <div style="flex:1"></div>
+          <div style="width:64px;font-size:11px;color:var(--text3);text-align:right">{size}</div>
+          <span class="act" style="margin-left:14px;display:flex;gap:2px">{acts}</span>
+        </div>"""
+
+    rows = row(
+        "072project_The Demon King's Reclusive Strategist_CN.zip",
+        "ZIP 文档 · C:\\Users\\mioru\\Downloads",
+        "16.7 MB",
+        ["打开", IC["trash"]],
+    ) + row(
+        "backup-2026-11-30.csa",
+        "CSA 文档 · D:\\备份",
+        "357 MB",
+        ["打开", IC["trash"]],
+    )
+
+    body = f"""<div class="page">
+      <div class="h1">行内动作</div>
+      <div class="sub">列表行尾的动作统一用这一款：无边框文字按钮 + 末尾图标按钮，hover 才浮出底色。</div>
+
+      <div class="sec" style="top:62px"><b>归档行</b><i></i>
+        <span class="tail">主操作在左，删除在最右</span></div>
+      <div class="card" style="top:86px;height:132px;padding:8px">{rows}</div>
+
+      <div class="sec" style="top:242px"><b>密码库行</b><i></i>
+        <span class="tail">同一套度量，动作更多</span></div>
+      <div class="card" style="top:266px;height:88px;padding:8px">
+        <div class="frow" style="height:44px">
+          <span class="ic">{IC['lock']}</span>
+          <div style="width:200px"><div class="nm mono">••••••••••</div></div>
+          <div style="flex:1;font-size:11.5px;color:var(--text3)">MioCompression-1.4.0-win64.zip</div>
+          <div style="width:64px;font-size:11.5px;color:var(--text3)">3 次</div>
+          <span class="act" style="margin-left:8px;display:flex;gap:2px">
+            <span class="btn quiet sm">填入</span><span class="btn quiet sm">显示</span>
+            <span class="btn quiet sm">编辑</span><span class="btn quiet sm">{IC['trash']}</span></span>
+        </div>
+      </div>
+
+      <div class="sec" style="top:378px"><b>度量与规则</b><i></i></div>
+      <div class="card" style="top:402px;height:168px;padding:16px 18px">
+        <div class="kv" style="grid-template-columns:96px 1fr;gap:10px 0">
+          <span class="k">高度</span><span class="v">24px；文字 11.5，居中</span>
+          <span class="k">间距</span><span class="v">动作之间 2px，与大小/统计之间 12–14px</span>
+          <span class="k">底色</span><span class="v">默认透明；hover 浮出 text 22/255 的底色，圆角 6</span>
+          <span class="k">位置</span><span class="v">行尾右对齐；主操作在左，删除图标永远在最右</span>
+          <span class="k">禁用</span><span class="v">文字降到 110/255，不响应点击，不用主色</span>
+          <span class="k">主色</span><span class="v">一页只允许一个 primary；行内动作一律 quiet，不抢按钮</span>
+        </div>
+      </div>
+    </div>"""
+    return body
+
+
+def page_actions():
+    return shell(_actions_page(), "设计规范 · 行内动作")
 
 
 # ---------------------------------------------------------------------------
@@ -1342,6 +1414,7 @@ SCREENS = {
     "extract0": page_extract_empty,
     "extract": page_extract,
     "vault": page_vault,
+    "actions": page_actions,
     "engine": page_engine,
     "integrate": page_integrate,
     "about": page_about,

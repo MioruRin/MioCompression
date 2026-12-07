@@ -91,36 +91,18 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
             };
             sk.text(700.0, ry + ROW_H / 2.0, Align2::RIGHT_CENTER, used, theme::ui(11.5), p.text3);
 
-            // 四个动作：填入 / 显示 / 编辑 / 删除
+            // 四个动作：填入 / 显示 / 编辑 / 删除。
+            // 统一走设计规范里的行内动作，别再内联一套 hover 逻辑
             let mut rx = 976.0;
             for (k, label) in [(3u8, "删除"), (2, "编辑"), (1, "显示"), (0, "填入")] {
                 let (w, txt) = if k == 3 { (26.0, "") } else { (44.0, label) };
                 let tr = sk.rect(rx - w, ry + 10.0, w, 24.0);
-                let ar = sk.ui.interact(tr, egui::Id::new(("vact", i, k)), Sense::click());
-                let ah = widgets::anim_bool(sk.ui.ctx(), ar.id.with("h"), ar.hovered(), 0.1);
-                if ah > 0.001 {
-                    sk.fill(tr, 6.0, theme::alpha(p.text2, (22.0 * ah) as u8));
-                }
-                if k == 3 {
-                    widgets::icon(
-                        &sk.painter(),
-                        tr.center(),
-                        12.0,
-                        Ic::Trash,
-                        theme::mix(p.text3, p.err, ah),
-                        1.6,
-                        p.card,
-                    );
+                let resp = if k == 3 {
+                    sk.icon_action(tr, egui::Id::new(("vact", i, k)), Ic::Trash, p.err)
                 } else {
-                    sk.painter().text(
-                        tr.center(),
-                        Align2::CENTER_CENTER,
-                        txt,
-                        theme::ui(11.5),
-                        theme::mix(p.text2, p.text, ah),
-                    );
-                }
-                if ar.clicked() {
+                    sk.text_action(tr, egui::Id::new(("vact", i, k)), txt, true)
+                };
+                if resp.clicked() {
                     act = Some((i, k));
                 }
                 rx -= w + 2.0;

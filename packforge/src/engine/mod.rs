@@ -21,6 +21,7 @@ pub mod job;
 pub mod native;
 pub mod progress;
 pub mod rar;
+pub mod rewrite;
 pub mod selftest;
 pub mod sevenz;
 pub mod sys;

@@ -109,6 +109,15 @@ pub fn sniff(path: &Path) -> Result<Detected> {
             is_tar: false,
         });
     }
+    // 跨卷标记：老 PKZIP / 部分 Windows 压缩文件夹工具会在最前面写 4 字节 `PK\0\0`，
+    // 后面才是正常的本地头。标准 ZIP 读取器只认偏移 0，交给原生引擎处理。
+    if starts(b"PK\x30\x30\x50\x4b\x03\x04") {
+        return Ok(Detected {
+            container: Container::Native,
+            algo: None,
+            is_tar: false,
+        });
+    }
     if starts(b"PK\x03\x04") || starts(b"PK\x05\x06") || starts(b"PK\x07\x08") {
         return Ok(Detected {
             container: Container::Zip,
@@ -219,6 +228,15 @@ pub fn sniff(path: &Path) -> Result<Detected> {
             is_tar: false,
         });
     }
+    // 字节切分分卷的后续卷（`.002` 起）没有魔数：只要同名的 `.001` 在，就按归档
+    // 处理，真正的容器在合并后才知道。漏了这一条，双击 `.002` 会被当成普通文件去压缩。
+    if split_set(path).is_some() {
+        return Ok(Detected {
+            container: Container::SevenZ,
+            algo: None,
+            is_tar: false,
+        });
+    }
 
     Ok(Detected {
         container: Container::Unknown,
@@ -290,6 +308,61 @@ fn split_parts(path: &Path) -> Option<Vec<PathBuf>> {
     } else {
         Some(parts)
     }
+}
+
+/// 字节切分分卷的整组卷：`.001` … `.NNN`。给任意一卷，返回从 `.001` 起的全部现有卷；
+/// 不是分卷（或 `.001` 不在）返回 `None`。
+pub fn split_set(path: &Path) -> Option<Vec<PathBuf>> {
+    let name = path.file_name()?.to_str()?;
+    let (stem, ext) = name.rsplit_once('.')?;
+    if stem.is_empty() || ext.len() != 3 || !ext.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let first = path.with_file_name(format!("{stem}.001"));
+    first.is_file().then(|| split_parts(&first)).flatten()
+}
+
+/// 一个归档的所有分卷，给界面显示用：`name` 是归档本身的名字（`.zip` / `.001`），
+/// `parts` 是整组卷，`format` 是短标签。
+///
+/// 分卷在磁盘上是好几个文件，但对用户来说就是一个归档——任务窗口只该列一行，
+/// 体积也是整组合计。
+#[derive(Debug, Clone)]
+pub struct VolumeSet {
+    pub main: PathBuf,
+    pub parts: Vec<PathBuf>,
+    pub format: &'static str,
+}
+
+impl VolumeSet {
+    /// 归档本名（不带卷号），给界面当显示名：`照片.zip`、`备份.7z`
+    pub fn label(&self) -> String {
+        let name = self.main.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        name.strip_suffix(".001").unwrap_or(&name).to_string()
+    }
+
+    /// 类型说明：`ZIP · 分卷 4 卷`
+    pub fn kind(&self) -> String {
+        format!("{} · 分卷 {} 卷", self.format, self.parts.len())
+    }
+}
+
+pub fn volume_set(path: &Path) -> Option<VolumeSet> {
+    if let Some(last) = winzip_split_zip(path) {
+        let mut parts = Vec::new();
+        for i in 1..=99u32 {
+            let p = last.with_extension(format!("z{i:02}"));
+            if p.is_file() {
+                parts.push(p);
+            } else {
+                break;
+            }
+        }
+        parts.push(last.clone());
+        return Some(VolumeSet { main: last, parts, format: "ZIP" });
+    }
+    let parts = split_set(path)?;
+    Some(VolumeSet { main: parts[0].clone(), parts, format: "7Z" })
 }
 
 /// 把 `.001` / `.002`… 按字节顺序拼回一个临时文件；不是分卷时返回 `None`。
@@ -2181,6 +2254,13 @@ mod entry_tests {
         fs::write(&deb, &buf).unwrap();
         assert!(matches!(sniff(&deb).unwrap().container, Container::Native));
 
+        // 带 `PK\0\0` 跨卷前缀的 ZIP：只认 `PK\3\4` 会漏掉，双击就进了压缩页
+        let span = root.join("a.zip");
+        let mut buf = b"PK\x30\x30PK\x03\x04".to_vec();
+        buf.resize(64, 0);
+        fs::write(&span, &buf).unwrap();
+        assert!(matches!(sniff(&span).unwrap().container, Container::Native));
+
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -2515,6 +2595,16 @@ mod entry_tests {
             i += 1;
         }
         assert!(i > 1, "只切出一卷，测试样本不够大");
+
+        // 界面上整组卷要算一个归档：从任意一卷进来都是同一个主卷、同一个名字、
+        // 同一个卷数（解压清单只该剩一行）
+        for p in [&z01, &last] {
+            let v = volume_set(p).expect("分卷没被认成一组");
+            assert_eq!(v.main, last, "{} 没归到主卷", p.display());
+            assert_eq!(v.parts.len(), i as usize, "{} 的卷数不对", p.display());
+            assert_eq!(v.label(), "split.zip");
+            assert_eq!(v.kind(), format!("ZIP · 分卷 {i} 卷"));
+        }
 
         // 首卷与末卷都要能列目录（7z.dll 自己按卷回调索要其余卷）
         for p in [&z01, &last] {

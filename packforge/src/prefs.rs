@@ -53,6 +53,8 @@ pub struct Prefs {
     pub out_dir: String,
     /// 解压成功后把密码存入常用库
     pub save_pw: bool,
+    /// 预览窗「应用改动」写入归档前，先复制一份 `.bak`
+    pub apply_backup: bool,
     /// 任务窗口上次关闭时的 (x, y, 宽, 高)，下次在同一个地方弹出来
     pub task_geom: Option<[i32; 4]>,
 
@@ -90,6 +92,7 @@ impl Default for Prefs {
             same_dir: true,
             out_dir: String::new(),
             save_pw: false,
+            apply_backup: true,
             task_geom: None,
             pv_side: true,
             pv_panel: true,
@@ -174,6 +177,7 @@ impl Prefs {
                 "same_dir" => me.same_dir = on,
                 "out_dir" => me.out_dir = v.to_string(),
                 "save_pw" => me.save_pw = on,
+                "apply_backup" => me.apply_backup = v.trim() != "0",
                 "task_geom" => {
                     let v: Vec<i32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
                     if v.len() == 4 {
@@ -224,6 +228,7 @@ impl Prefs {
              same_dir={}\n\
              out_dir={}\n\
              save_pw={}\n\
+             apply_backup={}\n\
              task_geom={}\n\
              pv_side={}\n\
              pv_panel={}\n\
@@ -250,6 +255,7 @@ impl Prefs {
             self.same_dir as u8,
             self.out_dir,
             self.save_pw as u8,
+            u8::from(self.apply_backup),
             self.task_geom
                 .map(|g| format!("{},{},{},{}", g[0], g[1], g[2], g[3]))
                 .unwrap_or_default(),

@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
+use crate::engine::rewrite::Change;
 use crate::layout::{Btn, Sk};
 use crate::preview::{self, Kind, Peek};
 use crate::theme::{self, Pal};
@@ -28,23 +29,47 @@ use super::{winfx, App, PendingPick};
 const TITLE_H: f32 = 44.0;
 const TOOL_H: f32 = 48.0;
 const FOOT_H: f32 = 30.0;
+/// 暂存操作条：有改动时出现在状态栏上方
+const ACTION_H: f32 = 44.0;
 const SIDE_W: f32 = 206.0;
 const PANEL_W: f32 = 302.0;
 const CRUMB_H: f32 = 30.0;
 const ROW_H: f32 = 33.0;
 const CELL_W: f32 = 104.0;
 const CELL_GAP: f32 = 10.0;
+/// 搜索最多收这么多条结果、扫这么多页：够用，又不会在巨型归档上跑太久
+const SEARCH_CAP: usize = 2000;
+const SEARCH_PAGES: usize = 20000;
+
+/// 重命名对话框的临时状态。
+struct Rename {
+    /// 归档内完整路径
+    from: String,
+    text: String,
+    /// 名字非法时标红
+    bad: bool,
+}
 
 pub struct PvWin {
     pub open: bool,
     pub path: Option<PathBuf>,
     /// 归档文件名（标题栏用）
     pub name: String,
+    /// 暂存改动：删除 / 改名 / 添加。点「应用改动」才写进归档
+    staged: Vec<Change>,
+    /// 「应用改动」后台回执
+    apply_rx: Option<Receiver<Result<String, String>>>,
+    /// 正在应用改动的提示（有值时底部换成进度文案）
+    applying: Option<String>,
+    rename: Option<Rename>,
     pub data: preview::Preview,
     /// 当前目录（归档内路径，空串 = 根）
     pub dir: String,
     /// 当前目录的直接子目录（完整路径）
+    /// 左侧目录树的全部子目录（扁平收集，按路径排序后按父子关系过滤）
     subdirs: Vec<String>,
+    /// 文件树里已经展开的目录（空字符串 = 归档根）
+    expanded: std::collections::HashSet<String>,
     /// 当前目录已加载的文件。只保留看过的页，不随归档变大而膨胀
     rows: Vec<preview::Item>,
     /// 侧栏用：归档里发现过的所有目录（只有目录名，内存很轻）
@@ -88,6 +113,11 @@ pub struct PvWin {
     open_rx: Option<Receiver<Result<String, String>>>,
     /// 右键菜单的弹出位置（None = 没开）
     menu: Option<Pos2>,
+    /// 归档内搜索：输入框内容与后台结果
+    pub query: String,
+    search_rx: Option<Receiver<Vec<String>>>,
+    /// 搜索结果（Some = 内容区正显示扁平结果列表）
+    hits: Option<Vec<String>>,
     toast: Option<(String, Instant, bool)>,
 }
 
@@ -104,9 +134,14 @@ impl PvWin {
             open: false,
             path: None,
             name: String::new(),
+            staged: Vec::new(),
+            apply_rx: None,
+            applying: None,
+            rename: None,
             data: preview::Preview::Failed(String::new()),
             dir: String::new(),
             subdirs: Vec::new(),
+            expanded: std::collections::HashSet::new(),
             rows: Vec::new(),
             dirs_all: Vec::new(),
             dir_files: 0,
@@ -132,12 +167,30 @@ impl PvWin {
             loading: None,
             open_rx: None,
             menu: None,
+            query: String::new(),
+            search_rx: None,
+            hits: None,
             toast: None,
         }
     }
 
     fn native_title(&self) -> String {
         format!("预览模式 · {}", self.name)
+    }
+
+    /// 暂存改动只属于这一次窗口会话：关窗即丢弃
+    fn staged(&self) -> &[Change] {
+        &self.staged
+    }
+
+    fn stage(&mut self, c: Change) {
+        // 同一个目标重复操作就替换掉，避免暂存里堆一串自相矛盾的改动
+        self.staged.retain(|x| !same_target(x, &c));
+        self.staged.push(c);
+    }
+
+    fn unstage_all(&mut self) {
+        self.staged.clear();
     }
 
     /// 选中项按归档顺序排好——解压顺序和用户看到的一致
@@ -150,6 +203,15 @@ impl PvWin {
                 .unwrap_or(usize::MAX)
         });
         v
+    }
+}
+
+fn same_target(a: &Change, b: &Change) -> bool {
+    match (a, b) {
+        (Change::Delete(x), Change::Delete(y)) => x == y,
+        (Change::Rename { from: x, .. }, Change::Rename { from: y, .. }) => x == y,
+        (Change::Add { dest: x, .. }, Change::Add { dest: y, .. }) => x == y,
+        _ => false,
     }
 }
 
@@ -170,6 +232,9 @@ pub fn open(app: &mut App, path: PathBuf) {
     app.pv.path = Some(path);
     app.pv.dir.clear();
     app.pv.subdirs.clear();
+    // 新归档：树只展开根，别把上一个包留下的展开状态带过来
+    app.pv.expanded.clear();
+    app.pv.expanded.insert(String::new());
     app.pv.rows.clear();
     app.pv.dirs_all.clear();
     app.pv.dir_files = 0;
@@ -190,6 +255,14 @@ pub fn open(app: &mut App, path: PathBuf) {
     app.pv.open_rx = None;
     app.pv.menu = None;
     app.pv.toast = None;
+    // 新开一个归档：旧归档的暂存改动不能带过来
+    app.pv.staged.clear();
+    app.pv.apply_rx = None;
+    app.pv.applying = None;
+    app.pv.rename = None;
+    app.pv.query.clear();
+    app.pv.search_rx = None;
+    app.pv.hits = None;
     app.pv.open = true;
     request_dir(app, 0);
     if !was {
@@ -212,9 +285,26 @@ fn request_dir(app: &mut App, offset: usize) {
 /// 进入某个目录：清掉上一目录的选择与已加载页，再取第一页。
 fn enter_dir(app: &mut App, dir: String) {
     app.pv.dir = dir;
+    // 树里当前路径的祖先全部展开，否则进到深层目录后左边看不到它
+    app.pv.expanded.insert(String::new());
+    let mut acc = String::new();
+    for seg in app.pv.dir.split('/') {
+        if seg.is_empty() {
+            continue;
+        }
+        if !acc.is_empty() {
+            acc.push('/');
+        }
+        acc.push_str(seg);
+        app.pv.expanded.insert(acc.clone());
+    }
     app.pv.sel.clear();
     app.pv.anchor = None;
     app.pv.menu = None;
+    // 换目录就退出搜索：结果列表是整棵树的扁平视图，留在上面会和目录内容打架
+    app.pv.query.clear();
+    app.pv.hits = None;
+    app.pv.search_rx = None;
     app.pv.subdirs.clear();
     app.pv.rows.clear();
     app.pv.dir_files = 0;
@@ -284,6 +374,11 @@ fn close(app: &mut App) {
     app.pv.placed = false;
     app.pv.hwnd = None;
     app.pv.menu = None;
+    app.pv.rename = None;
+    // 关窗就把暂存改动一起收了：没应用本来也不该留到下次
+    app.pv.staged.clear();
+    app.pv.applying = None;
+    app.pv.apply_rx = None;
     // 后台还在读的请求不再有人要；线程自己跑完就退出
     app.pv.loading = None;
     app.pv.dir_rx = None;
@@ -300,6 +395,7 @@ fn render(app: &mut App, ctx: &egui::Context, p: &Pal) {
     titlebar(app, ctx, p);
     toolbar(app, ctx, p);
     footer(app, ctx, p);
+    actions(app, ctx, p);
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(p.bg))
         .show(ctx, |ui| {
@@ -307,12 +403,112 @@ fn render(app: &mut App, ctx: &egui::Context, p: &Pal) {
             body(app, ui, p);
         });
     menu(app, ctx, p);
+    rename_dialog(app, ctx, p);
     toast(app, ctx, p);
 
+    // 拖入：文件直接进当前目录的暂存区，点了「应用改动」才写进归档
+    let dropped: Vec<PathBuf> = ctx.input(|i| {
+        i.raw
+            .dropped_files
+            .iter()
+            .filter_map(|f| f.path.clone())
+            .collect()
+    });
+    if !dropped.is_empty() {
+        stage_adds(app, dropped);
+    }
+
     // 读目录 / 读内容期间要自己催帧：后台线程的 repaint 只保证一次
-    if app.pv.loading.is_some() || app.pv.open_rx.is_some() || app.pv.dir_rx.is_some() {
+    if app.pv.loading.is_some()
+        || app.pv.open_rx.is_some()
+        || app.pv.dir_rx.is_some()
+        || app.pv.apply_rx.is_some()
+    {
         ctx.request_repaint_after(Duration::from_millis(50));
     }
+}
+
+/// 视觉检查专用（仅 shot 版）：直接进到某个子目录，便于比对面包屑与树。
+#[cfg(feature = "shot")]
+pub(super) fn shot_enter(app: &mut App, dir: String) {
+    enter_dir(app, dir);
+}
+
+/// 视觉检查专用（仅 shot 版）：同步读完根目录再截图，避免截到“正在读取”。
+#[cfg(feature = "shot")]
+pub(super) fn shot_load(app: &mut App) {
+    let Some(path) = app.pv.path.clone() else {
+        return;
+    };
+    let data = preview::load_pw(&path, None);
+    if let preview::Preview::List {
+        items,
+        files,
+        bytes,
+        more,
+    } = &data
+    {
+        app.pv.dir_files = *files;
+        app.pv.dir_bytes = *bytes;
+        app.pv.dir_more = *more;
+        app.pv.subdirs = items
+            .iter()
+            .filter(|i| i.is_dir)
+            .map(|i| i.name.clone())
+            .collect();
+        app.pv.dirs_all = items
+            .iter()
+            .filter(|i| i.is_dir)
+            .map(|i| i.name.clone())
+            .collect();
+    }
+    app.pv.data = data;
+    app.pv.expanded.insert(String::new());
+}
+
+/// 视觉检查专用（仅 shot 版）：铺几条暂存改动，让底部暂存条与划线状态能截图。
+#[cfg(feature = "shot")]
+pub(super) fn stage_demo(app: &mut App, n: usize) {
+    let Some(path) = app.pv.path.clone() else {
+        return;
+    };
+    let preview::Preview::List { items, .. } = preview::load_pw(&path, None) else {
+        return;
+    };
+    let names: Vec<String> = items
+        .into_iter()
+        .filter(|i| !i.is_dir)
+        .map(|i| i.name)
+        .collect();
+    for name in names.iter().skip(1).take(n) {
+        app.pv.stage(Change::Delete(name.clone()));
+    }
+    if let Some(first) = names.first() {
+        app.pv.stage(Change::Rename {
+            from: first.clone(),
+            to: format!("renamed-{}", preview::base_of(first)),
+        });
+    }
+}
+
+/// 视觉检查专用（仅 shot 版）：把操作窗口画在根窗口上，让 eframe 的截图能截到。
+pub(super) fn render_root(app: &mut App, ctx: &egui::Context, p: &Pal) {
+    app.pv.placed = true;
+    remember_geom(app, ctx);
+    pump(app, ctx);
+    titlebar(app, ctx, p);
+    toolbar(app, ctx, p);
+    footer(app, ctx, p);
+    actions(app, ctx, p);
+    egui::CentralPanel::default()
+        .frame(egui::Frame::new().fill(p.bg))
+        .show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            body(app, ui, p);
+        });
+    menu(app, ctx, p);
+    rename_dialog(app, ctx, p);
+    toast(app, ctx, p);
 }
 
 fn remember_geom(app: &mut App, ctx: &egui::Context) {
@@ -353,6 +549,46 @@ fn chrome(app: &mut App, ctx: &egui::Context, p: &Pal) {
 
 fn pump(app: &mut App, ctx: &egui::Context) {
     use std::sync::mpsc::TryRecvError;
+
+    // 0) 收「应用改动」的回执
+    let mut applied = None;
+    if let Some(rx) = &app.pv.apply_rx {
+        match rx.try_recv() {
+            Ok(r) => applied = Some(r),
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => applied = Some(Err("后台线程已退出".to_string())),
+        }
+    }
+    if let Some(r) = applied {
+        app.pv.apply_rx = None;
+        app.pv.applying = None;
+        match r {
+            Ok(msg) => {
+                app.pv.unstage_all();
+                app.pv.toast = Some((msg, Instant::now(), false));
+                // 条目变了：重进当前目录拿新列表
+                let d = app.pv.dir.clone();
+                enter_dir(app, d);
+            }
+            Err(e) => app.pv.toast = Some((e, Instant::now(), true)),
+        }
+    }
+
+    // 0.5) 收搜索结果
+    let mut found = None;
+    if let Some(rx) = &app.pv.search_rx {
+        match rx.try_recv() {
+            Ok(v) => found = Some(v),
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => found = Some(Vec::new()),
+        }
+    }
+    if let Some(v) = found {
+        app.pv.search_rx = None;
+        app.pv.hits = Some(v);
+        // 结果列表替换了目录内容，旧的高亮容易指到不存在的条目
+        app.pv.sel.clear();
+    }
 
     // 1) 收双击打开的回执
     let mut msg = None;
@@ -579,6 +815,67 @@ fn apply_dir(app: &mut App, msg: preview::DirMsg) {
     }
 }
 
+/// 归档内搜索：后台按目录分页扫一遍归档，按名字（不区分大小写）匹配。
+fn start_search(app: &mut App, ctx: &egui::Context) {
+    let q = app.pv.query.trim().to_lowercase();
+    if q.is_empty() {
+        app.pv.hits = None;
+        app.pv.search_rx = None;
+        return;
+    }
+    let Some(path) = app.pv.path.clone() else {
+        return;
+    };
+    let pw = (!app.pw.password.trim().is_empty()).then(|| app.pw.password.clone());
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.pv.search_rx = Some(rx);
+    let ctx2 = ctx.clone();
+    std::thread::spawn(move || {
+        let mut hits: Vec<String> = Vec::new();
+        let mut queue = vec![String::new()];
+        let mut pages = 0usize;
+        while let Some(dir) = queue.pop() {
+            if hits.len() >= SEARCH_CAP || pages > SEARCH_PAGES {
+                break;
+            }
+            let mut offset = 0usize;
+            loop {
+                let (t2, r2) = std::sync::mpsc::channel();
+                preview::load_dir(path.clone(), dir.clone(), offset, pw.clone(), t2);
+                let Ok(msg) = r2.recv() else { break };
+                let preview::DirMsg::Page {
+                    items,
+                    subdirs,
+                    more,
+                    ..
+                } = msg
+                else {
+                    break;
+                };
+                if offset == 0 {
+                    queue.extend(subdirs);
+                }
+                let n = items.len();
+                for it in items {
+                    if preview::base_of(&it.name).to_lowercase().contains(&q) {
+                        hits.push(it.name);
+                        if hits.len() >= SEARCH_CAP {
+                            break;
+                        }
+                    }
+                }
+                pages += 1;
+                if !more || n == 0 || hits.len() >= SEARCH_CAP {
+                    break;
+                }
+                offset += n;
+            }
+        }
+        let _ = tx.send(hits);
+        ctx2.request_repaint();
+    });
+}
+
 fn enqueue(app: &mut App, name: &str) {
     if app.pv.queued.contains(name) || app.pv.tried.contains(name) || app.pv.queue.len() > 24 {
         return;
@@ -658,10 +955,10 @@ fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
             let painter = ui.painter().clone();
             let mut sk = Sk::new(ui, p, Pos2::ZERO, 1.0);
 
-            // 左：侧栏开关
+            // 左：侧栏开关（统一 30×30 的 ghost 图标按钮）
             let b1 = Rect::from_center_size(
                 Pos2::new(bar.left() + 30.0, bar.center().y),
-                Vec2::new(30.0, 28.0),
+                Vec2::new(30.0, 30.0),
             );
             if icon_button(&mut sk, b1, Ic::PanelLeft, app.pv.side, "pv-side") {
                 app.pv.side = !app.pv.side;
@@ -669,13 +966,13 @@ fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
 
             // 视图切换：列表 / 网格（和主界面的分段控件同一套观感）
             let seg = Rect::from_min_size(
-                Pos2::new(bar.left() + 54.0, bar.center().y - 14.0),
-                Vec2::new(62.0, 28.0),
+                Pos2::new(bar.left() + 54.0, bar.center().y - 15.0),
+                Vec2::new(64.0, 30.0),
             );
             sk.fill(seg, 8.0, p.card_alt);
-            let half = Rect::from_min_size(seg.min, Vec2::new(31.0, 28.0));
+            let half = Rect::from_min_size(seg.min, Vec2::new(32.0, 30.0));
             let half2 =
-                Rect::from_min_size(Pos2::new(seg.left() + 31.0, seg.top()), Vec2::new(31.0, 28.0));
+                Rect::from_min_size(Pos2::new(seg.left() + 32.0, seg.top()), Vec2::new(32.0, 30.0));
             if seg_cell(&mut sk, half, Ic::List, !app.pv.grid, "pv-vl") {
                 app.pv.grid = false;
             }
@@ -683,11 +980,35 @@ fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 app.pv.grid = true;
             }
 
+            // 中右：归档内的动作。删除只进暂存，绝不立即改原文件
+            // 统一 30 高、8 间距，从「校验」左缘往左排，别再和它叠在一起
+            let mut edge = bar.right() - 140.0;
+            let mut hit: Option<u8> = None;
+            for (k, (label, w)) in [("删除", 58.0f32), ("添加", 58.0), ("解压", 58.0)]
+                .into_iter()
+                .enumerate()
+            {
+                let r = Rect::from_center_size(
+                    Pos2::new(edge - w * 0.5, bar.center().y),
+                    Vec2::new(w, 30.0),
+                );
+                if sk.button(r, label, None, Btn::Ghost).clicked() {
+                    hit = Some(k as u8);
+                }
+                edge -= w + 8.0;
+            }
+            match hit {
+                Some(0) => stage_selected_delete(app),
+                Some(1) => app.ui.pickq = Some(PendingPick::PreviewAdd),
+                Some(2) => app.pv_extract_here(),
+                _ => {}
+            }
+
             // 右：校验当前归档（7z 测试 + SHA-256 / BLAKE3），再右边是预览栏开关
             if let Some(src) = app.pv.path.clone() {
                 let vb = Rect::from_center_size(
-                    Pos2::new(bar.right() - 92.0, bar.center().y),
-                    Vec2::new(64.0, 28.0),
+                    Pos2::new(bar.right() - 98.0, bar.center().y),
+                    Vec2::new(68.0, 30.0),
                 );
                 if sk.button(vb, "校验", None, Btn::Ghost).clicked() {
                     app.start_verify(src);
@@ -697,10 +1018,30 @@ fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
             // 右：预览栏开关，和左侧栏开关对称贴边（别再留一大段空白）
             let b2 = Rect::from_center_size(
                 Pos2::new(bar.right() - 30.0, bar.center().y),
-                Vec2::new(30.0, 28.0),
+                Vec2::new(30.0, 30.0),
             );
             if icon_button(&mut sk, b2, Ic::PanelRight, app.pv.panel, "pv-panel") {
                 app.pv.panel = !app.pv.panel;
+            }
+
+            // 搜索框：输入即开始在整个归档里找名字（改名 / 删除也按它的结果操作）
+            let before = app.pv.query.clone();
+            let sr = Rect::from_min_size(
+                Pos2::new(bar.left() + 128.0, bar.center().y - 15.0),
+                Vec2::new((edge - 24.0 - (bar.left() + 128.0)).clamp(120.0, 210.0), 30.0),
+            );
+            sk.edit_field(
+                sr.left(),
+                sr.top(),
+                sr.width(),
+                sr.height(),
+                &mut app.pv.query,
+                "在归档内搜索",
+                true,
+                &[],
+            );
+            if app.pv.query != before {
+                start_search(app, ctx);
             }
 
             // 中：概览（当前目录；分页只影响「已载入」，不影响统计口径）
@@ -714,7 +1055,8 @@ fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 "正在读取目录…".to_string()
             } else {
                 let mut s = format!(
-                    "本目录 {} 个文件 · {}",
+                    "{} 个文件夹 · {} 个文件 · {}",
+                    app.pv.subdirs.len(),
                     app.pv.dir_files,
                     widgets::human_bytes(app.pv.dir_bytes)
                 );
@@ -724,10 +1066,12 @@ fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 s
             };
             let f = theme::ui(11.5);
+            let info_x = sr.right() + 14.0;
+            let info_w = (edge - 12.0 - info_x).max(40.0);
             painter.text(
-                Pos2::new(bar.left() + 130.0, bar.center().y),
+                Pos2::new(info_x, bar.center().y),
                 Align2::LEFT_CENTER,
-                widgets::ellipsize(ui, &info, &f, bar.width() - 390.0),
+                widgets::ellipsize(ui, &info, &f, info_w),
                 f,
                 p.text3,
             );
@@ -777,8 +1121,9 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 p.text3,
             );
 
+            // 状态栏只读：改动数和按钮在它上面的独立操作条里，不再挤进 30 px
             let right = match &app.pv.data {
-                preview::Preview::List { .. } => "双击预览 · 右键解压选中项".to_string(),
+                preview::Preview::List { .. } => "双击预览 · 右键更多动作".to_string(),
                 preview::Preview::Info { .. } => "这类归档没有逐文件目录".to_string(),
                 preview::Preview::Locked { .. } => "目录已加密 · 输入密码后查看".to_string(),
                 preview::Preview::Failed(e) => e.clone(),
@@ -790,6 +1135,79 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 theme::ui(11.0),
                 p.text3,
             );
+        });
+}
+
+/// 暂存操作条：列表底部独立一条，只在有改动 / 正在写入时出现。
+/// 高度、按钮字号与主界面按钮规范一致（30 高、8 间距、圆角 9）。
+fn actions(app: &mut App, ctx: &egui::Context, p: &Pal) {
+    let n = app.pv.staged().len();
+    if n == 0 && app.pv.applying.is_none() {
+        return;
+    }
+    egui::TopBottomPanel::bottom("pv-actions")
+        .exact_height(ACTION_H)
+        .frame(egui::Frame::new().fill(p.surface))
+        .show(ctx, |ui| {
+            let bar =
+                Rect::from_min_size(ui.min_rect().min, Vec2::new(ui.available_width(), ACTION_H));
+            let painter = ui.painter().clone();
+            painter.line_segment(
+                [
+                    Pos2::new(bar.left(), bar.top() + 0.5),
+                    Pos2::new(bar.right(), bar.top() + 0.5),
+                ],
+                Stroke::new(1.0, p.divider),
+            );
+
+            let mut del = 0;
+            let mut ren = 0;
+            let mut add = 0;
+            for c in app.pv.staged() {
+                match c {
+                    Change::Delete(_) => del += 1,
+                    Change::Rename { .. } => ren += 1,
+                    Change::Add { .. } => add += 1,
+                }
+            }
+            let mut summary = format!("{n} 个待应用改动");
+            if del + ren + add > 0 {
+                summary.push_str(&format!(" · 删除 {del} · 改名 {ren} · 添加 {add}"));
+            }
+            painter.text(
+                Pos2::new(bar.left() + 16.0, bar.center().y),
+                Align2::LEFT_CENTER,
+                summary,
+                theme::ui(11.5),
+                p.warn,
+            );
+
+            let bh = 30.0;
+            let sk = Sk::new(ui, p, Pos2::ZERO, 1.0);
+            if let Some(msg) = app.pv.applying.clone() {
+                painter.text(
+                    Pos2::new(bar.right() - 16.0, bar.center().y),
+                    Align2::RIGHT_CENTER,
+                    msg,
+                    theme::ui(11.5),
+                    p.accent,
+                );
+                return;
+            }
+            let apply_r = Rect::from_min_size(
+                Pos2::new(bar.right() - 16.0 - 92.0, bar.center().y - bh * 0.5),
+                Vec2::new(92.0, bh),
+            );
+            let drop_r = Rect::from_min_size(
+                Pos2::new(apply_r.left() - 8.0 - 60.0, bar.center().y - bh * 0.5),
+                Vec2::new(60.0, bh),
+            );
+            if sk.button(apply_r, "应用改动", None, Btn::Primary).clicked() {
+                apply_changes(app, ctx);
+            }
+            if sk.button(drop_r, "放弃", None, Btn::Ghost).clicked() {
+                app.pv.unstage_all();
+            }
         });
 }
 
@@ -841,30 +1259,58 @@ fn body(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
 // ---------------------------------------------------------------------------
 
 fn draw_side(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
-    // 目录名由每次扫描顺带收集，侧栏不需要再遍历文件
+    // 子目录由每次扫描顺带收集。这里按路径排序后，只显示「父目录已展开」的节点，
+    // 形成真正的可折叠树；根永远在最上面。
     let mut dirs = app.pv.dirs_all.clone();
-    // 归档根总在第一位
-    dirs.insert(0, String::new());
+    dirs.sort();
+    dirs.dedup();
 
-    let rows = {
+    // 父目录集合：判断谁有子目录，避免每个节点都全表扫一遍
+    let mut parents: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for d in &dirs {
+        let parent = d.rsplit_once('/').map(|(x, _)| x).unwrap_or("");
+        parents.insert(parent);
+    }
+
+    let mut rows: Vec<(String, usize, bool)> = vec![(String::new(), 0, !dirs.is_empty())];
+    for d in &dirs {
+        let parent = d.rsplit_once('/').map(|(x, _)| x).unwrap_or("");
+        if !app.pv.expanded.contains(parent) {
+            continue;
+        }
+        rows.push((
+            d.clone(),
+            d.matches('/').count() + 1,
+            parents.contains(d.as_str()),
+        ));
+    }
+
+    let drawn = {
         let mut s = sk.sub(r);
-        s.scroll_rows(r, dirs.len(), 32.0, "pv-dirs")
+        s.scroll_rows(r, rows.len(), 30.0, "pv-dirs")
     };
-    for (i, row) in rows {
-        let d = &dirs[i];
+    for (i, row) in drawn {
+        let (d, depth, has_child) = &rows[i];
         let label = if d.is_empty() {
             app.pv.name.clone()
         } else {
             preview::base_of(d).to_string()
         };
-        let depth = if d.is_empty() { 0 } else { d.matches('/').count() + 1 };
-        let indent = depth as f32 * 14.0;
+        let indent = *depth as f32 * 15.0;
         let tr = Rect::from_min_size(
             Pos2::new(row.left() + 8.0, row.top() + 2.0),
             Vec2::new(row.width() - 16.0, row.height() - 4.0),
         );
-        let resp = sk.ui.interact(tr, egui::Id::new(("pv-dir", i)), Sense::click());
         let on = app.pv.dir == *d;
+        let chev = Rect::from_min_size(
+            Pos2::new(tr.left() + 4.0 + indent, tr.center().y - 9.0),
+            Vec2::new(18.0, 18.0),
+        );
+        // 行本体从箭头右侧开始：点箭头只折叠，不会顺手进目录
+        let body = Rect::from_min_max(Pos2::new(chev.right() + 2.0, tr.top()), tr.max);
+        let resp = sk
+            .ui
+            .interact(body, egui::Id::new(("pv-dir", d.clone())), Sense::click());
         let hv = widgets::anim_bool(sk.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.1);
         if on {
             sk.fill(tr, 7.0, p.accent_dim);
@@ -872,14 +1318,42 @@ fn draw_side(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
             sk.fill(tr, 7.0, theme::alpha(p.text, (16.0 * hv) as u8));
         }
         let cy = tr.center().y;
-        let icon_cx = tr.left() + 14.0 + indent;
+
+        if *has_child {
+            let open = app.pv.expanded.contains(d);
+            let cr = sk
+                .ui
+                .interact(chev, egui::Id::new(("pv-chev", d.clone())), Sense::click());
+            let chv = widgets::anim_bool(sk.ui.ctx(), cr.id.with("h"), cr.hovered(), 0.1);
+            if chv > 0.001 {
+                sk.fill(chev, 5.0, theme::alpha(p.text, (14.0 * chv) as u8));
+            }
+            sk.icon(
+                chev.center().x,
+                cy,
+                11.0,
+                if open { Ic::ChevronDown } else { Ic::ChevronRight },
+                p.text3,
+                1.8,
+                p.bg,
+            );
+            if cr.clicked() {
+                if open {
+                    app.pv.expanded.remove(d);
+                } else {
+                    app.pv.expanded.insert(d.clone());
+                }
+            }
+        }
+
+        let icon_cx = chev.right() + 10.0;
         let ic = if d.is_empty() { Ic::Archive } else { Ic::Folder };
         sk.icon(icon_cx, cy, 13.0, ic, if on { p.accent } else { p.text3 }, 1.8, p.bg);
         let f = theme::ui(11.5);
         sk.text_clip(
-            icon_cx + 13.0,
+            icon_cx + 12.0,
             cy,
-            tr.right() - 8.0 - (icon_cx + 13.0),
+            tr.right() - 8.0 - (icon_cx + 12.0),
             &label,
             f,
             if on { p.text } else { p.text2 },
@@ -1008,6 +1482,11 @@ fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         return;
     }
 
+    if app.pv.hits.is_some() {
+        search_results(app, sk, p, r);
+        return;
+    }
+
     let (dirs, files) = rows_of(app, &app.pv.dir);
 
     // 面包屑
@@ -1040,72 +1519,285 @@ fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         let off = app.pv.rows.len();
         request_dir(app, off);
     }
+
+    // 拖动文件悬停在窗口上：底部给一块虚线提示，说明拖进来是「加入暂存」
+    let hovering = sk.ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
+    if hovering {
+        let zone = Rect::from_min_size(
+            Pos2::new(list.left() + 12.0, list.bottom() - 52.0),
+            Vec2::new(list.width() - 24.0, 40.0),
+        );
+        sk.fill(zone, 10.0, theme::alpha(p.accent, 22));
+        dashed_rect(sk, zone, p.accent);
+        sk.text(
+            zone.center().x,
+            zone.center().y,
+            Align2::CENTER_CENTER,
+            "把文件拖进这个窗口即可加入归档（先进暂存）",
+            theme::ui(11.5),
+            p.accent,
+        );
+    }
+}
+
+/// 虚线框：egui 只有实线描边，这里按 9 px 一段自己画。
+fn dashed_rect(sk: &Sk, r: Rect, color: Color32) {
+    let p = sk.ui.painter();
+    let step = 9.0;
+    let mut x = r.left();
+    while x < r.right() {
+        let x2 = (x + step * 0.6).min(r.right());
+        p.line_segment([Pos2::new(x, r.top()), Pos2::new(x2, r.top())], Stroke::new(1.2, color));
+        p.line_segment(
+            [Pos2::new(x, r.bottom()), Pos2::new(x2, r.bottom())],
+            Stroke::new(1.2, color),
+        );
+        x += step;
+    }
+    let mut y = r.top();
+    while y < r.bottom() {
+        let y2 = (y + step * 0.6).min(r.bottom());
+        p.line_segment([Pos2::new(r.left(), y), Pos2::new(r.left(), y2)], Stroke::new(1.2, color));
+        p.line_segment(
+            [Pos2::new(r.right(), y), Pos2::new(r.right(), y2)],
+            Stroke::new(1.2, color),
+        );
+        y += step;
+    }
+}
+
+/// 搜索结果：整个归档的扁平列表（只列文件，单击选中、双击打开）。
+fn search_results(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
+    let hits = app.pv.hits.clone().unwrap_or_default();
+    let head = Rect::from_min_size(r.min, Vec2::new(r.width(), CRUMB_H));
+    let q = app.pv.query.clone();
+    sk.text(
+        head.left() + 16.0,
+        head.center().y,
+        Align2::LEFT_CENTER,
+        format!("搜索「{}」· {} 项", q, hits.len()),
+        theme::ui(11.5),
+        p.text2,
+    );
+    let cr = Rect::from_min_size(
+        Pos2::new(head.right() - 72.0, head.top() + 5.0),
+        Vec2::new(56.0, 20.0),
+    );
+    if sk.button(cr, "清除", None, Btn::Ghost).clicked() {
+        app.pv.query.clear();
+        app.pv.hits = None;
+        return;
+    }
+    let list = Rect::from_min_max(Pos2::new(r.left(), r.top() + CRUMB_H), r.max);
+    if hits.is_empty() {
+        sk.text(
+            list.center().x,
+            list.center().y,
+            Align2::CENTER_CENTER,
+            if app.pv.search_rx.is_some() {
+                "正在搜索…"
+            } else {
+                "没有匹配的条目"
+            },
+            theme::ui(12.0),
+            p.text3,
+        );
+        return;
+    }
+
+    let s = sk.sub(list);
+    let sp = crate::layout::scroll_begin(
+        s.ui,
+        list,
+        hits.len() as f32 * ROW_H,
+        "pv-hits",
+        crate::layout::scroll_bar_x(list),
+    );
+    let off = sp.off;
+    let first = (off / ROW_H).floor() as usize;
+    let last = (((off + list.height()) / ROW_H).ceil() as usize + 1).min(hits.len());
+    for i in first..last {
+        let row = Rect::from_min_size(
+            Pos2::new(list.left(), list.top() + i as f32 * ROW_H - off),
+            Vec2::new(list.width(), ROW_H),
+        );
+        let cy = row.center().y;
+        let name = hits[i].clone();
+        let resp = s
+            .ui
+            .interact(row, egui::Id::new(("pv-hit", i)), Sense::click_and_drag());
+        let on = app.pv.sel.contains(&name);
+        let hv = widgets::anim_bool(s.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.1);
+        if on {
+            s.fill(row, 0.0, p.accent_dim);
+        } else if hv > 0.001 {
+            s.fill(row, 0.0, theme::alpha(p.text, (14.0 * hv) as u8));
+        }
+        s.icon(
+            row.left() + 20.0,
+            cy,
+            15.0,
+            kind_icon(preview::kind_of(&name, false)),
+            if on { p.accent } else { p.text3 },
+            1.7,
+            p.bg,
+        );
+        s.text_clip(
+            row.left() + 40.0,
+            cy,
+            row.width() - 80.0,
+            &name,
+            theme::ui(12.0),
+            if on { p.text } else { p.text2 },
+        );
+        if resp.hovered() {
+            s.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if resp.clicked() {
+            app.pv.sel = vec![name.clone()];
+            app.pv.menu = None;
+        }
+        if resp.secondary_clicked() {
+            if !app.pv.sel.iter().any(|n| n == &name) {
+                app.pv.sel = vec![name.clone()];
+            }
+            app.pv.menu = resp.ctx.pointer_latest_pos();
+        }
+        if resp.double_clicked() {
+            app.pv_open_item(name, &resp.ctx);
+        }
+    }
+    crate::layout::scroll_end(s.ui, sp, p);
 }
 
 fn breadcrumb(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
-    let mut x = r.left() + 16.0;
     let cy = r.center().y;
     let f = theme::ui(11.5);
+    let left = r.left() + 16.0;
+    let right = r.right() - 16.0;
+    let avail = (right - left).max(60.0);
+    let segs: Vec<String> = if app.pv.dir.is_empty() {
+        Vec::new()
+    } else {
+        app.pv.dir.split('/').map(str::to_string).collect()
+    };
 
+    // 根名最多占 38%：归档名往往很长，先截断再谈路径，
+    // 不截的话整条面包屑会直接画进右侧详情栏（这就是之前“地址栏重叠”的原因）
     let root = app.pv.name.clone();
-    let w = sk.measure(&root, &f);
-    let root_r = Rect::from_min_size(Pos2::new(x, r.top() + 6.0), Vec2::new(w + 4.0, 18.0));
+    let cap = (avail * 0.38).clamp(70.0, 220.0);
+    let root_label = widgets::ellipsize(sk.ui, &root, &f, cap);
+    let root_w = sk.measure(&root_label, &f);
+    let mut x = left;
+    let root_r = Rect::from_min_size(Pos2::new(x, r.top() + 6.0), Vec2::new(root_w + 2.0, 18.0));
     let resp = sk.ui.interact(root_r, egui::Id::new("pv-crumb-root"), Sense::click());
     sk.text(
         x,
         cy,
         Align2::LEFT_CENTER,
-        &root,
+        &root_label,
         f.clone(),
-        if app.pv.dir.is_empty() { p.text } else { p.text2 },
+        if segs.is_empty() { p.text } else { p.text2 },
     );
-    if resp.hovered() && !app.pv.dir.is_empty() {
+    if resp.hovered() && !segs.is_empty() {
         sk.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    if resp.clicked() && !app.pv.dir.is_empty() {
+    if resp.clicked() && !segs.is_empty() {
         enter_dir(app, String::new());
         return;
     }
-    x += w + 6.0;
+    x += root_w;
+    if segs.is_empty() {
+        return;
+    }
 
-    if !app.pv.dir.is_empty() {
-        let mut acc = String::new();
-        for (i, seg) in app.pv.dir.split('/').enumerate() {
-            if i > 0 {
-                acc.push('/');
+    // 分隔符：所有绘制都按 right 收口，放不下的段落直接不画，
+    // 宁可少一段也不能越界压到别的面板上
+    let sep = |sk: &mut Sk, x: &mut f32| -> bool {
+        if *x + 12.0 > right {
+            return false;
+        }
+        sk.ui
+            .painter()
+            .text(Pos2::new(*x + 4.0, cy), Align2::LEFT_CENTER, "›", f.clone(), p.text3);
+        *x += 12.0;
+        true
+    };
+    if !sep(sk, &mut x) {
+        return;
+    }
+
+    // 层级太深：先试全部放下；放不下再折成「…」，并从末尾尽可能多保留几段
+    let widths: Vec<f32> = segs.iter().map(|s| sk.measure(s, &f)).collect();
+    let total: f32 = widths.iter().map(|w| w + 12.0).sum::<f32>();
+    let mut tail_start = 0usize;
+    let mut ellipsis = false;
+    if root_w + 12.0 + total > avail {
+        ellipsis = true;
+        let mut budget = right - x - 13.0 - 12.0;
+        let mut start = segs.len();
+        for i in (0..segs.len()).rev() {
+            let need = widths[i] + 12.0;
+            if need > budget {
+                break;
             }
-            acc.push_str(seg);
-            sk.ui.painter().text(
-                Pos2::new(x + 2.0, cy),
-                Align2::LEFT_CENTER,
-                "›",
-                f.clone(),
-                p.text3,
-            );
-            x += 12.0;
-            let label = seg.to_string();
-            let w = sk.measure(&label, &f);
-            let seg_r = Rect::from_min_size(Pos2::new(x, r.top() + 6.0), Vec2::new(w + 2.0, 18.0));
-            let resp = sk
-                .ui
-                .interact(seg_r, egui::Id::new(("pv-crumb", i)), Sense::click());
-            let last = acc == app.pv.dir;
-            sk.text(
-                x,
-                cy,
-                Align2::LEFT_CENTER,
-                &label,
-                f.clone(),
-                if last { p.text } else { p.text2 },
-            );
-            if resp.hovered() && !last {
-                sk.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            if resp.clicked() && !last {
-                enter_dir(app, acc.clone());
+            budget -= need;
+            start = i;
+        }
+        // 最后一段无论如何都留一个位置（下面会按剩余宽度再截断）
+        if start == segs.len() {
+            start = segs.len() - 1;
+        }
+        tail_start = start;
+    }
+    if ellipsis {
+        if x + 25.0 > right {
+            return;
+        }
+        sk.ui
+            .painter()
+            .text(Pos2::new(x, cy), Align2::LEFT_CENTER, "…", f.clone(), p.text3);
+        x += 13.0;
+        if !sep(sk, &mut x) {
+            return;
+        }
+    }
+
+    for i in tail_start..segs.len() {
+        let last = i + 1 == segs.len();
+        let mut label = segs[i].clone();
+        let mut w = sk.measure(&label, &f);
+        let room = right - x - if last { 0.0 } else { 12.0 };
+        if w > room.max(0.0) {
+            if room < 12.0 {
                 return;
             }
-            x += w + 6.0;
+            label = widgets::ellipsize(sk.ui, &segs[i], &f, room);
+            w = sk.measure(&label, &f);
+        }
+        let acc = segs[..=i].join("/");
+        let seg_r = Rect::from_min_size(Pos2::new(x, r.top() + 6.0), Vec2::new(w + 2.0, 18.0));
+        let resp = sk
+            .ui
+            .interact(seg_r, egui::Id::new(("pv-crumb", i)), Sense::click());
+        sk.text(
+            x,
+            cy,
+            Align2::LEFT_CENTER,
+            &label,
+            f.clone(),
+            if last { p.text } else { p.text2 },
+        );
+        if resp.hovered() && !last {
+            sk.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if resp.clicked() && !last {
+            enter_dir(app, acc);
+            return;
+        }
+        x += w + 12.0;
+        if x > right {
+            return;
         }
     }
 }
@@ -1136,7 +1828,7 @@ fn table(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, dirs: &[String], files: &
             let f = &files[i - dirs.len()];
             (f.name.clone(), false, f.size, f.mtime)
         };
-        let resp = s.ui.interact(row, egui::Id::new(("pv-row", i)), Sense::click());
+        let resp = s.ui.interact(row, egui::Id::new(("pv-row", i)), Sense::click_and_drag());
         let on = app.pv.sel.contains(&name);
         let hv = widgets::anim_bool(s.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.1);
         if on {
@@ -1167,6 +1859,20 @@ fn table(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, dirs: &[String], files: &
             theme::ui(12.0),
             if on { p.text } else { p.text2 },
         );
+        // 暂存标记压在最上面：待删除的名字划一道，一眼看得出哪些改动还没落地
+        let mark = staged_mark(app, &name);
+        if mark.is_some() {
+            let tw = s
+                .measure(preview::base_of(&name), &theme::ui(12.0))
+                .min(row.width() - 340.0);
+            s.ui.painter().line_segment(
+                [
+                    Pos2::new(row.left() + 40.0, cy + 0.5),
+                    Pos2::new(row.left() + 40.0 + tw, cy + 0.5),
+                ],
+                Stroke::new(1.0, p.warn),
+            );
+        }
         s.text(
             row.right() - 296.0,
             cy,
@@ -1179,9 +1885,13 @@ fn table(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, dirs: &[String], files: &
             row.right() - 170.0,
             cy,
             Align2::LEFT_CENTER,
-            if is_dir { "文件夹" } else { "" },
+            match mark {
+                Some(m) => m.to_string(),
+                None if is_dir => "文件夹".to_string(),
+                None => String::new(),
+            },
             theme::ui(10.5),
-            p.text3,
+            if mark.is_some() { p.warn } else { p.text3 },
         );
         s.text(
             row.right() - 88.0,
@@ -1207,7 +1917,10 @@ fn table(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, dirs: &[String], files: &
 }
 
 fn grid(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, dirs: &[String], files: &[Row]) -> bool {
-    let cols = (((r.width() - 28.0 + CELL_GAP) / (CELL_W + CELL_GAP)).floor() as usize).max(1);
+    let pad = 14.0;
+    let cols = (((r.width() - pad * 2.0 + CELL_GAP) / (CELL_W + CELL_GAP)).floor() as usize).max(1);
+    // 单元格按「可用宽度均分」放置：左右留一样宽，右边不会再甩出一大块空白
+    let step = (r.width() - pad * 2.0) / cols as f32;
     let thumb_h = (CELL_W - 12.0) * 0.75;
     let cell_h = 6.0 + thumb_h + 8.0 + 16.0 + 6.0;
     let n = dirs.len() + files.len();
@@ -1234,7 +1947,7 @@ fn grid(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, dirs: &[String], files: &[
             }
             let cell = Rect::from_min_size(
                 Pos2::new(
-                    r.left() + 14.0 + c as f32 * (CELL_W + CELL_GAP),
+                    r.left() + pad + c as f32 * step + ((step - CELL_W) * 0.5).max(0.0),
                     r.top() + 14.0 + rw as f32 * (cell_h + CELL_GAP) - off,
                 ),
                 Vec2::new(CELL_W, cell_h),
@@ -1247,7 +1960,7 @@ fn grid(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, dirs: &[String], files: &[
             } else {
                 (files[i - dirs.len()].name.clone(), false)
             };
-            let resp = s.ui.interact(cell, egui::Id::new(("pv-cell", i)), Sense::click());
+            let resp = s.ui.interact(cell, egui::Id::new(("pv-cell", i)), Sense::click_and_drag());
             let on = app.pv.sel.contains(&name);
             let hv = widgets::anim_bool(s.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.1);
             if on {
@@ -1304,14 +2017,29 @@ fn grid(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, dirs: &[String], files: &[
                     );
                 }
             }
+            let mark = staged_mark(app, &name);
             s.text_clip(
                 cell.left() + 7.0,
                 cell.bottom() - 12.0,
                 CELL_W - 14.0,
                 preview::base_of(&name),
                 theme::ui(10.5),
-                if on { p.text } else { p.text2 },
+                if mark.is_some() {
+                    p.warn
+                } else if on {
+                    p.text
+                } else {
+                    p.text2
+                },
             );
+            if let Some(m) = mark {
+                let tag = Rect::from_min_size(
+                    Pos2::new(cell.left() + 6.0, cell.top() + 4.0),
+                    Vec2::new(44.0, 16.0),
+                );
+                s.fill(tag, 8.0, theme::alpha(p.warn, 46));
+                s.text(tag.center().x, tag.center().y, Align2::CENTER_CENTER, m, theme::ui(9.5), p.warn);
+            }
 
             if resp.hovered() {
                 s.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1367,6 +2095,15 @@ fn handle_row(app: &mut App, name: &str, is_dir: bool, resp: &egui::Response, i:
         } else {
             app.pv_open_item(name.to_string(), &ctx);
         }
+    }
+    // 拖出：拖到资源管理器 / 别的程序，等于「解压到目标位置」
+    if resp.drag_started() {
+        let names = if app.pv.sel.iter().any(|n| n == name) {
+            app.pv.ordered_sel()
+        } else {
+            vec![name.to_string()]
+        };
+        drag_out(app, &ctx, names);
     }
 }
 
@@ -1476,6 +2213,19 @@ fn draw_panel(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         y += 20.0;
     }
     y += 6.0;
+    if let Some(m) = staged_mark(app, &name) {
+        let pr = Rect::from_min_size(Pos2::new(r.left() + pad, y - 9.0), Vec2::new(112.0, 18.0));
+        sk.fill(pr, 9.0, theme::alpha(p.warn, 42));
+        sk.text(
+            pr.center().x,
+            pr.center().y,
+            Align2::CENTER_CENTER,
+            format!("已暂存 · {m}"),
+            theme::ui(10.0),
+            p.warn,
+        );
+        y += 18.0;
+    }
     let meta_font = theme::ui(11.0);
     let rows = [
         ("类型", preview::type_label(&name, is_dir)),
@@ -1603,6 +2353,8 @@ fn menu(app: &mut App, ctx: &egui::Context, p: &Pal) {
         ("解压到此处", Some(Ic::Extract), ""),
         ("解压到…", Some(Ic::Folder), ""),
         ("用默认程序打开", Some(Ic::Play), ""),
+        ("删除（暂存）", Some(Ic::Trash), ""),
+        ("重命名…", None, ""),
     ];
     let (open, chosen) = widgets::popup_menu(ctx, p, pos, &header, &items);
     if !open {
@@ -1618,8 +2370,280 @@ fn menu(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 app.pv_open_item(n, ctx);
             }
         }
+        Some(3) => stage_selected_delete(app),
+        Some(4) => {
+            if let Some(n) = app.pv.sel.first().cloned() {
+                app.pv.rename = Some(Rename {
+                    from: n.clone(),
+                    text: preview::base_of(&n).to_string(),
+                    bad: false,
+                });
+            }
+        }
         _ => {}
     }
+}
+
+/// 拖出：先把选中的文件解到临时目录（拖放只能指向真实存在的文件），
+/// 再交给系统拖放；拖到资源管理器 / 别的程序就相当于「解压到目标位置」。
+fn drag_out(app: &mut App, ctx: &egui::Context, names: Vec<String>) {
+    if app.pv.applying.is_some() {
+        return;
+    }
+    let Some(path) = app.pv.path.clone() else {
+        return;
+    };
+    let files: Vec<String> = names
+        .into_iter()
+        .filter(|n| {
+            !n.is_empty()
+                && !app.pv.subdirs.iter().any(|d| d == n)
+                && !app.pv.rows.iter().any(|it| it.is_dir && &it.name == n)
+        })
+        .collect();
+    if files.is_empty() {
+        app.pv.toast = Some((
+            "文件夹请用右键「解压到此处」".into(),
+            Instant::now(),
+            true,
+        ));
+        return;
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!(
+        "miocompression-drag-{}-{stamp}",
+        std::process::id()
+    ));
+    if std::fs::create_dir_all(&dir).is_err() {
+        app.pv.toast = Some(("拖出失败：临时目录不可写".into(), Instant::now(), true));
+        return;
+    }
+    let pw = (!app.pw.password.trim().is_empty()).then(|| app.pw.password.clone());
+    let prog = crate::engine::Progress::new();
+    let conflicts = crate::engine::conflicts::Conflicts::with_policy(
+        crate::engine::conflicts::ConflictAct::Overwrite,
+    );
+    if let Err(e) = crate::engine::archive::extract_entries(
+        &path,
+        &dir,
+        &files,
+        pw.as_deref(),
+        &prog,
+        &conflicts,
+    ) {
+        app.pv.toast = Some((format!("拖出失败：{e:#}"), Instant::now(), true));
+        return;
+    }
+    let got: Vec<PathBuf> = files
+        .iter()
+        .filter_map(|n| {
+            let rel = crate::engine::fsutil::safe_rel(std::path::Path::new(
+                &crate::engine::rewrite::norm(n),
+            ))?;
+            let p = dir.join(rel);
+            p.exists().then_some(p)
+        })
+        .collect();
+    if got.is_empty() {
+        app.pv.toast = Some(("拖出失败：没有解出任何文件".into(), Instant::now(), true));
+        return;
+    }
+    if !crate::app::dragout::run(app.pv.hwnd.unwrap_or(0), &got) {
+        app.pv.toast = Some(("拖出失败：系统没有接受拖放".into(), Instant::now(), true));
+    }
+    ctx.request_repaint();
+}
+
+/// 把选中项标成待删除。目录按前缀整棵删，和重写时的口径一致。
+fn stage_selected_delete(app: &mut App) {
+    let names = app.pv.ordered_sel();
+    if names.is_empty() {
+        app.pv.toast = Some(("先选中要删除的文件".into(), Instant::now(), true));
+        app.pv.menu = None;
+        return;
+    }
+    let n = names.len();
+    for name in names {
+        app.pv.stage(Change::Delete(name));
+    }
+    app.pv.toast = Some((format!("已暂存 {n} 个删除 · 点「应用改动」才写入"), Instant::now(), false));
+    app.pv.menu = None;
+}
+
+/// 拖入 / 「添加」选中的文件进当前目录的暂存区。
+pub(super) fn stage_adds(app: &mut App, files: Vec<PathBuf>) {
+    if files.is_empty() {
+        return;
+    }
+    let dir = app.pv.dir.clone();
+    let n = files.len();
+    for src in files {
+        let Some(base) = src.file_name().map(|s| s.to_string_lossy().to_string()) else {
+            continue;
+        };
+        if base.is_empty() {
+            continue;
+        }
+        let dest = if dir.is_empty() {
+            base
+        } else {
+            format!("{dir}/{base}")
+        };
+        app.pv.stage(Change::Add { src, dest });
+    }
+    app.pv.toast = Some((
+        format!("已加入暂存 · {n} 个文件 · 点「应用改动」后写入归档"),
+        Instant::now(),
+        false,
+    ));
+}
+
+/// 归档内某个条目的暂存状态标签。
+fn staged_mark(app: &App, name: &str) -> Option<&'static str> {
+    for c in app.pv.staged() {
+        match c {
+            Change::Delete(n) if crate::engine::rewrite::hit(n, name) => return Some("待删除"),
+            Change::Rename { from, .. } if crate::engine::rewrite::hit(from, name) => {
+                return Some("已改名")
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// 重命名对话框：只改暂存里的名字，原归档要等「应用改动」才动。
+fn rename_dialog(app: &mut App, ctx: &egui::Context, p: &Pal) {
+    let Some(mut rn) = app.pv.rename.take() else {
+        return;
+    };
+    let screen = ctx.screen_rect();
+    let card = Rect::from_center_size(screen.center(), Vec2::new(392.0, 176.0));
+    let mut ui = crate::layout::overlay_ui(ctx, "pv-rename", screen);
+    let painter = ui.painter().clone();
+    painter.rect_filled(screen, CornerRadius::ZERO, Color32::from_black_alpha(96));
+    painter.rect_filled(card, CornerRadius::same(12), p.card);
+    painter.rect_stroke(
+        card,
+        CornerRadius::same(12),
+        Stroke::new(1.0, p.border),
+        StrokeKind::Inside,
+    );
+    painter.text(
+        Pos2::new(card.left() + 20.0, card.top() + 26.0),
+        Align2::LEFT_CENTER,
+        "重命名",
+        theme::semibold(13.0),
+        p.text,
+    );
+    painter.text(
+        Pos2::new(card.left() + 20.0, card.top() + 48.0),
+        Align2::LEFT_CENTER,
+        widgets::ellipsize(&ui, &rn.from, &theme::ui(10.5), card.width() - 40.0),
+        theme::ui(10.5),
+        p.text3,
+    );
+
+    let mut sk = Sk::new(&mut ui, p, Pos2::ZERO, 1.0);
+    sk.edit_field(
+        card.left() + 20.0,
+        card.top() + 64.0,
+        card.width() - 40.0,
+        34.0,
+        &mut rn.text,
+        "新名称",
+        true,
+        &[],
+    );
+
+    let bw = 84.0;
+    let by = card.bottom() - 20.0 - 30.0;
+    let ok_r = Rect::from_min_size(
+        Pos2::new(card.right() - 20.0 - bw, by),
+        Vec2::new(bw, 30.0),
+    );
+    let cancel_r = Rect::from_min_size(
+        Pos2::new(ok_r.left() - 8.0 - bw, by),
+        Vec2::new(bw, 30.0),
+    );
+    let mut done = false;
+    if sk.button(cancel_r, "取消", None, Btn::Ghost).clicked() {
+        done = true;
+    }
+    if sk.button(ok_r, "确定", None, Btn::Primary).clicked() {
+        let name = rn.text.trim().to_string();
+        if name.is_empty() || name.contains('/') || name.contains('\\') {
+            rn.bad = true;
+        } else {
+            let dir = rn.from.rfind('/').map(|i| &rn.from[..i + 1]).unwrap_or("");
+            app.pv.stage(Change::Rename {
+                from: rn.from.clone(),
+                to: format!("{dir}{name}"),
+            });
+            app.pv.toast = Some(("已暂存改名 · 点「应用改动」才写入".into(), Instant::now(), false));
+            done = true;
+        }
+    }
+    if !done {
+        app.pv.rename = Some(rn);
+    }
+}
+
+/// 「应用改动」：后台重写归档。成功才清空暂存，失败原文件不动。
+fn apply_changes(app: &mut App, ctx: &egui::Context) {
+    if app.pv.applying.is_some() {
+        return;
+    }
+    let Some(path) = app.pv.path.clone() else {
+        return;
+    };
+    let changes: Vec<Change> = app.pv.staged().to_vec();
+    if changes.is_empty() {
+        return;
+    }
+    // 分卷归档：重写只认单文件，动任何一卷都会把整组写坏，直接挡掉
+    if crate::engine::archive::volume_set(&path).is_some() {
+        app.pv.toast = Some((
+            "分卷归档暂不支持应用改动，请先合并成一卷".into(),
+            Instant::now(),
+            true,
+        ));
+        return;
+    }
+    // 前端先挡一道：不支持的格式不必起线程再失败
+    let ext = path
+        .extension()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if ext != "zip" && ext != "7z" {
+        app.pv.toast = Some((
+            "这种格式暂不支持应用改动（当前支持 ZIP / 7z）".into(),
+            Instant::now(),
+            true,
+        ));
+        return;
+    }
+    let pw = (!app.pw.password.trim().is_empty()).then(|| app.pw.password.clone());
+    let backup = app.ui.prefs.apply_backup;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let ctx2 = ctx.clone();
+    app.pv.applying = Some("正在应用改动…".into());
+    app.pv.apply_rx = Some(rx);
+    std::thread::spawn(move || {
+        if backup {
+            let mut bak = path.clone().into_os_string();
+            bak.push(".bak");
+            let _ = std::fs::copy(&path, PathBuf::from(bak));
+        }
+        let prog = crate::engine::Progress::new();
+        let r = crate::engine::rewrite::apply(&path, &changes, pw.as_deref(), &prog)
+            .map_err(|e| format!("{e:#}"));
+        let _ = tx.send(r);
+        ctx2.request_repaint();
+    });
 }
 
 fn toast(app: &mut App, ctx: &egui::Context, p: &Pal) {

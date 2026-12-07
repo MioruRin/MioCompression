@@ -400,8 +400,63 @@ impl<'a, 'b> Sk<'a, 'b> {
         );
     }
 
-    // ---- 页面骨架 --------------------------------------------------------
-    /// 页头：24px 标题 + 36px 处的说明。两者共用同一份坐标，六页一致。
+    // ---- 行内动作（设计规范）----------------------------------------------
+    //
+    // 密码库行尾的「填入 / 显示 / 编辑 / 删除」是标准样式：
+    // 无边框、24 高、hover 才浮出 22/255 的底色、文字 11.5、动作间距 2。
+    // 新增的行内入口（打开 / 清空 / 当前目录 …）一律走这两个方法，别再各画一套。
+    pub fn text_action(&self, r: Rect, id: egui::Id, label: &str, enabled: bool) -> egui::Response {
+        let resp = self.ui.interact(r, id, egui::Sense::click());
+        let hv = widgets::anim_bool(
+            self.ui.ctx(),
+            resp.id.with("h"),
+            enabled && resp.hovered(),
+            0.1,
+        );
+        if hv > 0.001 {
+            self.fill(r, 6.0, theme::alpha(self.pal.text2, (22.0 * hv) as u8));
+        }
+        let color = if enabled {
+            theme::mix(self.pal.text2, self.pal.text, hv)
+        } else {
+            theme::alpha(self.pal.text3, 110)
+        };
+        self.painter().text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            label,
+            theme::ui(11.5),
+            color,
+        );
+        if enabled && resp.hovered() {
+            self.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        resp
+    }
+
+    /// 只有图标的行内动作，末尾删除键用；`hot` 是 hover 时的强调色。
+    pub fn icon_action(&self, r: Rect, id: egui::Id, ic: Ic, hot: Color32) -> egui::Response {
+        let resp = self.ui.interact(r, id, egui::Sense::click());
+        let hv = widgets::anim_bool(self.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.1);
+        if hv > 0.001 {
+            self.fill(r, 6.0, theme::alpha(self.pal.text2, (22.0 * hv) as u8));
+        }
+        widgets::icon(
+            &self.painter(),
+            r.center(),
+            12.0,
+            ic,
+            theme::mix(self.pal.text3, hot, hv),
+            1.6,
+            self.pal.card,
+        );
+        if resp.hovered() {
+            self.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        resp
+    }
+
+    // ---- 页面骨架 --------------------------------------------------------    /// 页头：24px 标题 + 36px 处的说明。两者共用同一份坐标，六页一致。
     pub fn head(&self, title: &str, sub: &str) {
         self.text(0.0, 13.0, Align2::LEFT_CENTER, title, theme::semibold(24.0), self.pal.text);
         self.text(0.0, 45.0, Align2::LEFT_CENTER, sub, theme::ui(12.5), self.pal.text3);

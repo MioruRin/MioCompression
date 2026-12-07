@@ -432,7 +432,8 @@ pub fn popup_menu(
     painter.text(
         Pos2::new(mr.left() + 12.0, mr.top() + HEAD * 0.5),
         Align2::LEFT_CENTER,
-        header,
+        // 标题只当提示用：超长文件名必须省略，不能顶出弹窗边界
+        ellipsize(&ui, header, &theme::ui(10.5), W - 24.0),
         theme::ui(10.5),
         p.text3,
     );

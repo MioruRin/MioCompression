@@ -79,7 +79,8 @@ powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 | `app/view/` | 界面层，见 §3.2 |
 | `app/job.rs` | 任务生命周期：开始、轮询进度与事件、收尾、取消、同名冲突应答 |
 | `app/taskwin.rs` | 独立任务窗口（第二个 viewport）：准备页 → 运行页 → 结果页 |
-| `app/previewwin.rs` | 归档内容预览窗口（第三个 viewport）：列表 / 网格、右侧内容预览、选中解压 |
+| `app/previewwin.rs` | 归档内容预览窗口（第三个 viewport）：列表 / 网格、可折叠文件树、面包屑、归档内搜索、右侧内容预览；删除 / 重命名 / 添加的暂存与应用改动；条目拖出到资源管理器 |
+| `app/dragout.rs` | 预览窗拖出：先解到临时目录，再用 `SHCreateDataObject` + `SHDoDragDrop` 交给系统拖放 |
 | `app/inputs.rs` | 输入队列增删、后台体积统计、系统对话框结果分发、拖放 |
 | `app/elevate.rs` | 提权的父进程侧：起子进程、轮询状态文件、把冲突决策回写 |
 | `app/integrate.rs` | 右键菜单与文件关联的后台任务起停、轮询 |
@@ -97,7 +98,8 @@ powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 | `sysdlg.rs` | 系统原生文件 / 文件夹对话框（rfd → `IFileOpenDialog`），带 owner，跑在工作线程 |
 | `syscolor.rs` | 读系统深浅模式与强调色，只读 HKCU，1s 节流 |
 | `theme.rs` | 全部配色、字体注册、egui 样式注入。改颜色只改这里 |
-| `prefs.rs` | 界面偏好与工作状态持久化（`%APPDATA%\MioCompression\ui.cfg`） |
+| `prefs.rs` | 界面偏好与工作状态持久化（`%APPDATA%\MioCompression\ui.cfg`），`apply_backup` 控制改归档前是否备份 |
+| `userchoice.rs` | 默认打开方式：按当前用户 SID 写 `UserChoice`（UTC 时间戳 + 扩展名 Hash），写后核对并被系统改回时给出提示 |
 | `vault.rs` | 常用密码库（`vault.dat`，字节混淆，上限 40 条） |
 | `widgets.rs` | 矢量图标（Lucide 子集，码位在 `Ic::ch`）、动画小工具、省略号 |
 | `winfx.rs` | 无边框窗口的边框补正、系统信息（内存 / 版本）、命令行场景的父控制台附加 |
@@ -128,6 +130,7 @@ engine/
   job.rs        任务编排：JobOptions → 工作线程 → Summary / Event
   csa.rs        .csa 分块容器（读写）
   archive.rs    标准归档识别、创建、解压，魔数优先、扩展名兜底
+  rewrite.rs    归档内编辑：ZIP 原始字节复制 / 7z 解出重建，临时文件原子替换
   custom.rs     外部算法配置解析与校验（0.2.0 只读，不执行命令）
   zipwrite.rs   多线程 ZIP 写入
   rar.rs        RAR4 / RAR5 解压（unrar）
@@ -314,6 +317,8 @@ UAC 在后台线程里等，不能阻塞 UI，`Task::elev_rx` 就是给这条回
 
 悬停效果：主按钮向白混 10%，按下向黑混 8%；Ghost 与 Card 底色向 `hover_strong`、描边向 `accent` 混 35%。按钮宽度用 `sk.btn_w(label, 有无图标, kind)` 算，不要目测。
 
+列表行内动作单独一档：高 24、字号 11.5、动作间距 2、hover 浮出 22/255 的底色、圆角 6；主操作在左，删除图标在最右。统一走 `sk.text_action` / `sk.icon_action`，设计稿见 `design/preview.html` 的「设计规范 · 行内动作」。
+
 开关 `sk.switch`：轨道 34×20，圆点 14，四周内距 3，开是 `accent`，关是 `card_alt` 加描边。勾选框 `sk.check`：18×18，圆角 4，选中 `accent` 加 1.7 号白色对勾。滑杆 `sk.slider`：轨道 4px 圆角 2，圆点半径 7.5、2px 强调色描边，命中区上下各扩 8。分段 `sk.seg`：高 28，底槽圆角 8，选中格 `accent_dim` 圆角 6，字号 11。
 
 输入框和地址框同一套壳：圆角 9，底色 `card_alt`，1px `border` 描边；聚焦时描边 `accent`、1.4px，地址不合法时 `warn`、1px。右侧动作按钮高 24、圆角 6、字号 11，从右往左排，间隔 6。下拉触发器同输入框，展开时描边亮起；菜单圆角 12，内边距 6，行高 32，最多露 7 行，超出在卡内滚动，下方放不下就向上翻。
@@ -345,6 +350,22 @@ UAC 在后台线程里等，不能阻塞 UI，`Task::elev_rx` 就是给这条回
 | 关于 | 「更多」 |
 
 新增一页：`app::Page` 加变体，`page_key()` 给稳定数字，`view/mod.rs` 的 `page()` 加分支，`view/` 建文件并 `use xxx::*`，`chrome.rs` 加导航项，最后补 `hooks::page()` 的 `MIO_PAGE` 映射。
+
+行内动作：列表行尾统一用 `sk.text_action(rect, id, label, enabled)` 和 `sk.icon_action(rect, id, ic, hot)`，不要在各页内联 hover 逻辑。度量固定为高 24、字号 11.5、动作间距 2、hover 底色 `text` 22/255、圆角 6；主操作在左，删除图标永远在最右，一页只允许一个主色按钮。设计稿在 `design/preview.html` 的「设计规范 · 行内动作」页，改规范先改那一页。
+
+### 5.5 归档操作窗口（`previewwin.rs`）
+
+预览窗是唯一能改归档内容的地方，其他页面只负责把它打开：
+
+- **入口**：压缩队列归档行、解压页归档行、归档内容标题右侧「在窗口中打开」、任务完成页「打开归档」、快捷模式文件行「打开」。行内入口常显，双击或 Enter 等价；表头「打开」只作用于已选中的那一行，避免多个归档时猜错。
+- **暂存模型**：删除 / 重命名 / 添加只改内存里的 `staged`，列表和网格显示「待删除 / 已改名」标记；底部操作条显示「N 个待应用改动」，点「应用改动」才调用 `engine::rewrite::apply`。放弃即清空暂存，原归档不动。
+- **ZIP 重写**：用 `zip` 的 `raw_copy_file` 保留未改动条目的原始压缩流与加密字节；删除的条目不写，改名的换名写入，新增条目重新压缩；最后写同目录临时文件并原子替换。
+- **7z 重写**：解到临时目录 → 在文件系统上执行删 / 改名 / 拷入 → 用原密码、原头加密设置调用 `native::write::create_7z` 重建。临时目录的每个顶层子项分别作为输入，保证归档内顶层名不变。7z 没有字节级复制能力，大归档会明显慢于 ZIP。
+- **备份**：偏好 `apply_backup`（默认开）控制写回前是否复制一份 `.bak`；界面在解压页设置区提供开关。
+- **限制**：分卷归档在入口和引擎两处都禁用「应用改动」；只支持 ZIP / 7z，其他格式前端先挡。
+- **拖出**：`dragout.rs` 先把选中项解到临时目录，再 `SHParseDisplayName` + `SHCreateDataObject` + `SHDoDragDrop` 交给系统；语义是复制，不改原归档，临时文件由调用方清理。
+- **搜索 / 树 / 面包屑**：搜索在后台扫全包按名称过滤，结果是扁平列表；左树按需展开并自动展开当前目录的祖先；面包屑按内容区宽度收口，根名截断、深层折叠成 `…`，不会画进右侧详情栏。
+
 
 ## 6. 系统集成
 
@@ -395,6 +416,7 @@ DLL 用版本化文件名 `MioCompressionMenu-v<unix秒>.dll`，从不覆盖已�
 
 - 老目录 `PackForge` 在首次读取时自动迁移，迁移代码不要删。
 - 偏好里的数字解析失败就保持默认，不能因为一行坏数据丢掉整套设置。
+- 归档改写默认先写 `.bak`（`apply_backup`，默认开），临时文件必须与原归档同目录，rename 才是同卷原子替换。
 - 删掉 `ui.cfg` 等于恢复默认，这是文档化的用户操作，不要加隐藏状态。
 
 ## 8. 检查更新（`update.rs`）
@@ -453,7 +475,7 @@ DLL 用版本化文件名 `MioCompressionMenu-v<unix秒>.dll`，从不覆盖已�
 | 手段 | 覆盖什么 |
 | --- | --- |
 | GitHub Actions（`.github/workflows/ci.yml`） | push / PR 时在 windows-latest 跑 `cargo check --locked` 和 `cargo test --locked --bins`，clippy 只提示不阻塞 |
-| `cargo test --offline --bins` | 输出名推导、CSA 往返、提权作业文件、Zip 分块、冲突闸门、预览分页、版本比较、URL 取 tag 等 |
+| `cargo test --offline --bins` | 输出名推导、CSA 往返、提权作业文件、Zip 分块、冲突闸门、预览分页、版本比较、URL 取 tag、归档重写（ZIP / 7z 往返）等 |
 | `--selftest` | 全算法往返一致性、真实吞吐、密码库 |
 | `--jobtest` | 任务编排路径（CSA / ZIP / TAR / 单流） |
 | `shot` 特性 + `MIO_*` | 视觉回归：把界面摆成指定状态后截图比对 |
@@ -467,7 +489,7 @@ $env:MIO_PAGE = "about"; $env:MIO_THEME = "dark"; $env:MIO_NOANIM = "1"
 cargo run --offline --features shot
 ```
 
-其余钩子 `MIO_MODAL` / `MIO_PICKER` / `MIO_CONFLICT` / `MIO_TOAST` / `MIO_DROP` / `MIO_BUSY` / `MIO_TASK` / `MIO_QUICK` / `MIO_TASKSHOT` / `MIO_ACCENT` / `MIO_FOLLOW` 见 `app/hooks.rs`。它们只在 `shot` 特性下参与编译，不要当成后门搬进主流程。
+其余钩子 `MIO_MODAL` / `MIO_PICKER` / `MIO_CONFLICT` / `MIO_TOAST` / `MIO_DROP` / `MIO_BUSY` / `MIO_TASK` / `MIO_QUICK` / `MIO_TASKSHOT` / `MIO_ACCENT` / `MIO_FOLLOW` 见 `app/hooks.rs`；预览窗与队列另有 `MIO_PREVIEW` / `MIO_PVSHOT` / `MIO_PV_DIR` / `MIO_PV_STAGE` / `MIO_PV_WAIT` / `MIO_QSEL` / `MIO_QPV`。它们只在 `shot` 特性下参与编译，不要当成后门搬进主流程。
 
 改完至少跑 `cargo check --offline` 和 `cargo test --offline --bins`，有界面改动再截一张改动页的图看一眼。
 
@@ -492,6 +514,8 @@ cargo run --offline --features shot
 
 ### Shell 与注册表
 
+- 默认打开方式勾选后过一两秒又自己取消：`UserChoice` 的 `LastWriteTime` 是 FILETIME，但 Hash 计算和系统校验都按 **UTC** 解释。用 `GetLocalTime` 再转 `SystemTimeToFileTime` 在东八区会整体偏 8 小时，Hash 必然对不上。只用 UTC。另外只给主扩展名写 `UserChoice`，不要给 `.z01–.z99` / `.001–.099` 批量写，系统会把分卷扩展名上的无效项当成篡改。
+- 系统仍拒绝默认程序：`UserChoice` 受保护，写后要重新读出来核对；被改回去时不要循环重试，直接提示用户去「设置 → 默认应用」。
 - 预览网格里图标是黑方块：`ICONINFO` 的字段顺序是 `fIcon, xHotspot, yHotspot, hbmMask, hbmColor`，写反会把 1bpp 掩码当彩色位图。掩码存在时必须参与 alpha 合成，见 `shellicon.rs`。
 - 卸载后仍显示已安装：`open_subkey` 拿到的是只读句柄，`set_value` 会静默失败，写标记要用 `open_subkey_with_flags(KEY_READ | KEY_WRITE)`。另外 `installed()` 要两个判据同时成立：自己的 `Installed=1`，且 `HKCU\Software\Classes\PackagedCom\Package\MioCompressionMenu_*` 存在，缓存 0.7s。否则从系统设置里移掉的包会让界面一直说已安装。
 - 右键菜单装了不出现：先重启资源管理器；还没有就看是否退回了经典动词（界面会提示），以及清单 `ItemType` 是否只用了 `*` / `.ext` / `Directory` / `Directory\Background`。
@@ -542,3 +566,4 @@ cargo run --offline --features shot
 - 0.2.0 引入 `7z.dll`，已接入加载、格式探测、列条目、7z 创建（AES-256、`-hp` 头加密、分卷、固实 / 字典）、`.001` 分卷读取、RAR 分卷解压，以及 ISO / CAB / LZH / CPIO / DEB / RPM / WIM 的预览与整包解压。
 - RAR 分卷解压依赖 `7z.dll` 的 `IArchiveOpenVolumeCallback`，加密分卷通过 `ICryptoGetTextPassword` 取密码，`-p` 与 `-hp` 都支持；单卷加密 RAR 仍由 `unrar` 处理。
 - 不提供裸 exe：程序依赖同目录的 `7z.dll`，只拿走一个 exe 会提示缺少引擎。
+- 归档内编辑只支持 ZIP / 7z，分卷归档禁用「应用改动」。7z 是解出重建，耗时和磁盘占用都高于 ZIP 的字节级重写；加密 7z 重建沿用原密码与头加密，但重新压缩后的字节不再与旧包相同。

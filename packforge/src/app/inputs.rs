@@ -14,13 +14,62 @@ impl App {
     }
 
     pub(super) fn total_input(&self) -> u64 {
-        self.list()
-            .iter()
-            .map(|p| self.files.sizes.get(p).copied().unwrap_or(0))
-            .sum()
+        self.list().iter().map(|p| self.size_of(p)).sum()
     }
 
+    /// 解压页上的分卷归档：整组卷的信息。压缩页上不认——那里一卷就是一卷。
+    pub(super) fn volume_of(&self, p: &std::path::Path) -> Option<crate::engine::archive::VolumeSet> {
+        if self.ui.page != Page::Extract {
+            return None;
+        }
+        crate::engine::archive::volume_set(p)
+    }
+
+    /// 队列行的显示名与类型说明。分卷归档是一个归档而不是好几个文件：
+    /// 名字用归档本名，类型里带卷数，体积按整组合计。
+    pub(super) fn input_label(&self, p: &std::path::Path) -> (String, String) {
+        if let Some(v) = self.volume_of(p) {
+            return (v.label(), v.kind());
+        }
+        let name = p
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| p.display().to_string());
+        let kind = if p.is_dir() {
+            "文件夹".to_string()
+        } else {
+            p.extension()
+                .map(|e| e.to_string_lossy().to_uppercase())
+                .unwrap_or_default()
+        };
+        (name, kind)
+    }
+
+    /// 体积。解压页上的分卷按整组合计：几十上百个卷逐个查文件属性不算便宜，
+    /// 结果缓存两秒。
     pub(super) fn size_of(&self, p: &std::path::Path) -> u64 {
+        if let Some(v) = self.volume_of(p) {
+            use std::cell::RefCell;
+            thread_local! {
+                static VOL: RefCell<std::collections::HashMap<PathBuf, (u64, Instant)>> =
+                    RefCell::new(std::collections::HashMap::new());
+            }
+            return VOL.with(|m| {
+                if let Some((n, t)) = m.borrow().get(p) {
+                    if t.elapsed() < std::time::Duration::from_secs(2) {
+                        return *n;
+                    }
+                }
+                let n: u64 = v
+                    .parts
+                    .iter()
+                    .filter_map(|q| std::fs::metadata(q).ok())
+                    .map(|md| md.len())
+                    .sum();
+                m.borrow_mut().insert(p.to_path_buf(), (n, Instant::now()));
+                n
+            });
+        }
         self.files.sizes.get(p).copied().unwrap_or(0)
     }
 
@@ -28,6 +77,13 @@ impl App {
         let extract = self.ui.page == Page::Extract;
         let mut fresh: Vec<PathBuf> = Vec::new();
         for p in list {
+            // 解压页上分卷归档按整组算一个归档：拖进来几个卷都只留一行，记主卷
+            // （`.zip` / `.001`），解压与预览都从它进
+            let p = if extract {
+                crate::engine::archive::volume_set(&p).map(|v| v.main).unwrap_or(p)
+            } else {
+                p
+            };
             let dst = if extract { &mut self.files.ext_inputs } else { &mut self.files.comp_inputs };
             if !dst.iter().any(|x| x == &p) {
                 dst.push(p.clone());
@@ -288,6 +344,13 @@ impl App {
                 .as_ref()
                 .and_then(|p| p.parent().map(|d| d.to_path_buf()))
                 .unwrap_or_else(|| self.resolve_out())
+        } else if what == PendingPick::PreviewAdd {
+            // 预览窗的「添加」：从归档所在目录起步，方便就近挑文件
+            self.pv
+                .path
+                .as_ref()
+                .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+                .unwrap_or_else(|| self.resolve_out())
         } else if what == PendingPick::BrowseOut {
             self.resolve_out()
         } else {
@@ -305,6 +368,8 @@ impl App {
         let ctx2 = ctx.clone();
         let title = if what == PendingPick::PreviewExtract {
             "解压到…"
+        } else if what == PendingPick::PreviewAdd {
+            "选择要添加的文件"
         } else if self.ui.page == Page::Extract {
             "选择要解压的归档"
         } else {
@@ -313,7 +378,9 @@ impl App {
         .to_string();
         std::thread::spawn(move || {
             let picked = match what {
-                PendingPick::AddInputs => sysdlg::Picked::Files(sysdlg::pick_files(owner, &start, &title)),
+                PendingPick::AddInputs | PendingPick::PreviewAdd => {
+                    sysdlg::Picked::Files(sysdlg::pick_files(owner, &start, &title))
+                }
                 _ => sysdlg::Picked::Folder(sysdlg::pick_folder(owner, &start)),
             };
             let _ = tx.send(picked);
@@ -350,6 +417,9 @@ impl App {
             }
             (PendingPick::PreviewExtract, sysdlg::Picked::Folder(Some(d))) => {
                 self.pv_extract(d);
+            }
+            (PendingPick::PreviewAdd, sysdlg::Picked::Files(files)) => {
+                super::previewwin::stage_adds(self, files);
             }
             _ => {}
         }

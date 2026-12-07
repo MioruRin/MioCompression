@@ -22,6 +22,7 @@ mod sysdlg;
 mod syscolor;
 mod update;
 mod widgets;
+mod userchoice;
 mod winfx;
 
 use eframe::egui;

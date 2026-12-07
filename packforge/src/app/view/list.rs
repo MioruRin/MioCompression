@@ -21,8 +21,20 @@ pub(super) fn queue_h(n: usize) -> f32 {
     40.0 + ROW_H * n.clamp(1, LIST_MAX) as f32 + LIST_PAD
 }
 
-/// 队列里的一行：22 方块图标 + 两行文字 + 大小 + 悬停删除
-pub(super) fn prow(sk: &mut Sk, p: &Pal, r: Rect, name: &str, sub: &str, size: u64, is_dir: bool, i: usize) -> bool {
+/// 队列里的一行：22 方块图标 + 两行文字 + 大小 + 常显「打开」+ 悬停删除。
+/// `reserve` 是右侧「打开」按钮占掉的宽度；返回 (删除, 单击, 双击)。
+pub(super) fn prow(
+    sk: &mut Sk,
+    p: &Pal,
+    r: Rect,
+    name: &str,
+    sub: &str,
+    size: u64,
+    is_dir: bool,
+    i: usize,
+    sel: bool,
+    reserve: f32,
+) -> (bool, bool, bool) {
     let resp = sk
         .ui
         .interact(r, egui::Id::new(("prow", i)), Sense::click());
@@ -37,6 +49,13 @@ pub(super) fn prow(sk: &mut Sk, p: &Pal, r: Rect, name: &str, sub: &str, size: u
         .interact(xr, egui::Id::new(("prow-x", i)), Sense::click());
     let hv = widgets::anim_bool(sk.ui.ctx(), resp.id.with("h"), resp.hovered() || xresp.hovered(), 0.1);
     let painter = sk.painter();
+    if sel {
+        painter.rect_filled(
+            r.shrink2(Vec2::new(6.0, 2.0)),
+            CornerRadius::same(8),
+            p.accent_dim,
+        );
+    }
     if hv > 0.001 {
         painter.rect_filled(
             r.shrink2(Vec2::new(6.0, 2.0)),
@@ -59,7 +78,7 @@ pub(super) fn prow(sk: &mut Sk, p: &Pal, r: Rect, name: &str, sub: &str, size: u
     let sz = widgets::human_bytes(size);
     let szf = theme::ui(11.0);
     let szw = sk.measure(&sz, &szf);
-    let maxw = (r.right() - 44.0 - tx) / sk.k - szw - 8.0;
+    let maxw = (r.right() - 44.0 - reserve - tx) / sk.k - szw - 8.0;
     painter.text(
         Pos2::new(tx, r.center().y - 6.5),
         Align2::LEFT_CENTER,
@@ -75,7 +94,7 @@ pub(super) fn prow(sk: &mut Sk, p: &Pal, r: Rect, name: &str, sub: &str, size: u
         p.text3,
     );
     painter.text(
-        Pos2::new(r.right() - 46.0, r.center().y),
+        Pos2::new(r.right() - 46.0 - reserve, r.center().y),
         Align2::RIGHT_CENTER,
         sz,
         szf,
@@ -93,7 +112,7 @@ pub(super) fn prow(sk: &mut Sk, p: &Pal, r: Rect, name: &str, sub: &str, size: u
             p.card,
         );
     }
-    xresp.clicked()
+    (xresp.clicked(), resp.clicked(), resp.double_clicked())
 }
 
 pub(super) fn frow(sk: &mut Sk, p: &Pal, r: Rect, name: &str, extra: &str, size: u64, is_dir: bool) {
@@ -156,17 +175,27 @@ pub(super) fn empty_archive(app: &mut App, sk: &mut Sk, y: f32) {
     let h = list_h(0);
     let r = sk.rect(0.0, y, DW, h);
     let cy = y + h / 2.0;
-    let label = "添加归档后，这里会列出其中的文件";
+    let label = "还没有选择归档";
     let lf = theme::ui(12.5);
     let lw = sk.measure(label, &lf);
     let tip = "· 超过 5000 项时按需加载";
     let tf = theme::ui(11.5);
     let tw = sk.measure(tip, &tf);
-    let total = 26.0 + 8.0 + lw + 8.0 + tw;
+    let btn_w = 76.0;
+    let total = 26.0 + 8.0 + lw + 8.0 + tw + 16.0 + btn_w;
     let x0 = (DW - total) / 2.0;
     sk.icon(x0 + 11.0, cy, 18.0, Ic::Archive, p.text3, 1.7, p.card);
     sk.text(x0 + 30.0, cy, Align2::LEFT_CENTER, label, lf, p.text2);
     sk.text(x0 + 30.0 + lw + 8.0, cy, Align2::LEFT_CENTER, tip, tf, p.text3);
+    let br = sk.rect(
+        x0 + 26.0 + 8.0 + lw + 8.0 + tw + 16.0,
+        cy - 13.0,
+        btn_w,
+        26.0,
+    );
+    if sk.button(br, "选择归档", None, Btn::Ghost).clicked() {
+        app.pick(PendingPick::AddInputs);
+    }
     let hit = sk.ui.interact(r, egui::Id::new("empty-archive"), Sense::click());
     if hit.hovered() {
         sk.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -174,6 +203,20 @@ pub(super) fn empty_archive(app: &mut App, sk: &mut Sk, y: f32) {
     if hit.clicked() {
         app.pick(PendingPick::AddInputs);
     }
+}
+
+/// 归档内容正在读取：骨架条 + 一行说明，别留一块纯空白让人以为坏了。
+pub(super) fn loading_archive(sk: &mut Sk, y: f32) {
+    let p = sk.pal.clone();
+    let h = list_h(0);
+    sk.text(
+        DW / 2.0,
+        y + h / 2.0,
+        Align2::CENTER_CENTER,
+        "正在读取目录…",
+        theme::ui(11.5),
+        p.text3,
+    );
 }
 
 pub(super) fn preview_list(app: &mut App, sk: &mut Sk, y: f32, h: f32) {

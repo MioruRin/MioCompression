@@ -328,8 +328,8 @@ section { width:1180px; margin:0 0 30px; }
 .cap { font-size:12px; color:#7D8296; margin:0 0 8px 2px; letter-spacing:.5px; }
 </style></head><body>
 <div class="top"><h1>MioCompression · 界面预览</h1>
-<p>23 屏，全部按 1180×820 逻辑像素、1:1 排版。滚动查看，或点上面的标签跳转。</p></div>
-<div class="nav"><a href="#s-compress">压缩 · 空</a><a href="#s-compress2">压缩 · 已选文件</a><a href="#s-extract0">解压 · 空</a><a href="#s-extract">解压 · 已选</a><a href="#s-vault">密码库</a><a href="#s-engine">引擎与硬件</a><a href="#s-integrate">系统集成</a><a href="#s-about">关于</a><a href="#s-light">浅色主题</a><a href="#s-more">导航 · 更多</a><a href="#s-drop">拖拽落点</a><a href="#s-toast_ok">轻提示 · 成功</a><a href="#s-toast_err">轻提示 · 失败</a><a href="#s-pick_files">选择文件</a><a href="#s-pick_folder">选择文件夹</a><a href="#s-pick_new">新建文件夹</a><a href="#s-conflict">同名冲突</a><a href="#s-pw_add">添加密码</a><a href="#s-pw_pick">选择常用密码</a><a href="#s-pw_pick_empty">密码库为空</a><a href="#s-task_run">任务窗口 · 进行中</a><a href="#s-task_done">任务窗口 · 完成</a><a href="#s-task_fail">任务窗口 · 失败</a></div>
+<p>24 屏，全部按 1180×820 逻辑像素、1:1 排版。滚动查看，或点上面的标签跳转。</p></div>
+<div class="nav"><a href="#s-compress">压缩 · 空</a><a href="#s-compress2">压缩 · 已选文件</a><a href="#s-extract0">解压 · 空</a><a href="#s-extract">解压 · 已选</a><a href="#s-vault">密码库</a><a href="#s-actions">设计规范 · 行内动作</a><a href="#s-engine">引擎与硬件</a><a href="#s-integrate">系统集成</a><a href="#s-about">关于</a><a href="#s-light">浅色主题</a><a href="#s-more">导航 · 更多</a><a href="#s-drop">拖拽落点</a><a href="#s-toast_ok">轻提示 · 成功</a><a href="#s-toast_err">轻提示 · 失败</a><a href="#s-pick_files">选择文件</a><a href="#s-pick_folder">选择文件夹</a><a href="#s-pick_new">新建文件夹</a><a href="#s-conflict">同名冲突</a><a href="#s-pw_add">添加密码</a><a href="#s-pw_pick">选择常用密码</a><a href="#s-pw_pick_empty">密码库为空</a><a href="#s-task_run">任务窗口 · 进行中</a><a href="#s-task_done">任务窗口 · 完成</a><a href="#s-task_fail">任务窗口 · 失败</a></div>
 <div class="stage"><section id="s-compress"><div class="cap">压缩 · 空</div>
 <div class="win ">
   <div class="titlebar">
@@ -620,6 +620,64 @@ section { width:1180px; margin:0 0 30px; }
           <div class="muted" style="margin-top:6px;line-height:1.65">同一密码只保留一条，重复使用会刷新最近使用时间。</div></div>
         <div style="flex:1"><div style="font-size:12px;font-weight:600;color:var(--text2)">上限</div>
           <div class="muted" style="margin-top:6px;line-height:1.65">最多 40 条，超出后淘汰最久未使用的那条。</div></div>
+      </div>
+    </div>
+  <div class="dock"><span class="dot"></span><span class="st">就绪</span><span class="r">16 线程</span></div>
+  
+</div></section><section id="s-actions"><div class="cap">设计规范 · 行内动作</div>
+<div class="win ">
+  <div class="titlebar">
+    <div class="brand"><img src="logo.png"><span>MioCompression</span></div>
+    <div class="wbtn min"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" stroke-width="1.1"/></svg></div><div class="wbtn max"><svg width="10" height="10" viewBox="0 0 10 10"><rect x="1.2" y="1.2" width="7.6" height="7.6" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.1"/></svg></div><div class="wbtn close"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M1.6 1.6l6.8 6.8M8.4 1.6l-6.8 6.8" stroke="currentColor" stroke-width="1.1"/></svg></div>
+  </div>
+  <div class="tabs"><div class="tab">压缩</div><div class="tab">解压</div><div class="tab">密码库</div><div class="tab">更多<span class="chev"><svg width="9" height="9" viewBox="0 0 10 10"><path d="M2 4l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span></div></div>
+  <div class="themebtn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.4M12 19v2.4M2.6 12h2.4M19 12h2.4M5.4 5.4l1.7 1.7M16.9 16.9l1.7 1.7M18.6 5.4l-1.7 1.7M7.1 16.9l-1.7 1.7"/></svg></div>
+  <div class="page">
+      <div class="h1">行内动作</div>
+      <div class="sub">列表行尾的动作统一用这一款：无边框文字按钮 + 末尾图标按钮，hover 才浮出底色。</div>
+
+      <div class="sec" style="top:62px"><b>归档行</b><i></i>
+        <span class="tail">主操作在左，删除在最右</span></div>
+      <div class="card" style="top:86px;height:132px;padding:8px"><div class="frow" style="height:44px">
+          <span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="4.5" rx="1.2"/><path d="M5 9v9a2 2 0 002 2h10a2 2 0 002-2V9"/><path d="M10 13h4"/></svg></span>
+          <div style="width:250px"><div class="nm">072project_The Demon King's Reclusive Strategist_CN.zip</div>
+            <div class="muted" style="font-size:10.5px">ZIP 文档 · C:\Users\mioru\Downloads</div></div>
+          <div style="flex:1"></div>
+          <div style="width:64px;font-size:11px;color:var(--text3);text-align:right">16.7 MB</div>
+          <span class="act" style="margin-left:14px;display:flex;gap:2px"><span class="btn quiet sm">打开</span><span class="btn quiet sm"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h16M9 7V5h6v2M6.5 7l.8 12.2A2 2 0 009.3 21h5.4a2 2 0 002-1.8L17.5 7"/><path d="M10 11v6M14 11v6"/></svg></span></span>
+        </div><div class="frow" style="height:44px">
+          <span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="4.5" rx="1.2"/><path d="M5 9v9a2 2 0 002 2h10a2 2 0 002-2V9"/><path d="M10 13h4"/></svg></span>
+          <div style="width:250px"><div class="nm">backup-2026-11-30.csa</div>
+            <div class="muted" style="font-size:10.5px">CSA 文档 · D:\备份</div></div>
+          <div style="flex:1"></div>
+          <div style="width:64px;font-size:11px;color:var(--text3);text-align:right">357 MB</div>
+          <span class="act" style="margin-left:14px;display:flex;gap:2px"><span class="btn quiet sm">打开</span><span class="btn quiet sm"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h16M9 7V5h6v2M6.5 7l.8 12.2A2 2 0 009.3 21h5.4a2 2 0 002-1.8L17.5 7"/><path d="M10 11v6M14 11v6"/></svg></span></span>
+        </div></div>
+
+      <div class="sec" style="top:242px"><b>密码库行</b><i></i>
+        <span class="tail">同一套度量，动作更多</span></div>
+      <div class="card" style="top:266px;height:88px;padding:8px">
+        <div class="frow" style="height:44px">
+          <span class="ic"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="5" y="10.5" width="14" height="9.5" rx="2.2"/><path d="M8.2 10.5V8a3.8 3.8 0 017.6 0v2.5"/></svg></span>
+          <div style="width:200px"><div class="nm mono">••••••••••</div></div>
+          <div style="flex:1;font-size:11.5px;color:var(--text3)">MioCompression-1.4.0-win64.zip</div>
+          <div style="width:64px;font-size:11.5px;color:var(--text3)">3 次</div>
+          <span class="act" style="margin-left:8px;display:flex;gap:2px">
+            <span class="btn quiet sm">填入</span><span class="btn quiet sm">显示</span>
+            <span class="btn quiet sm">编辑</span><span class="btn quiet sm"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h16M9 7V5h6v2M6.5 7l.8 12.2A2 2 0 009.3 21h5.4a2 2 0 002-1.8L17.5 7"/><path d="M10 11v6M14 11v6"/></svg></span></span>
+        </div>
+      </div>
+
+      <div class="sec" style="top:378px"><b>度量与规则</b><i></i></div>
+      <div class="card" style="top:402px;height:168px;padding:16px 18px">
+        <div class="kv" style="grid-template-columns:96px 1fr;gap:10px 0">
+          <span class="k">高度</span><span class="v">24px；文字 11.5，居中</span>
+          <span class="k">间距</span><span class="v">动作之间 2px，与大小/统计之间 12–14px</span>
+          <span class="k">底色</span><span class="v">默认透明；hover 浮出 text 22/255 的底色，圆角 6</span>
+          <span class="k">位置</span><span class="v">行尾右对齐；主操作在左，删除图标永远在最右</span>
+          <span class="k">禁用</span><span class="v">文字降到 110/255，不响应点击，不用主色</span>
+          <span class="k">主色</span><span class="v">一页只允许一个 primary；行内动作一律 quiet，不抢按钮</span>
+        </div>
       </div>
     </div>
   <div class="dock"><span class="dot"></span><span class="st">就绪</span><span class="r">16 线程</span></div>

@@ -63,58 +63,67 @@ impl App {
         }
     }
 
-    /// 文件关联的启用 / 移除放到后台线程：写十几个注册表键、再现画 12 种格式的图标，
-    /// 同步跑会让窗口被系统判「未响应」。结果由 [`poll_assoc_job`](Self::poll_assoc_job) 回收。
-    pub(crate) fn start_assoc_job(&mut self, ctx: &egui::Context, register: bool) {
+    /// 让集成页的注册表快照过期：后台重新去读，读完之前继续显示旧内容。
+    /// 做完一件不清缓存——面板上的勾选是乐观更新的，清掉会闪回旧状态。
+    pub(super) fn expire_assoc_cache(&mut self) {
+        if let Some(c) = self.ui.assoc_cache.as_mut() {
+            c.4 = Instant::now() - crate::app::view::integrate::ASSOC_TTL - std::time::Duration::from_secs(1);
+        }
+    }
+
+    /// 集成面板上的动作排队：点了什么先记下，由 [`poll_assoc_job`](Self::poll_assoc_job)
+    /// 一件一件地做。面板已经先把勾选状态改好了（乐观更新），做砸了再按注册表重画。
+    pub(crate) fn queue_assoc(&mut self, op: crate::assoc::Op) {
+        self.ui.assoc_queue.push_back(op);
+    }
+
+    /// 排队里下一件动作开工（没有在跑的任务时）。
+    fn start_next_assoc(&mut self, ctx: &egui::Context) {
         if self.ui.assoc_job.is_some() {
-            self.toast("文件关联操作还没结束，请稍候", true);
             return;
         }
+        let Some(op) = self.ui.assoc_queue.pop_front() else { return };
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx2 = ctx.clone();
         let paint = self.ui.paint_icons;
         std::thread::spawn(move || {
-            let r = if register {
-                crate::assoc::register(paint)
-                    .map(|n| format!("已注册 {n} 种格式的关联"))
-                    .map_err(|e| format!("注册失败：{e}"))
-            } else {
-                crate::assoc::unregister()
-                    .map(|()| "已移除关联与图标".to_string())
-                    .map_err(|e| format!("移除失败：{e}"))
-            };
+            let r = crate::assoc::run_op(&op, paint).map_err(|e| format!("{e:#}"));
             let _ = tx.send(r);
             ctx2.request_repaint();
         });
-        self.ui.assoc_job = Some((register, rx));
-        self.toast(
-            if register { "正在注册文件关联…" } else { "正在移除文件关联…" },
-            false,
-        );
+        self.ui.assoc_job = Some(rx);
     }
 
     /// 轮询后台文件关联任务：完成后清掉状态缓存，让集成页重新去读注册表。
+    ///
+    /// 做完一件就吐一句提示的话太吵：只有全部排空时才提示最后一句；出错总是提示。
     pub(super) fn poll_assoc_job(&mut self, ctx: &egui::Context) {
-        let Some((register, rx)) = self.ui.assoc_job.take() else {
+        self.start_next_assoc(ctx);
+        let Some(rx) = self.ui.assoc_job.take() else {
             return;
         };
         match rx.try_recv() {
             Ok(Ok(msg)) => {
-                self.ui.assoc_cache = None;
-                self.toast(msg, false);
+                self.expire_assoc_cache();
+                if self.ui.assoc_queue.is_empty() {
+                    self.toast(msg, false);
+                }
                 ctx.request_repaint();
             }
             Ok(Err(e)) => {
+                // 做砸了：勾选框按注册表里的真实状态重画
+                self.expire_assoc_cache();
                 self.toast(e, true);
                 ctx.request_repaint();
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {
                 // 还没跑完：通道放回去，下一帧再看
-                self.ui.assoc_job = Some((register, rx));
+                self.ui.assoc_job = Some(rx);
                 ctx.request_repaint_after(std::time::Duration::from_millis(120));
             }
             // 线程没了：当失败处理，别让按钮一直灰着
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.expire_assoc_cache();
                 self.toast("文件关联操作已中断", true);
             }
         }

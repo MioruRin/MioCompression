@@ -566,27 +566,35 @@ fn setup_page(app: &mut App, sk: &mut Sk, w: f32, extra: f32) {
     let list = sk.rect(IN_PAD, lt + IN_PAD, w - IN_PAD * 2.0, lh - IN_PAD * 2.0);
     for (i, r) in sk.scroll_rows(list, n, IN_ROW_H, "task-setup-rows") {
         let path = &paths[i];
-        let name = path
-            .file_name()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| path.display().to_string());
-        let is_dir = path.is_dir();
-        let note = if is_dir {
-            "文件夹".to_string()
-        } else {
-            path.extension()
-                .map(|e| e.to_string_lossy().to_uppercase())
-                .unwrap_or_default()
-        };
+        let (name, note) = app.input_label(path);
+        let is_archive =
+            !path.is_dir() && crate::preview::kind_of(&name, false) == crate::preview::Kind::Archive;
         let mut s2 = sk.sub(list);
-        if input_row(&mut s2, r, &name, &note, app.size_of(path), is_dir) {
-            // 快捷模式下根窗口就是任务窗口：这里只给「预览」一个入口。
-            // 解压 / 压缩正是这扇窗正在做的事，放进右键菜单没有意义。
-            let is_archive =
-                !is_dir && crate::preview::kind_of(&name, false) == crate::preview::Kind::Archive;
+        if input_row(
+            &mut s2,
+            r,
+            &name,
+            &note,
+            app.size_of(path),
+            path.is_dir(),
+            if is_archive { 46.0 } else { 0.0 },
+        ) {
+            // 快捷模式下根窗口就是任务窗口：右键只留一个「打开」入口
             if is_archive {
-                app.ui.q_pv =
-                    Some((path.clone(), s2.ui.ctx().pointer_latest_pos().unwrap_or_default()));
+                app.ui.q_pv = Some((path.clone(), s2.ui.ctx().pointer_latest_pos().unwrap_or_default()));
+            }
+        }
+        // 常显「打开」：和主界面一样，不用先猜右键
+        if is_archive {
+            let br = Rect::from_center_size(
+                Pos2::new(r.right() - 14.0 - 22.0, r.center().y),
+                Vec2::new(44.0, 24.0),
+            );
+            if s2
+                .text_action(br, egui::Id::new(("task-open", i)), "打开", true)
+                .clicked()
+            {
+                super::previewwin::open(app, path.clone());
             }
         }
     }
@@ -595,7 +603,7 @@ fn setup_page(app: &mut App, sk: &mut Sk, w: f32, extra: f32) {
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
-        let items: Vec<(&str, Option<Ic>, &str)> = vec![("预览", Some(Ic::Image), "")];
+        let items: Vec<(&str, Option<Ic>, &str)> = vec![("打开", Some(Ic::Image), "")];
         let ctx = sk.ui.ctx().clone();
         let (open, chosen) = widgets::popup_menu(&ctx, sk.pal, pos, &header, &items);
         if !open {
@@ -627,7 +635,7 @@ fn sec_line(sk: &Sk, w: f32, y: f32, title: &str, tail: &str) {
 
 /// 输入清单的一行：方块图标 + 名称 + 右侧的体积（图标块与主界面队列行同一个款式）。
 /// 返回这一行是否被右键点了（预览窗口的入口）。
-fn input_row(sk: &mut Sk, r: Rect, name: &str, note: &str, size: u64, is_dir: bool) -> bool {
+fn input_row(sk: &mut Sk, r: Rect, name: &str, note: &str, size: u64, is_dir: bool, reserve: f32) -> bool {
     let p = sk.pal;
     let resp = sk.ui.interact(r, egui::Id::new(("task-setup-row", name)), Sense::click());
     let hv = widgets::anim_bool(sk.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.1);
@@ -651,12 +659,12 @@ fn input_row(sk: &mut Sk, r: Rect, name: &str, note: &str, size: u64, is_dir: bo
         p.card_alt,
     );
     // 卡内滚动条贴右缘 5 宽，右侧留 14 给它
-    let rx = r.right() - 14.0;
+    let rx = r.right() - 14.0 - reserve;
     let sz = widgets::human_bytes(size);
     let szf = theme::ui(11.0);
     let szw = sk.measure(&sz, &szf);
     let note_w = if note.is_empty() { 0.0 } else { sk.measure(&note, &szf) + 10.0 };
-    let maxw = r.width() - 50.0 - 14.0 - szw - note_w;
+    let maxw = r.width() - 50.0 - 14.0 - szw - note_w - reserve;
     painter.text(
         Pos2::new(r.left() + 42.0, r.center().y),
         Align2::LEFT_CENTER,
@@ -734,9 +742,11 @@ fn titlebar(app: &mut App, ctx: &egui::Context, p: &Pal) {
             super::paint_logo(&painter, &app.sys.logo, logo);
 
             let running = app.running();
+            // 还没开始时按当前页面判断：设置阶段 run_is_extract 还没被置上，只看它会
+            // 把解压的任务窗口写成「压缩任务」
             let action = if app.task.run_is_verify {
                 "校验"
-            } else if app.task.run_is_extract {
+            } else if app.task.run_is_extract || (app.taskwin.setup && app.ui.page == Page::Extract) {
                 "解压"
             } else {
                 "压缩"
@@ -1429,6 +1439,17 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                                 }
                             }
                         } else {
+                            // 本次任务真正产出的归档：压缩任务看输出文件，解压/校验看来源
+                            let open_arc = if app.task.last_ok {
+                                if app.task.run_is_extract || app.task.run_is_verify {
+                                    app.task.src.clone().filter(|p| p.exists())
+                                } else {
+                                    let p = app.resolve_out().join(app.out_file_name());
+                                    p.exists().then_some(p)
+                                }
+                            } else {
+                                None
+                            };
                             if widgets::button(ui, p, "关闭", None, false, true, 32.0).clicked() {
                                 close_window(app);
                                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1448,10 +1469,18 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                             if app.task.last_ok
                                 && app.task.last.is_some()
                                 && !app.task.run_is_verify
-                                && widgets::button(ui, p, "打开文件夹", Some(Ic::Folder), true, true, 32.0)
+                                && widgets::button(ui, p, "打开文件夹", Some(Ic::Folder), false, true, 32.0)
                                     .clicked()
                             {
                                 sysdlg::reveal_dir(&app.open_target());
+                            }
+                            // 任务做完直接进操作窗口：不用回主界面再从右键里找
+                            if let Some(arc) = open_arc {
+                                if widgets::button(ui, p, "打开归档", Some(Ic::Archive), true, true, 32.0)
+                                    .clicked()
+                                {
+                                    super::previewwin::open(app, arc);
+                                }
                             }
                         }
                     });

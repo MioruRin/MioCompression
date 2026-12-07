@@ -51,13 +51,35 @@ pub(super) fn extract(app: &mut App, sk: &mut Sk) -> f32 {
     } else {
         format!("共 {} 项 · 解压后 {}", files, widgets::human_bytes(bytes))
     };
-    sk.sec(y, "归档内容", Some((&tail, p.text3)));
+    sk.sec(y, "归档内容", None);
+    // 右侧常显「在窗口中打开」：归档内容不该只能在这里看，条目操作都在操作窗口里
+    if let Some(path) = app.files.preview.as_ref().map(|(p, _)| p.clone()) {
+        // 页面坐标是相对的，必须走 sk.rect 加上页面原点；直接用绝对 Rect 会画到别处
+        let br = sk.rect(DW - 124.0, y - 13.0, 116.0, 26.0);
+        if sk.button(br, "在窗口中打开", Some(Ic::Archive), Btn::Ghost).clicked() {
+            super::super::previewwin::open(app, path);
+        }
+        sk.text(
+            DW - 136.0,
+            y,
+            Align2::RIGHT_CENTER,
+            &tail,
+            theme::ui(11.5),
+            p.text3,
+        );
+    } else {
+        sk.text(DW, y, Align2::RIGHT_CENTER, &tail, theme::ui(11.5), p.text3);
+    }
     y += 12.0;
 
     let ah = list_h(files);
     sk.card(0.0, y, DW, ah);
     if app.files.ext_inputs.is_empty() {
         empty_archive(app, sk, y);
+    } else if app.files.preview_rx.is_some()
+        && matches!(&app.files.preview, Some((_, preview::Preview::List { items, .. })) if items.is_empty())
+    {
+        loading_archive(sk, y);
     } else {
         preview_list(app, sk, y, ah);
     }
@@ -144,6 +166,18 @@ pub(super) fn extract_settings(app: &mut App, sk: &mut Sk, y: f32) -> f32 {
         cy,
         Align2::LEFT_CENTER,
         "记住密码（存进密码库）",
+        theme::ui(11.5),
+        p.text2,
+    );
+    // 预览窗「应用改动」写归档前留一份 .bak：改坏了还能从同目录拿回原文件
+    if sk.switch(580.0, cy, app.ui.prefs.apply_backup).clicked() {
+        app.ui.prefs.apply_backup = !app.ui.prefs.apply_backup;
+    }
+    sk.text(
+        620.0,
+        cy,
+        Align2::LEFT_CENTER,
+        "改归档前先备份",
         theme::ui(11.5),
         p.text2,
     );

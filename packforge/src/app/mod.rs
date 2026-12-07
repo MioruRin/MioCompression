@@ -26,6 +26,7 @@ use crate::widgets::{self, Ic};
 mod view;
 pub(crate) mod taskwin;
 pub(crate) mod previewwin;
+pub(crate) mod dragout;
 pub(crate) mod hooks;
 mod job;
 mod elevate;
@@ -101,6 +102,8 @@ pub(crate) enum PendingPick {
     AddFolders,
     /// 预览窗口的「解压到…」：选完目录后解出选中的条目
     PreviewExtract,
+    /// 预览窗口的「添加」：选完文件后加入当前归档的暂存区
+    PreviewAdd,
 }
 
 
@@ -269,7 +272,10 @@ pub(crate) struct Ui {
     pub toast_task: bool,
     pub toast: Option<(String, Instant, bool)>,
     /// 文件关联状态缓存，避免每帧都去读注册表
-    pub assoc_cache: Option<(assoc::State, usize, Instant)>,
+    pub assoc_cache: Option<(assoc::State, usize, Vec<bool>, Vec<bool>, Instant)>,
+    /// 刚点过「设为默认」的格式：等下一次注册表快照回来核对，
+    /// 被系统悄悄改回去时给出明确提示，而不是让勾选框自己跳回去
+    pub assoc_expect: Vec<(String, Instant)>,
     /// 注册时是否顺带接管各格式的图标（品牌化）
     pub paint_icons: bool,
 
@@ -297,7 +303,9 @@ pub(crate) struct Ui {
     pub menu_job: Option<(bool, std::sync::mpsc::Receiver<Result<String, String>>)>,
     /// 文件关联的启用 / 移除同样在后台跑（写注册表 + 现画 12 种格式的图标）。
     /// 值：(是否启用, 结果通道)，Ok 为成功后的提示，Err 为失败原因
-    pub assoc_job: Option<(bool, std::sync::mpsc::Receiver<Result<String, String>>)>,
+    pub assoc_job: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    /// 集成面板上排队的动作：上一件做完才轮到下一件
+    pub assoc_queue: std::collections::VecDeque<assoc::Op>,
 
     /// 检查更新的状态（关于页显示）与后台线程的结果通道
     pub update: crate::update::State,
@@ -305,6 +313,8 @@ pub(crate) struct Ui {
 
     /// 解压列表 / 快捷模式清单里右键压缩包弹的小菜单：归档路径 + 屏幕坐标
     pub q_pv: Option<(std::path::PathBuf, egui::Pos2)>,
+    /// 队列里当前选中的行。表头的「打开」只对选中行生效，避免多归档时猜错
+    pub q_sel: Option<usize>,
     /// 二级弹窗入场动画起点（密码编辑 / 密码选择共用）
     pub dlg_t0: Instant,
     /// 页面切换淡入起点
@@ -345,6 +355,8 @@ pub struct App {
     /// 视觉检查专用（仅 shot 版）：程序内的任务窗口不开子窗口，直接画在根窗口上，
     /// 这样 eframe 自带的截图就能截到它。正式版恒为 false。
     pub(crate) task_root: bool,
+    /// 视觉检查专用（仅 shot 版）：操作窗口改画在根窗口上，便于截图。
+    pub(crate) pv_root: bool,
     pub(crate) opt: Opt,
     /// 分卷是否处于「自定义大小」：与 `opt.vol_mb` 分开存，
     /// 否则用户输入 500 时会瞬间跳回预设档位，输入框消失。
@@ -417,6 +429,7 @@ impl App {
         let mut app = Self {
             quick,
             task_root: hooks::task_root(),
+            pv_root: hooks::pv_root(),
             opt: Opt {
                 format: format_from_code(&prefs.format),                algo,
                 level,
@@ -523,6 +536,7 @@ impl App {
                 demo_drop: false,
                 demo_vault_empty: false,
                 assoc_cache: None,
+                assoc_expect: Vec::new(),
                 paint_icons: true,
                 theme_fade: None,
                 fade_secs: 0.35,
@@ -536,9 +550,11 @@ impl App {
                 pick_job: None,
                 menu_job: None,
                 assoc_job: None,
+                assoc_queue: Default::default(),
                 update: crate::update::State::Idle,
                 update_rx: None,
                 q_pv: None,
+                q_sel: None,
                 // 首帧直接是最终状态，避免启动就淡入（截图与冷启动都更稳）
                 dlg_t0: Instant::now() - std::time::Duration::from_secs(9),
                 page_t0: Instant::now() - std::time::Duration::from_secs(9),
@@ -582,6 +598,23 @@ impl App {
         }
         // 首帧之前就把窗口边框样式定下来：圆角、无系统按钮
         app.sync_chrome();
+        // 视觉回归：`MIO_PREVIEW=<归档路径>` 启动即打开操作窗口
+        #[cfg(feature = "shot")]
+        if let Some(p) = hooks::env("MIO_PREVIEW") {
+            previewwin::open(&mut app, std::path::PathBuf::from(p));
+            // `MIO_PV_STAGE=<n>`：顺手铺几条暂存改动，供截图比对
+            if let Some(n) = hooks::env("MIO_PV_STAGE").and_then(|v| v.parse::<usize>().ok()) {
+                previewwin::stage_demo(&mut app, n);
+            }
+            // `MIO_PV_DIR=<归档内路径>`：直接进子目录，检查面包屑与文件树
+            if let Some(d) = hooks::env("MIO_PV_DIR") {
+                previewwin::shot_enter(&mut app, d);
+            }
+            // `MIO_PV_WAIT`：同步读完根目录再截图，避免截到读取中
+            if hooks::env_os("MIO_PV_WAIT") {
+                previewwin::shot_load(&mut app);
+            }
+        }
         app
     }
 
@@ -736,6 +769,7 @@ impl App {
             same_dir: self.opt.same_dir,
             out_dir: self.opt.out_dir.clone(),
             save_pw: self.pw.save_pw,
+            apply_backup: self.ui.prefs.apply_backup,
             task_geom: self.taskwin.geom.map(|g| g.map(|v| v.round() as i32)),
             pv_side: self.pv.side,
             pv_panel: self.pv.panel,
@@ -1144,6 +1178,9 @@ impl eframe::App for App {
             // 快捷模式：根窗口就是任务窗口，主界面整层不画
             // （视觉检查的 task_root 同理，只为能截图）
             taskwin::render(self, ctx, &p);
+        } else if self.pv_root && self.pv.open {
+            // 视觉检查：操作窗口画在根窗口上，eframe 截图才截得到
+            previewwin::render_root(self, ctx, &p);
         } else {
             // 标题栏 → 标签导航 → 单列内容 → 弹窗 / 轻提示 / 拖拽
             view::shell(self, ctx);
@@ -1154,7 +1191,9 @@ impl eframe::App for App {
 
         // 预览窗口和主 / 任务窗口同级：快捷模式下根窗口是任务窗口，
         // 预览仍要能单独弹出来，所以不能塞进上面两个分支里
-        previewwin::show(self, ctx, &p);
+        if !(self.pv_root && self.pv.open) {
+            previewwin::show(self, ctx, &p);
+        }
 
         edge_resize(ctx);
 

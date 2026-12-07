@@ -11,8 +11,10 @@
 //!    图标，即使默认程序还是系统自带的「压缩文件夹」。这一层是纯装饰，随时可撤销。
 //!
 //! 还有 **RegisteredApplications + Capabilities**：注册后 MioCompression 会出现在
-//! 设置 →「默认应用」的列表里，用户可以自己去那里把某一类文件指派给我们——这是
-//! 唯一不违反 UserChoice 保护的「设默认」途径。
+//! 设置 →「默认应用」的列表里。
+//!
+//! 4. **默认打开方式**（`FileExts\.ext\UserChoice`）—— 系统给这个键挂了校验哈希，
+//! 由用户在集成面板里明确勾选或「全部设为默认」时才写（算法见 `userchoice.rs`）。
 
 use std::path::PathBuf;
 
@@ -52,6 +54,10 @@ pub fn progid(ext: &str) -> String {
     format!("MioCompression.{ext}")
 }
 
+/// `Applications\MioCompression.exe`：「打开方式 → 更多应用」里的本程序。
+/// 用户在系统对话框里选了「始终使用 MioCompression」，`UserChoice` 指向的就是它。
+const APP_PROGID: &str = "Applications\\MioCompression.exe";
+
 /// 当前 exe 的绝对路径。注册表里必须写绝对路径，否则换工作目录就失效。
 pub fn exe_path() -> PathBuf {
     std::env::current_exe().unwrap_or_else(|_| PathBuf::from("MioCompression.exe"))
@@ -74,6 +80,18 @@ fn app_icon() -> PathBuf {
     icon_dir().join("miocompression.ico")
 }
 
+/// 集成面板上的一个动作，在工作线程里执行（见 [`run_op`]）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Op {
+    /// 按勾选写入关联（连同分卷扩展名）
+    Register(Vec<bool>),
+    Unregister,
+    /// 逐个格式开关默认打开方式
+    SetDefault(Vec<(String, bool)>),
+    /// 撤掉所有由我们占着的默认打开方式
+    ClearDefaults,
+}
+
 fn hkcu() -> Result<RegKey> {
     RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey_with_flags("", KEY_READ | KEY_WRITE)
@@ -86,7 +104,7 @@ fn hkcu() -> Result<RegKey> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum State {
-    /// 完全没注册
+    /// 一种格式都没注册
     None,
     /// 注册过但图标文件被删了（比如清过 %LOCALAPPDATA%）
     Stale,
@@ -95,45 +113,211 @@ pub enum State {
 }
 
 pub fn state() -> State {
-    let cu = match hkcu() {
-        Ok(k) => k,
-        Err(_) => return State::None,
-    };
-    let classes = match cu.open_subkey("Software\\Classes") {
-        Ok(k) => k,
-        Err(_) => return State::None,
-    };
-    if classes.open_subkey(progid("zip")).is_err() {
+    if !registered_exts().iter().any(|&b| b) {
         return State::None;
     }
-    if !icon_path("zip").exists() {
+    if !app_icon().exists() {
         return State::Stale;
     }
     State::Ok
 }
 
-/// 已注册的格式数量（用于界面显示「12/12」这类信息）
-pub fn registered_count() -> usize {
-    let cu = match hkcu() {
-        Ok(k) => k,
-        Err(_) => return 0,
-    };
-    let classes = match cu.open_subkey("Software\\Classes") {
-        Ok(k) => k,
-        Err(_) => return 0,
-    };
-    KINDS
-        .iter()
-        .filter(|k| classes.open_subkey(progid(k.ext)).is_ok())
-        .count()
+/// 每种格式（按 [`KINDS`] 顺序）当前是否已注册
+pub fn registered_exts() -> Vec<bool> {
+    let empty = || vec![false; KINDS.len()];
+    let Ok(cu) = hkcu() else { return empty() };
+    let Ok(classes) = cu.open_subkey("Software\\Classes") else { return empty() };
+    KINDS.iter().map(|k| classes.open_subkey(progid(k.ext)).is_ok()).collect()
 }
 
-// ---------------------------------------------------------------------------
-// 注册
-// ---------------------------------------------------------------------------
+/// `.ext` 的默认打开方式当前是不是我们。两种 ProgID 都算：我们自己的
+/// `MioCompression.zip`，以及用户在系统「打开方式」里选了本程序后留下的
+/// `Applications\MioCompression.exe`。
+pub fn is_default(ext: &str) -> bool {
+    userchoice_progid(ext).is_some_and(|v| is_ours(ext, &v))
+}
 
-/// 完整的注册流程。`paint_icons` 为真时额外接管各扩展名的图标（纯装饰层）。
-/// 返回已注册的格式数量。
+/// `UserChoice` 里记着的 ProgID（这个扩展名没有默认打开方式记录时为 `None`）
+fn userchoice_progid(ext: &str) -> Option<String> {
+    hkcu()
+        .ok()?
+        .open_subkey(crate::userchoice::userchoice_path(ext))
+        .ok()?
+        .get_value::<String, _>("ProgId")
+        .ok()
+}
+
+fn is_ours(ext: &str, prog_id: &str) -> bool {
+    prog_id == progid(ext) || prog_id == APP_PROGID
+}
+
+/// 这个扩展名上，凡是指向我们的默认打开方式记录（`UserChoice`）。
+fn clear_default(ext: &str) {
+    crate::userchoice::clear_default(ext, &[&progid(ext), APP_PROGID]);
+}
+
+/// 每种格式（按 [`KINDS`] 顺序）默认打开方式当前是不是我们
+pub fn default_exts() -> Vec<bool> {
+    KINDS.iter().map(|k| is_default(k.ext)).collect()
+}
+
+/// 已注册的格式数量
+pub fn registered_count() -> usize {
+    registered_exts().iter().filter(|&&b| b).count()
+}
+
+/// 一个待注册的扩展名：格式本身，或跟随它的分卷扩展名。
+struct Target {
+    ext: String,
+    desc: &'static str,
+    /// 用哪种格式的图标文件
+    icon: &'static str,
+    /// 分卷扩展名：只接「打开方式」与图标，不进默认应用列表
+    volume: bool,
+}
+
+/// 分卷跟主格式走：`.z01`–`.z99` 跟 zip，`.001`–`.099` 跟 7z。
+/// 分卷归档在磁盘上是好几个文件，只有第一个有图标的话，桌面上就是一排白纸。
+fn targets(sel: &[bool]) -> Vec<Target> {
+    let mut out = Vec::new();
+    for (k, &on) in KINDS.iter().zip(sel.iter().chain(std::iter::repeat(&false))) {
+        if !on {
+            continue;
+        }
+        out.push(Target { ext: k.ext.to_string(), desc: k.desc, icon: k.ext, volume: false });
+        let desc = match k.ext {
+            "zip" => "ZIP 分卷",
+            "7z" => "7z 分卷",
+            _ => continue,
+        };
+        for ext in volume_exts(k.ext) {
+            out.push(Target { ext, desc, icon: k.ext, volume: true });
+        }
+    }
+    out
+}
+
+/// `.ext` 上登记着的默认 ProgID（`HKCR\.ext` 的默认值）
+fn ext_progid(classes: &RegKey, ext: &str) -> Option<String> {
+    classes
+        .open_subkey(format!(".{ext}"))
+        .ok()?
+        .get_value::<String, _>("")
+        .ok()
+        .filter(|v| !v.is_empty())
+}
+
+/// 这个 ProgID 的打开命令是不是本程序
+fn runs_ours(classes: &RegKey, prog_id: &str) -> bool {
+    classes
+        .open_subkey(format!("{prog_id}\\shell\\open\\command"))
+        .ok()
+        .and_then(|k| k.get_value::<String, _>("").ok())
+        .is_some_and(|c| c.to_ascii_lowercase().contains("miocompression"))
+}
+
+/// 资源管理器在用户「选择其它应用」打开未知扩展名时会生成 `<ext>_auto_file`：
+/// 命令指向当时那个 exe，却没有 DefaultIcon。`.ext` 的默认值一旦登记成它，
+/// 我们写的 `.ext\DefaultIcon` 就轮不到了——桌面上一卷有图标、另一卷是白纸。
+///
+/// 这种 ProgID 的命令本来就指向本程序，改登记到 `MioCompression.<ext>` 名下：
+/// 由谁打开完全不变，图标与类型说明才跟其它卷统一。
+fn adopt_auto_file(classes: &RegKey, ext: &str) {
+    let ours = progid(ext);
+    let Some(cur) = ext_progid(classes, ext) else { return };
+    if cur == ours || !cur.ends_with("_auto_file") || !runs_ours(classes, &cur) {
+        return;
+    }
+    if let Ok((k, _)) = classes.create_subkey(format!(".{ext}")) {
+        let _ = k.set_value("", &ours);
+    }
+    let _ = classes.delete_subkey_all(&cur);
+}
+
+fn write_target(classes: &RegKey, exe_s: &str, t: &Target, paint: bool) -> Result<()> {
+    let pid = progid(&t.ext);
+    let (root, _) = classes
+        .create_subkey(&pid)
+        .with_context(|| format!("创建 ProgID {pid} 失败"))?;
+    root.set_value("", &format!("{} (MioCompression)", t.desc))?;
+    root.set_value("FriendlyTypeName", &format!("{} (MioCompression)", t.desc))?;
+    // 双击归档直接进解压页看内容；分卷给任意一卷也是同一个归档
+    let (cmd, _) = root.create_subkey("shell\\open\\command")?;
+    cmd.set_value("", &format!("\"{exe_s}\" --open \"%1\""))?;
+    let (open, _) = root.create_subkey("shell\\open")?;
+    open.set_value("", &"用 MioCompression 打开")?;
+    let (icon, _) = root.create_subkey("DefaultIcon")?;
+    icon.set_value("", &icon_path(t.icon).display().to_string())?;
+    // 分卷卷号的默认程序常常是别的解压软件留下的（Bandizip.001 之类），ProgID 上的图标
+    // 轮不到我们：分卷扩展名的图标无条件写到 `.ext\DefaultIcon`，否则桌面上一排白纸。
+    let paint = paint || t.volume;
+
+    // 「打开方式」候选：不动用户当前的默认选择
+    let (owp, _) = classes.create_subkey(format!(".{}\\OpenWithProgids", t.ext))?;
+    owp.set_raw_value(&pid, &winreg::RegValue { bytes: Vec::new(), vtype: REG_NONE })?;
+
+    // 图标装饰层
+    if paint {
+        let (di, _) = classes.create_subkey(format!(".{}\\DefaultIcon", t.ext))?;
+        di.set_value("", &icon_path(t.icon).display().to_string())?;
+    }
+    adopt_auto_file(classes, &t.ext);
+    Ok(())
+}
+
+/// 2026-12-07 之前卷号扩展名被写成了两位纯数字（`.01`–`.99`，漏了 `z`），
+/// 那种分卷命名根本不存在，留下的是永远不会被用到的 ProgID。只擦指向我们自己的那份。
+fn purge_misnamed_volumes(classes: &RegKey, cu: &RegKey) {
+    let stale: Vec<Target> = (1..=99u32)
+        .map(|i| Target { ext: format!("{i:02}"), desc: "", icon: "zip", volume: true })
+        .collect();
+    let _ = remove_targets(classes, cu, &stale);
+}
+
+/// 撤销一个格式（连同它的分卷扩展名）。只擦自己写过的值。
+fn remove_targets(classes: &RegKey, cu: &RegKey, ts: &[Target]) -> Result<()> {
+    for t in ts {
+        let pid = progid(&t.ext);
+        let _ = classes.delete_subkey_all(&pid);
+        // 「打开方式」候选里只摘掉我们自己那一条：别的软件登记的条目不能动
+        let ow_path = format!(".{}\\OpenWithProgids", t.ext);
+        if let Ok(ow) = classes.open_subkey_with_flags(&ow_path, KEY_READ | KEY_WRITE) {
+            let _ = ow.delete_value(&pid);
+            if ow.enum_values().next().is_none() && ow.enum_keys().next().is_none() {
+                drop(ow);
+                let _ = classes.delete_subkey(&ow_path);
+            }
+        }
+        let di_path = format!(".{}\\DefaultIcon", t.ext);
+        if let Ok(di) = classes.open_subkey_with_flags(&di_path, KEY_READ | KEY_WRITE) {
+            let mine = di
+                .get_value::<String, _>("")
+                .map(|v| v.contains("MioCompression"))
+                .unwrap_or(false);
+            if mine {
+                let _ = classes.delete_subkey_all(&di_path);
+            }
+        }
+        // `.ext` 的默认 ProgID 若是我们写的，一并清掉
+        if let Ok(k) = classes.open_subkey_with_flags(&format!(".{}", t.ext), KEY_READ | KEY_WRITE) {
+            let mine = k.get_value::<String, _>("").map(|v| v == pid).unwrap_or(false);
+            if mine {
+                let _ = k.delete_value("");
+            }
+        }
+        if !t.volume {
+            if let Ok(fa) = cu.open_subkey_with_flags(
+                "Software\\MioCompression\\Capabilities\\FileAssociations",
+                KEY_READ | KEY_WRITE,
+            ) {
+                let _ = fa.delete_value(&format!(".{}", t.ext));
+            }
+        }
+        clear_default(&t.ext);
+    }
+    Ok(())
+}
+
 /// 改名前那套 `PackForge.*` 注册项不能留在系统里当僵尸：
 /// 它们指向已经不存在的 PackForge.exe，会出现在「打开方式」候选里。
 fn purge_legacy(cu: &winreg::RegKey, classes: &winreg::RegKey) {
@@ -164,7 +348,15 @@ fn purge_legacy(cu: &winreg::RegKey, classes: &winreg::RegKey) {
     }
 }
 
+/// 完整的注册流程，全部格式。`paint_icons` 为真时额外接管各扩展名的图标（纯装饰层）。
+/// 返回已注册的格式数量。
 pub fn register(paint_icons: bool) -> Result<usize> {
+    register_sel(&vec![true; KINDS.len()], paint_icons)
+}
+
+/// 按勾选注册：`sel` 与 [`KINDS`] 等长，为真的格式（及其分卷扩展名）写入关联；
+/// 没勾的不动。`paint_icons` 为真时额外接管图标。
+pub fn register_sel(sel: &[bool], paint_icons: bool) -> Result<usize> {
     // 图标文件先落地：注册表写进去的路径不存在时，资源管理器会显示白纸，
     // 比没注册还难看。
     crate::icons::write_icons(&icon_dir())?;
@@ -177,53 +369,36 @@ pub fn register(paint_icons: bool) -> Result<usize> {
         .context("创建 Software\\Classes 失败")?
         .0;
     purge_legacy(&cu, &classes);
+    purge_misnamed_volumes(&classes, &cu);
 
-    for k in KINDS {
-        let pid = progid(k.ext);
-        let (root, _) = classes
-            .create_subkey(&pid)
-            .with_context(|| format!("创建 ProgID {pid} 失败"))?;
-        root.set_value("", &format!("{} (MioCompression)", k.desc))?;
-        root.set_value("FriendlyTypeName", &format!("{} (MioCompression)", k.desc))?;
-        // 双击 .csa 直接进解压页看内容；其它格式同理——归档的本意就是展开。
-        let (cmd, _) = root.create_subkey("shell\\open\\command")?;
-        cmd.set_value("", &format!("\"{exe_s}\" --open \"%1\""))?;
-        let (open, _) = root.create_subkey("shell\\open")?;
-        open.set_value("", &"用 MioCompression 打开")?;
-        let (icon, _) = root.create_subkey("DefaultIcon")?;
-        icon.set_value("", &icon_path(k.ext).display().to_string())?;
-
-        // 2) 打开方式候选
-        let (owp, _) = classes.create_subkey(format!(".{}\\OpenWithProgids", k.ext))?;
-        owp.set_raw_value(
-            &pid,
-            &winreg::RegValue {
-                bytes: Vec::new(),
-                vtype: REG_NONE,
-            },
-        )?;
-
-        // 3) 图标装饰层
-        if paint_icons {
-            let (di, _) = classes.create_subkey(format!(".{}\\DefaultIcon", k.ext))?;
-            di.set_value("", &icon_path(k.ext).display().to_string())?;
+    let ts = targets(sel);
+    for t in &ts {
+        write_target(&classes, &exe_s, t, paint_icons)?;
+    }
+    // 卷号上已经指向本程序的默认打开方式，改记到主格式名下：记在 `Applications\…`
+    // 下时系统给卷号显示的是程序图标，与其它卷的格式图标对不上。由谁打开不变。
+    for t in ts.iter().filter(|t| t.volume) {
+        if userchoice_progid(&t.ext).as_deref() == Some(APP_PROGID) {
+            let _ = crate::userchoice::set_default(&t.ext, &progid(t.icon));
         }
     }
 
     // 自己的格式直接接管：.csa 是 MioCompression 专有容器，不存在「别的程序也想打开」
-    let (csa, _) = classes.create_subkey(".csa")?;
-    csa.set_value("", &progid("csa"))?;
+    if sel.first() == Some(&true) {
+        let (csa, _) = classes.create_subkey(".csa")?;
+        csa.set_value("", &progid("csa"))?;
+    }
 
     // 「打开方式 → 更多应用」列表里出现 MioCompression.exe
-    let (app, _) = classes.create_subkey("Applications\\MioCompression.exe")?;
+    let (app, _) = classes.create_subkey(APP_PROGID)?;
     app.set_value("", &"MioCompression")?;
     let (appcmd, _) = app.create_subkey("shell\\open\\command")?;
     appcmd.set_value("", &format!("\"{exe_s}\" --open \"%1\""))?;
     let (appicon, _) = app.create_subkey("DefaultIcon")?;
     appicon.set_value("", &app_icon().display().to_string())?;
     let (sup, _) = app.create_subkey("SupportedTypes")?;
-    for k in KINDS {
-        sup.set_value(&format!(".{}", k.ext), &"")?;
+    for t in ts.iter().filter(|t| !t.volume) {
+        sup.set_value(&format!(".{}", t.ext), &"")?;
     }
 
     // 设置 → 默认应用 里的条目
@@ -233,8 +408,8 @@ pub fn register(paint_icons: bool) -> Result<usize> {
     caps.set_value("ApplicationDescription", &"多核硬件加速的压缩与解压工具")?;
     caps.set_value("ApplicationIcon", &app_icon().display().to_string())?;
     let (fa, _) = caps.create_subkey("FileAssociations")?;
-    for k in KINDS {
-        fa.set_value(&format!(".{}", k.ext), &progid(k.ext))?;
+    for t in ts.iter().filter(|t| !t.volume) {
+        fa.set_value(&format!(".{}", t.ext), &progid(&t.ext))?;
     }
     let (ra, _) = cu.create_subkey("Software\\RegisteredApplications")?;
     ra.set_value("MioCompression", &caps_path)?;
@@ -253,43 +428,19 @@ pub fn register(paint_icons: bool) -> Result<usize> {
     dcc.set_value("", &format!("\"{exe_s}\" --compress \"%1\""))?;
 
     notify_shell();
-    Ok(registered_count())
+    Ok(sel.iter().filter(|&&b| b).count())
 }
 
+/// 把全部格式（含全部分卷扩展名）的关联撤销。
 pub fn unregister() -> Result<()> {
     let cu = hkcu()?;
     let classes = cu
         .open_subkey_with_flags("Software\\Classes", KEY_READ | KEY_WRITE)
         .context("打开 Software\\Classes 失败")?;
 
-    for k in KINDS {
-        let _ = classes.delete_subkey_all(progid(k.ext));
-        let _ = classes.delete_subkey_all(format!(".{}\\OpenWithProgids", k.ext));
-        // 只在自己写过的默认图标值上动手：如果用户被别的软件重设过，就别擦人家。
-        let di_path = format!(".{}\\DefaultIcon", k.ext);
-        if let Ok(di) = classes.open_subkey_with_flags(&di_path, KEY_READ | KEY_WRITE) {
-            let mine = di
-                .get_value::<String, _>("")
-                .map(|v| v.contains("MioCompression"))
-                .unwrap_or(false);
-            if mine {
-                let _ = classes.delete_subkey_all(&di_path);
-            }
-        }
-    }
-    // .csa 的默认 ProgID 是我们写的，撤销时一并清掉
-    if let Ok(k) = classes.open_subkey_with_flags(".csa", KEY_READ) {
-        let mine = k
-            .get_value::<String, _>("")
-            .map(|v| v == progid("csa"))
-            .unwrap_or(false);
-        if mine {
-            if let Ok(kw) = classes.open_subkey_with_flags(".csa", KEY_WRITE) {
-                let _ = kw.delete_value("");
-            }
-        }
-    }
-    let _ = classes.delete_subkey_all("Applications\\MioCompression.exe");
+    remove_targets(&classes, &cu, &targets(&vec![true; KINDS.len()]))?;
+    purge_misnamed_volumes(&classes, &cu);
+    let _ = classes.delete_subkey_all(APP_PROGID);
     let _ = classes.delete_subkey_all("*\\shell\\MioCompression");
     let _ = classes.delete_subkey_all("Directory\\shell\\MioCompression");
     let _ = cu.delete_subkey_all("Software\\MioCompression");
@@ -301,6 +452,117 @@ pub fn unregister() -> Result<()> {
 
     notify_shell();
     Ok(())
+}
+
+/// 一种格式的默认打开方式开关。关联必须已经写好。
+///
+/// 只写主扩展名。分卷扩展名（`.z01`–`.z99` / `.001`–`.099`）不进默认应用列表，
+/// 也不写 `UserChoice`：一是设计上它们只跟着主格式走「打开方式」和图标，
+/// 二是 zip/7z 各要写 99 个键，既慢又容易被系统判成批量篡改而重置。
+pub fn set_default_registered(ext: &str, on: bool) -> Result<()> {
+    if on {
+        let pid = progid(ext);
+        crate::userchoice::set_default(ext, &pid)?;
+    } else {
+        clear_default(ext);
+    }
+    notify_shell();
+    Ok(())
+}
+
+/// 撤掉所有由我们占着的默认打开方式（分卷扩展名一并）。
+pub fn clear_defaults() {
+    for t in targets(&vec![true; KINDS.len()]) {
+        clear_default(&t.ext);
+    }
+    notify_shell();
+}
+
+/// 一种格式带的全部分卷扩展名：`.z01`–`.z99` 跟 zip，`.001`–`.099` 跟 7z。
+/// 与 `engine::archive::winzip_split_zip` / `split_parts` 认的命名一致。
+pub fn volume_exts(ext: &str) -> Vec<String> {
+    match ext {
+        "zip" => (1..=99u32).map(|i| format!("z{i:02}")).collect(),
+        "7z" => (1..=99u32).map(|i| format!("{i:03}")).collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 卷号扩展名必须与引擎认的分卷命名一字不差：写成 `.01` 会让 `.z01` 注册不上
+    #[test]
+    fn volume_exts_match_engine_naming() {
+        let z = volume_exts("zip");
+        assert_eq!((z.len(), z[0].as_str(), z[98].as_str()), (99, "z01", "z99"));
+        let s = volume_exts("7z");
+        assert_eq!((s.len(), s[0].as_str(), s[98].as_str()), (99, "001", "099"));
+        assert!(volume_exts("rar").is_empty());
+        // 面板上的勾选框是按主格式给的，卷号跟在主格式后面
+        let ts = targets(&vec![true; KINDS.len()]);
+        assert!(ts.iter().any(|t| t.ext == "z01" && t.volume && t.icon == "zip"));
+        assert!(ts.iter().any(|t| t.ext == "002" && t.volume && t.icon == "7z"));
+        assert!(ts.iter().all(|t| t.ext != "01"));
+    }
+}
+
+/// 面板动作里一个扩展名在 [`KINDS`] 里的下标
+fn kind_index(ext: &str) -> Result<usize> {
+    KINDS.iter().position(|k| k.ext == ext).ok_or_else(|| anyhow::anyhow!("未知格式：{ext}"))
+}
+
+/// 工作线程里执行一个集成面板动作，返回给用户看的一句话。
+pub fn run_op(op: &Op, paint_icons: bool) -> Result<String> {
+    match op {
+        // 按勾选同步：勾上的写入，勾掉又还注册着的撤掉（连同它的默认打开方式）
+        Op::Register(sel) => {
+            if sel.len() != KINDS.len() {
+                anyhow::bail!("格式勾选与支持列表长度不一致");
+            }
+            let was = registered_exts();
+            let n = register_sel(sel, paint_icons)?;
+            let dropped: Vec<bool> = was.iter().zip(sel).map(|(w, s)| *w && !*s).collect();
+            if dropped.iter().any(|&b| b) {
+                let cu = hkcu()?;
+                let classes = cu
+                    .open_subkey_with_flags("Software\\Classes", KEY_READ | KEY_WRITE)
+                    .context("打开 Software\\Classes 失败")?;
+                remove_targets(&classes, &cu, &targets(&dropped))?;
+            }
+            notify_shell();
+            Ok(format!("已注册 {n} 种格式的关联"))
+        }
+        Op::Unregister => unregister().map(|()| "已移除关联与图标".to_string()),
+        // 先把要设默认的格式一次注册好，再逐个开关默认打开方式
+        Op::SetDefault(list) => {
+            let mut sel = registered_exts();
+            for (ext, on) in list {
+                if *on {
+                    sel[kind_index(ext)?] = true;
+                }
+            }
+            register_sel(&sel, paint_icons)?;
+            let mut errs = Vec::new();
+            for (ext, on) in list {
+                kind_index(ext)?;
+                if let Err(e) = set_default_registered(ext, *on) {
+                    errs.push(format!(".{ext}：{e:#}"));
+                }
+            }
+            if errs.is_empty() {
+                let n = list.iter().filter(|(_, on)| *on).count();
+                Ok(format!("已更新 {} 种格式的默认打开方式", n))
+            } else {
+                anyhow::bail!("{}", errs.join("\n"))
+            }
+        }
+        Op::ClearDefaults => {
+            clear_defaults();
+            Ok("已撤掉全部默认打开方式".to_string())
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

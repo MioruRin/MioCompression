@@ -26,7 +26,7 @@ mod vault;
 mod engine_page;
 mod appearance;
 mod picker;
-mod integrate;
+pub(super) mod integrate;
 mod about;
 mod overlay;
 mod modals;
