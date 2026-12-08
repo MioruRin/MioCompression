@@ -52,6 +52,11 @@ pub(in crate::app) use compress::compress_stem;
 
 pub(super) const TITLE_H: f32 = 44.0;
 
+/// 页面内容顶端留白（页头与分割线之间）
+const PAD_TOP: f32 = 8.0;
+/// 滚到底时最后一张卡与状态行之间留的余量
+const PAD_BOTTOM: f32 = 8.0;
+
 pub(super) const TAB_H: f32 = 48.0;
 
 pub fn shell(app: &mut App, ctx: &egui::Context) {
@@ -69,9 +74,11 @@ pub fn shell(app: &mut App, ctx: &egui::Context) {
             let pad = ((avail - w) / 2.0).max(0.0);
             // 视口：页面可滚动的整个区域；底下留 8 给滚动条顶端
             let view = ui.available_rect_before_wrap();
-            // 可滚范围 = 内容高度与可视高度取大：内容没碰到底部分割线就滚不动，
-            // 超出可视区才往下滚，最后一张卡正好贴底
-            let content = app.ui.page_h.max(view.height());
+            // 可滚范围 = 内容高度与可视高度取大。注意内容顶端有 PAD_TOP 的留白，
+            // 这段必须算进去：以前只按页面高度算，滚到底时最后一张卡正好被推出
+            // 视口 PAD_TOP，底边和卡里的最后一行都被裁掉。底端再留 PAD_BOTTOM，
+            // 卡片贴边也不会顶到状态栏。
+            let content = (app.ui.page_h + PAD_TOP + PAD_BOTTOM).max(view.height());
             // 条贴在内容列的右缘（卡片外侧）：卡片盖不到它，点起来也不会误触
             let bar_x = (view.left() + pad + w + 10.0).min(view.right() - 8.0);
             let sp = scroll_begin(ui, view, content, ("page", app.page_key()), bar_x);
@@ -91,7 +98,7 @@ pub fn shell(app: &mut App, ctx: &egui::Context) {
                 &pal,
                 Pos2::new(
                     view.left() + pad,
-                    view.top() + 8.0 - sp.off + (1.0 - t) * 6.0,
+                    view.top() + PAD_TOP - sp.off + (1.0 - t) * 6.0,
                 ),
                 k,
             );
