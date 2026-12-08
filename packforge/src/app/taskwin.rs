@@ -35,7 +35,8 @@ const FOOT_H: f32 = 58.0;
 const PAD: f32 = 22.0;
 /// 窗口最小尺寸。高度按「标题 44 + 头部约 150 + 文件表头 30 + 至少 6 行 + 底栏 58」估，
 /// 再矮文件列表就只剩一两行，出错时还会被横幅挤没。
-pub const MIN_W: f32 = 460.0;
+/// 宽度要给同名冲突弹窗（470 宽）和底栏那排按钮留出余量：再窄，弹窗会顶到窗口边。
+pub const MIN_W: f32 = 520.0;
 pub const MIN_H: f32 = 460.0;
 /// 快捷模式的初始高度：与程序内弹出的任务窗口同尺寸，两扇窗看起来是同一个东西。
 /// 按最高的一页算：压缩 + ZIP 的五行设置卡 + 三个文件的清单
@@ -841,6 +842,39 @@ fn put(ui: &egui::Ui, r: Rect, align: Align2, text: &str, font: egui::FontId, co
         .text(Pos2::new(if align == Align2::RIGHT_CENTER { r.right() } else { r.left() }, r.center().y), align, shown, font, color);
 }
 
+/// 同一行左右各一段：右段优先占宽，左段只用剩下的空间。
+///
+/// `put` 左右两段都按整行宽度截断，窗口缩窄后两边会从中间压到一起；
+/// 任务窗口最小 460 宽，哈希那种长串一定会撞上左边的标签。
+fn put_pair(
+    ui: &egui::Ui,
+    r: Rect,
+    left: (&str, egui::FontId, Color32),
+    right: (&str, egui::FontId, Color32),
+) {
+    let rw = ui
+        .fonts(|f| f.layout_no_wrap(right.0.to_owned(), right.1.clone(), Color32::WHITE))
+        .size()
+        .x;
+    let room = (r.width() - rw - 12.0).max(48.0);
+    let shown = widgets::ellipsize(ui, left.0, &left.1, room);
+    let painter = ui.painter();
+    painter.text(
+        Pos2::new(r.left(), r.center().y),
+        Align2::LEFT_CENTER,
+        shown,
+        left.1,
+        left.2,
+    );
+    painter.text(
+        Pos2::new(r.right(), r.center().y),
+        Align2::RIGHT_CENTER,
+        right.0,
+        right.1,
+        right.2,
+    );
+}
+
 fn head(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     let Some(pr) = app.task.prog.clone() else {
         // 还没跑过任务：给一行说明，别留白板
@@ -874,8 +908,16 @@ fn head(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         p.accent
     };
     let r = row_rect(ui, 36.0);
-    put(ui, r, Align2::LEFT_CENTER, &word, theme::semibold(17.0), color);
-    put(ui, r, Align2::RIGHT_CENTER, &format!("{:.0}%", ratio * 100.0), theme::mono(24.0), pct_color);
+    put_pair(
+        ui,
+        r,
+        (&word, theme::semibold(17.0), color),
+        (
+            &format!("{:.0}%", ratio * 100.0),
+            theme::mono(24.0),
+            pct_color,
+        ),
+    );
     ui.add_space(10.0);
 
     // 主进度条：9px，圆头。完成后整条变绿，比停在全蓝更像「结束了」
@@ -976,14 +1018,15 @@ fn head(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         right = format!("已用 {}", widgets::human_time(elapsed));
     }
     let r = row_rect(ui, 18.0);
-    put(ui, r, Align2::LEFT_CENTER, &left, theme::mono(11.5), p.text3);
-    put(
+    put_pair(
         ui,
         r,
-        Align2::RIGHT_CENTER,
-        &right,
-        theme::mono(11.5),
-        if running { p.accent } else { p.text3 },
+        (&left, theme::mono(11.5), p.text3),
+        (
+            &right,
+            theme::mono(11.5),
+            if running { p.accent } else { p.text3 },
+        ),
     );
 
     // 当前文件：运行中才有，做完就撤掉，不留一行 0%
@@ -1001,14 +1044,15 @@ fn head(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     };
     ui.add_space(12.0);
     let r = row_rect(ui, 18.0);
-    put(ui, r, Align2::LEFT_CENTER, "当前文件", theme::ui(11.0), p.text3);
-    put(
+    put_pair(
         ui,
         r,
-        Align2::RIGHT_CENTER,
-        &format!("{} / {}", widgets::human_bytes(got), widgets::human_bytes(size)),
-        theme::mono(10.5),
-        p.text3,
+        ("当前文件", theme::ui(11.0), p.text3),
+        (
+            &format!("{} / {}", widgets::human_bytes(got), widgets::human_bytes(size)),
+            theme::mono(10.5),
+            p.text3,
+        ),
     );
     let r = row_rect(ui, 20.0);
     put(ui, r, Align2::LEFT_CENTER, &name, theme::ui(12.5), p.text2);
@@ -1031,8 +1075,12 @@ fn hash_rows(app: &App, ui: &mut egui::Ui, p: &Pal) {
     ui.add_space(10.0);
     for (label, value) in list {
         let r = row_rect(ui, 20.0);
-        put(ui, r, Align2::LEFT_CENTER, label, theme::mono(10.5), p.text3);
-        put(ui, r, Align2::RIGHT_CENTER, value, theme::mono(10.0), p.text2);
+        put_pair(
+            ui,
+            r,
+            (label, theme::mono(10.5), p.text3),
+            (value, theme::mono(10.0), p.text2),
+        );
     }
     let r = row_rect(ui, 18.0);
     put(
@@ -1412,34 +1460,33 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                             p.text3,
                         ),
                     };
-                    if !left.is_empty() {
-                        // 右边留给按钮：长路径省略，不把按钮挤出窗口
-                        let room = (ui.available_width() - 240.0).max(60.0);
-                        let f = theme::mono(11.0);
-                        ui.label(
-                            egui::RichText::new(widgets::ellipsize(ui, &left, &f, room))
-                                .font(f)
-                                .color(color),
-                        );
-                    }
-    
+                    // 先把右侧按钮摆好，量出最左那颗落在哪里；左边的说明再按剩下的宽度省略。
+                    // 以前给按钮留死 240，四颗按钮时（打开归档 / 打开文件夹 / 校验 / 关闭）
+                    // 实际占得更宽，窗口一缩窄，文字就压到按钮底下。
+                    let row = ui.min_rect();
+                    let mut btn_left = f32::INFINITY;
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if setup {
                             // 准备页：主键「开始」贴右，「取消」在它左边（取消 = 不做了，关窗退出）
                             let en = !app.busy() && app.start_blocker().is_none();
                             let b = widgets::button(ui, p, "开始", Some(Ic::Play), true, en, 32.0);
+                            btn_left = btn_left.min(b.rect.left());
                             if b.clicked() && en {
                                 app.start(ui.ctx());
                             }
                             if let Some(why) = app.start_blocker() {
                                 b.on_hover_text(why);
                             }
-                            if widgets::button(ui, p, "取消", None, false, true, 32.0).clicked() {
+                            let b = widgets::button(ui, p, "取消", None, false, true, 32.0);
+                            btn_left = btn_left.min(b.rect.left());
+                            if b.clicked() {
                                 close_window(app);
                                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                             }
                         } else if running {
-                            if widgets::button(ui, p, "取消", None, false, true, 32.0).clicked() {
+                            let b = widgets::button(ui, p, "取消", None, false, true, 32.0);
+                            btn_left = btn_left.min(b.rect.left());
+                            if b.clicked() {
                                 if let Some(j) = &app.task.job {
                                     j.cancel();
                                 }
@@ -1459,16 +1506,18 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                             } else {
                                 None
                             };
-                            if widgets::button(ui, p, "关闭", None, false, true, 32.0).clicked() {
+                            let b = widgets::button(ui, p, "关闭", None, false, true, 32.0);
+                            btn_left = btn_left.min(b.rect.left());
+                            if b.clicked() {
                                 close_window(app);
                                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                             }
                             // 解压成功后可以直接对原归档做完整性校验
                             if app.task.last_ok && app.task.run_is_extract {
                                 if let Some(src) = app.task.src.clone() {
-                                    if widgets::button(ui, p, "校验", Some(Ic::Check), false, true, 32.0)
-                                        .clicked()
-                                    {
+                                    let b = widgets::button(ui, p, "校验", Some(Ic::Check), false, true, 32.0);
+                                    btn_left = btn_left.min(b.rect.left());
+                                    if b.clicked() {
                                         app.start_verify(src);
                                     }
                                 }
@@ -1478,21 +1527,50 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                             if app.task.last_ok
                                 && app.task.last.is_some()
                                 && !app.task.run_is_verify
-                                && widgets::button(ui, p, "打开文件夹", Some(Ic::Folder), false, true, 32.0)
-                                    .clicked()
                             {
-                                sysdlg::reveal_dir(&app.open_target());
+                                let b = widgets::button(
+                                    ui,
+                                    p,
+                                    "打开文件夹",
+                                    Some(Ic::Folder),
+                                    false,
+                                    true,
+                                    32.0,
+                                );
+                                btn_left = btn_left.min(b.rect.left());
+                                if b.clicked() {
+                                    sysdlg::reveal_dir(&app.open_target());
+                                }
                             }
                             // 任务做完直接进操作窗口：不用回主界面再从右键里找
                             if let Some(arc) = open_arc {
-                                if widgets::button(ui, p, "打开归档", Some(Ic::Archive), true, true, 32.0)
-                                    .clicked()
-                                {
+                                let b = widgets::button(
+                                    ui,
+                                    p,
+                                    "打开归档",
+                                    Some(Ic::Archive),
+                                    true,
+                                    true,
+                                    32.0,
+                                );
+                                btn_left = btn_left.min(b.rect.left());
+                                if b.clicked() {
                                     super::previewwin::open(app, arc);
                                 }
                             }
                         }
                     });
+                    if !left.is_empty() {
+                        let room = (btn_left - 12.0 - row.left()).max(48.0);
+                        let f = theme::mono(11.0);
+                        ui.painter().text(
+                            Pos2::new(row.left(), row.center().y),
+                            Align2::LEFT_CENTER,
+                            widgets::ellipsize(ui, &left, &f, room),
+                            f,
+                            color,
+                        );
+                    }
             });
         });
 }

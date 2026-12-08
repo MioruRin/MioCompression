@@ -632,8 +632,9 @@ pub(super) fn conflict_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 .parent()
                 .map(|s| s.display().to_string())
                 .unwrap_or_default();
-            sk.text(10.0, 94.0, Align2::LEFT_CENTER, name, theme::semibold(13.0), p.text);
-            sk.text(10.0, 112.0, Align2::LEFT_CENTER, dir, theme::ui(11.0), p.text3);
+            // 文件名与目录都可能很长：按卡片内宽截断，别让文字顶出灰条
+            sk.text_clip(10.0, 94.0, 410.0, &name, theme::semibold(13.0), p.text);
+            sk.text_clip(10.0, 112.0, 410.0, &dir, theme::ui(11.0), p.text3);
 
             if sk.check(0.0, 146.0, apply).clicked() {
                 apply = !apply;

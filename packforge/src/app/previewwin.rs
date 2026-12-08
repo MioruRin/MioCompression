@@ -1416,19 +1416,26 @@ fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
             cx,
             card.top() + 66.0,
             Align2::CENTER_CENTER,
-            if wrong {
-                "密码不对，再试一次"
-            } else {
-                "这个 7z 开启了头加密，输入密码后查看目录"
-            },
+            widgets::ellipsize(
+                sk.ui,
+                if wrong {
+                    "密码不对，再试一次"
+                } else {
+                    "这个 7z 开启了头加密，输入密码后查看目录"
+                },
+                &theme::ui(12.0),
+                card.width() - 44.0,
+            ),
             theme::ui(12.0),
             if wrong { p.warn } else { p.text3 },
         );
         let acts: &[&str] = if app.pw.show_pw { &["隐藏"] } else { &["显示"] };
+        // 输入框跟着卡片收：内容区在窄窗口下只有两百来像素，固定 300 会捅出卡片
+        let fw = (card.width() - 48.0).clamp(120.0, 300.0);
         if let Some(0) = sk.edit_field(
-            cx - 150.0,
+            cx - fw / 2.0,
             card.top() + 88.0,
-            300.0,
+            fw,
             34.0,
             &mut app.pw.password,
             "解压密码",
@@ -1461,13 +1468,17 @@ fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         sk.stroke(card, 12.0, p.border, 1.0);
         let mut y = card.top() + 30.0;
         for (k, v) in &lines {
-            sk.text(card.left() + 22.0, y, Align2::LEFT_CENTER, k, theme::ui(11.5), p.text3);
+            let kf = theme::ui(11.5);
+            sk.text(card.left() + 22.0, y, Align2::LEFT_CENTER, k, kf.clone(), p.text3);
+            // 值右对齐；窄卡片下先把值收到标签右侧，否则两段会叠在一起
+            let kw = sk.measure(k, &kf);
+            let vw = (card.width() - 44.0 - kw - 12.0).max(48.0);
             sk.text(
                 card.right() - 22.0,
                 y,
                 Align2::RIGHT_CENTER,
-                v,
-                theme::ui(11.5),
+                widgets::ellipsize(sk.ui, v, &kf, vw),
+                kf,
                 p.text,
             );
             y += 24.0;
@@ -1576,11 +1587,12 @@ fn search_results(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
     let hits = app.pv.hits.clone().unwrap_or_default();
     let head = Rect::from_min_size(r.min, Vec2::new(r.width(), CRUMB_H));
     let q = app.pv.query.clone();
-    sk.text(
+    // 关键词可能很长：给右侧「清除」留 84，文字按剩余宽度收口
+    sk.text_clip(
         head.left() + 16.0,
         head.center().y,
-        Align2::LEFT_CENTER,
-        format!("搜索「{}」· {} 项", q, hits.len()),
+        (head.width() - 16.0 - 84.0).max(60.0),
+        &format!("搜索「{}」· {} 项", q, hits.len()),
         theme::ui(11.5),
         p.text2,
     );
@@ -1866,10 +1878,18 @@ fn table(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, dirs: &[String], files: &
             1.7,
             p.bg,
         );
+        // 窄窗口下（左树 + 右详情都开着）列表只剩两百来像素，
+        // 时间 / 标记 / 大小三列是按右边距倒推的，会直接画到名字上；这时只留名字
+        let cols = row.width() >= 420.0;
+        let name_w = if cols {
+            (row.width() - 40.0 - 300.0).max(80.0)
+        } else {
+            (row.width() - 52.0).max(40.0)
+        };
         s.text_clip(
             row.left() + 40.0,
             cy,
-            (row.width() - 40.0 - 300.0).max(80.0),
+            name_w,
             preview::base_of(&name),
             theme::ui(12.0),
             if on { p.text } else { p.text2 },
@@ -1879,7 +1899,7 @@ fn table(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, dirs: &[String], files: &
         if mark.is_some() {
             let tw = s
                 .measure(preview::base_of(&name), &theme::ui(12.0))
-                .min(row.width() - 340.0);
+                .min(name_w);
             s.ui.painter().line_segment(
                 [
                     Pos2::new(row.left() + 40.0, cy + 0.5),
@@ -1888,38 +1908,40 @@ fn table(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, dirs: &[String], files: &
                 Stroke::new(1.0, p.warn),
             );
         }
-        s.text(
-            row.right() - 296.0,
-            cy,
-            Align2::LEFT_CENTER,
-            preview::fmt_time(mtime),
-            theme::mono(10.5),
-            p.text3,
-        );
-        s.text(
-            row.right() - 170.0,
-            cy,
-            Align2::LEFT_CENTER,
-            match mark {
-                Some(m) => m.to_string(),
-                None if is_dir => "文件夹".to_string(),
-                None => String::new(),
-            },
-            theme::ui(10.5),
-            if mark.is_some() { p.warn } else { p.text3 },
-        );
-        s.text(
-            row.right() - 88.0,
-            cy,
-            Align2::RIGHT_CENTER,
-            if is_dir {
-                String::new()
-            } else {
-                widgets::human_bytes(size)
-            },
-            theme::mono(10.5),
-            p.text3,
-        );
+        if cols {
+            s.text(
+                row.right() - 296.0,
+                cy,
+                Align2::LEFT_CENTER,
+                preview::fmt_time(mtime),
+                theme::mono(10.5),
+                p.text3,
+            );
+            s.text(
+                row.right() - 170.0,
+                cy,
+                Align2::LEFT_CENTER,
+                match mark {
+                    Some(m) => m.to_string(),
+                    None if is_dir => "文件夹".to_string(),
+                    None => String::new(),
+                },
+                theme::ui(10.5),
+                if mark.is_some() { p.warn } else { p.text3 },
+            );
+            s.text(
+                row.right() - 88.0,
+                cy,
+                Align2::RIGHT_CENTER,
+                if is_dir {
+                    String::new()
+                } else {
+                    widgets::human_bytes(size)
+                },
+                theme::mono(10.5),
+                p.text3,
+            );
+        }
 
         if resp.hovered() {
             s.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
