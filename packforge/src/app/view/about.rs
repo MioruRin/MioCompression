@@ -19,6 +19,21 @@ pub(super) fn about(app: &mut App, sk: &mut Sk) -> f32 {
     );
     paint_logo(&sk.painter(), &app.sys.logo, logo);
     sk.text(104.0, t1, Align2::LEFT_CENTER, "MioCompression · 压缩工坊", theme::semibold(18.0), p.text);
+    // 版本号单独做一枚徽标贴在卡片右上：藏在说明行里没人会注意到
+    let ver_txt = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let vf = theme::mono(11.5);
+    let vw = sk.measure(&ver_txt, &vf) + 18.0;
+    let vr = sk.rect(DW - 16.0 - vw, y + 17.0, vw, 22.0);
+    sk.fill(vr, 11.0, p.card_alt);
+    // 文字用设计坐标：`sk.text` 会自己再叠一次原点，传屏幕坐标会跑出卡片
+    sk.text(
+        DW - 16.0 - vw / 2.0,
+        y + 28.0,
+        Align2::CENTER_CENTER,
+        ver_txt,
+        vf,
+        p.text2,
+    );
     sk.text(104.0, ver, Align2::LEFT_CENTER, format!("版本 {} · Rust 2021 构建 · 仅支持 Windows 10/11 x64", env!("CARGO_PKG_VERSION")), theme::ui(11.5), p.text3);
     sk.text(104.0, body, Align2::LEFT_CENTER, "一款以「吃满现代硬件」为设计目标的压缩工具。核心思路是把压缩任务切分成可并行的小块，", theme::ui(12.5), p.text2);
     sk.text(104.0, body2, Align2::LEFT_CENTER, "让单线程编码器也能用上全部核心；同时对校验、内存拷贝、指令集选择做了针对性优化。", theme::ui(12.5), p.text2);

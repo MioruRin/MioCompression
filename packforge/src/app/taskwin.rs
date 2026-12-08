@@ -1441,25 +1441,32 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 |ui| {
                         let running = app.running();
                         let setup = app.taskwin.setup;
-                        // 左：已用时间 / 结果摘要 / 准备页的产出说明，返回 (文字, 颜色)
-                    let (left, color) = match (&app.task.prog, running) {
-                        (Some(pr), true) => (
-                            format!(
-                                "已用 {}　·　{} 线程",
-                                widgets::human_time(pr.elapsed()),
-                                app.opt.threads
-                            ),
-                            p.text3,
-                        ),
-                        _ if setup => setup_foot(app),
-                        _ => (
-                            app.task.last
-                                .as_ref()
-                                .map(|s| format!("共 {} 个文件　·　耗时 {:.1}s", s.files, s.seconds))
-                                .unwrap_or_default(),
-                            p.text3,
-                        ),
-                    };
+                        // 左：已用时间 / 结果摘要 / 准备页的产出说明。
+                    // 分三档：完整版 → 短版 → 不画。按钮是右对齐的，给摘要的宽度必须
+                    // 按按钮的实际占宽算，否则窗口一窄就压到按钮下面
+                    let (full, short, color): (String, Option<String>, Color32) =
+                        match (&app.task.prog, running) {
+                            (Some(pr), true) => {
+                                let used = widgets::human_time(pr.elapsed());
+                                (
+                                    format!("已用 {}　·　{} 线程", used, app.opt.threads),
+                                    Some(format!("已用 {used}")),
+                                    p.text3,
+                                )
+                            }
+                            _ if setup => {
+                                let (t, c) = setup_foot(app);
+                                (t, None, c)
+                            }
+                            _ => match app.task.last.as_ref() {
+                                Some(s) => (
+                                    format!("共 {} 个文件　·　耗时 {:.1}s", s.files, s.seconds),
+                                    Some(format!("{} 个文件 · {:.1}s", s.files, s.seconds)),
+                                    p.text3,
+                                ),
+                                None => (String::new(), None, p.text3),
+                            },
+                        };
                     // 先把右侧按钮摆好，量出最左那颗落在哪里；左边的说明再按剩下的宽度省略。
                     // 以前给按钮留死 240，四颗按钮时（打开归档 / 打开文件夹 / 校验 / 关闭）
                     // 实际占得更宽，窗口一缩窄，文字就压到按钮底下。
@@ -1560,16 +1567,32 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                             }
                         }
                     });
-                    if !left.is_empty() {
-                        let room = (btn_left - 12.0 - row.left()).max(48.0);
+                    if !full.is_empty() {
+                        let room = btn_left - 12.0 - row.left();
                         let f = theme::mono(11.0);
-                        ui.painter().text(
-                            Pos2::new(row.left(), row.center().y),
-                            Align2::LEFT_CENTER,
-                            widgets::ellipsize(ui, &left, &f, room),
-                            f,
-                            color,
-                        );
+                        let fits = |s: &str| {
+                            ui.fonts(|fo| {
+                                fo.layout_no_wrap(s.to_owned(), f.clone(), Color32::WHITE)
+                                    .size()
+                                    .x
+                            }) <= room
+                        };
+                        let text = if room >= 24.0 && fits(&full) {
+                            Some(full.clone())
+                        } else if room >= 24.0 {
+                            short.filter(|s| fits(s))
+                        } else {
+                            None
+                        };
+                        if let Some(t) = text {
+                            ui.painter().text(
+                                Pos2::new(row.left(), row.center().y),
+                                Align2::LEFT_CENTER,
+                                t,
+                                f,
+                                color,
+                            );
+                        }
                     }
             });
         });

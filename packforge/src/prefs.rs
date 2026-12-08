@@ -67,6 +67,8 @@ pub struct Prefs {
     pub pv_view: String,
     /// 预览窗口上次关闭时的 (x, y, 宽, 高)
     pub pv_geom: Option<[i32; 4]>,
+    /// 主窗口上次关闭时的 (x, y, 宽, 高)
+    pub main_geom: Option<[i32; 4]>,
 }
 
 impl Default for Prefs {
@@ -98,6 +100,7 @@ impl Default for Prefs {
             pv_panel: true,
             pv_view: "grid".into(),
             pv_geom: None,
+            main_geom: None,
         }
     }
 }
@@ -196,6 +199,12 @@ impl Prefs {
                         me.pv_geom = Some([v[0], v[1], v[2], v[3]]);
                     }
                 }
+                "main_geom" => {
+                    let v: Vec<i32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+                    if v.len() == 4 {
+                        me.main_geom = Some([v[0], v[1], v[2], v[3]]);
+                    }
+                }
                 _ => {}
             }
         }
@@ -233,7 +242,8 @@ impl Prefs {
              pv_side={}\n\
              pv_panel={}\n\
              pv_view={}\n\
-             pv_geom={}\n",
+             pv_geom={}\n\
+             main_geom={}\n",
             SCHEMA_VERSION,
             self.dark as u8,
             self.follow_dark as u8,
@@ -263,6 +273,9 @@ impl Prefs {
             self.pv_panel as u8,
             self.pv_view,
             self.pv_geom
+                .map(|g| format!("{},{},{},{}", g[0], g[1], g[2], g[3]))
+                .unwrap_or_default(),
+            self.main_geom
                 .map(|g| format!("{},{},{},{}", g[0], g[1], g[2], g[3]))
                 .unwrap_or_default()
         );

@@ -35,7 +35,6 @@ pub(super) fn prow(
     size: u64,
     is_dir: bool,
     i: usize,
-    sel: bool,
     reserve: f32,
 ) -> (egui::Response, bool) {
     let resp = sk
@@ -59,19 +58,11 @@ pub(super) fn prow(
         0.1,
     );
     let painter = sk.painter();
-    // 选中与悬停互斥：选中行上再叠一层悬停色，切换选择时会看到底色先深后浅，像闪一下
-    if !sel && hv > 0.001 {
+    if hv > 0.001 {
         painter.rect_filled(
             r.shrink2(Vec2::new(6.0, 2.0)),
             CornerRadius::same(8),
             theme::alpha(p.accent, (22.0 * hv) as u8),
-        );
-    }
-    if sel {
-        painter.rect_filled(
-            r.shrink2(Vec2::new(6.0, 2.0)),
-            CornerRadius::same(8),
-            p.accent_dim,
         );
     }
     let ic_r = Rect::from_center_size(Pos2::new(r.left() + 27.0, r.center().y), Vec2::splat(22.0));

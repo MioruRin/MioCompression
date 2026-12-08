@@ -56,13 +56,28 @@ fn main() -> eframe::Result<()> {
     let viewport = if quick || app::hooks::task_root() {
         app::taskwin::root_viewport()
     } else {
-        egui::ViewportBuilder::default()
+        #[allow(unused_mut)]
+        let mut vp = egui::ViewportBuilder::default()
             .with_inner_size([w, h])
             .with_min_inner_size([980.0, 660.0])
             .with_decorations(false)
             .with_transparent(false)
             .with_title("MioCompression · 压缩工坊")
-            .with_icon(std::sync::Arc::new(app_icon()))
+            .with_icon(std::sync::Arc::new(app_icon()));
+        // 恢复上次的位置与大小（夹到最小尺寸）。截图模式下用 MIO_W / MIO_H 指定尺寸时跳过，
+        // 免得本机偏好把回归截图的窗口大小改掉
+        #[cfg(feature = "shot")]
+        let no_restore = std::env::var("MIO_W").is_ok() || std::env::var("MIO_H").is_ok();
+        #[cfg(not(feature = "shot"))]
+        let no_restore = false;
+        if !no_restore {
+            if let Some([x, y, sw, sh]) = crate::prefs::Prefs::load().main_geom {
+                vp = vp
+                    .with_position([x as f32, y as f32])
+                    .with_inner_size([(sw as f32).max(980.0), (sh as f32).max(660.0)]);
+            }
+        }
+        vp
     };
 
     // 不要系统标题栏：标题、拖拽、窗口按钮都由界面自己画，导航栏和内容区的底色

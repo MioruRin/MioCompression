@@ -125,10 +125,6 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
     if let Some(p) = env("MIO_COMPW") {
         app.pw.comp_pw = p;
     }
-    // MIO_QSEL=<n>：选中队列第 n 行，检查「打开」可用态和选中高亮
-    if let Some(i) = env("MIO_QSEL").and_then(|v| v.parse::<usize>().ok()) {
-        app.ui.q_sel = Some(i);
-    }
     // MIO_QPV：直接在第一个归档上打开右键菜单，检查标题过长时是否省略
     if env_os("MIO_QPV") {
         if let Some(p) = app.files.ext_inputs.first() {

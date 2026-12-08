@@ -238,10 +238,6 @@ pub(super) fn queue_card(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
         app.files.comp_inputs.clone()
     };
     let n = files.len();
-    // 只在当前队列非空时夹取。隐藏页也会走一遍，别让它把另一页的选中清掉
-    if n > 0 && app.ui.q_sel.is_some_and(|i| i >= n) {
-        app.ui.q_sel = None;
-    }
     let h = queue_h(n);
     sk.card(0.0, y, DW, h);
     sk.hair(0.0, y + 34.0, DW);
@@ -257,13 +253,6 @@ pub(super) fn queue_card(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
     // 右上：清空 / 当前目录 / 添加▾。
     // 「操作」不再放表头：它对哪一行生效全看选中，队列里有多个归档时容易猜错，
     // 统一挪到每个归档行末尾那一个常显按钮上。
-    let sel_archive = app.ui.q_sel.and_then(|i| files.get(i)).and_then(|p| {
-        let (name, _) = app.input_label(p);
-        let is_dir = p.is_dir();
-        let is_vol = app.volume_of(p).is_some();
-        (!is_dir && (is_vol || crate::preview::kind_of(&name, false) == crate::preview::Kind::Archive))
-            .then(|| p.clone())
-    });
     let menu_key = egui::Id::new("queue-add-open");
     let mut menu_open = sk.ui.data(|d| d.get_temp::<bool>(menu_key).unwrap_or(false));
     let mut add_trigger = Rect::from_min_size(Pos2::ZERO, Vec2::ZERO);
@@ -349,7 +338,6 @@ pub(super) fn queue_card(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
         // 只看 kind_of 会把这行判成普通文件，行尾「操作」就没了
         let is_archive =
             !is_dir && (is_volume || crate::preview::kind_of(&name, false) == crate::preview::Kind::Archive);
-        let sel = app.ui.q_sel == Some(i);
         let mut s2 = sk.sub(list);
         let (resp, removed) = prow(
             &mut s2,
@@ -360,17 +348,12 @@ pub(super) fn queue_card(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
             size,
             is_dir,
             i,
-            sel,
             if is_archive { 56.0 } else { 0.0 },
         );
         if removed {
             remove = Some(i);
         }
-        if resp.clicked() {
-            app.ui.q_sel = Some(i);
-        }
         if resp.double_clicked() && is_archive {
-            app.ui.q_sel = Some(i);
             super::super::previewwin::open(app, path.clone());
         }
         // 右键菜单挂在行自己的命中区上：另建一个同尺寸的会抢走行的点击
@@ -387,18 +370,8 @@ pub(super) fn queue_card(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
                 .text_action(br, egui::Id::new(("qrow-open", i)), "操作", true)
                 .clicked()
             {
-                app.ui.q_sel = Some(i);
                 super::super::previewwin::open(app, path.clone());
             }
-        }
-    }
-    // 选中一行后按 Enter 也能进，和双击同一条路
-    if sk.ui.rect_contains_pointer(list)
-        && !sk.ui.ctx().wants_keyboard_input()
-        && sk.ui.input(|i| i.key_pressed(egui::Key::Enter))
-    {
-        if let Some(p) = sel_archive.clone() {
-            super::super::previewwin::open(app, p);
         }
     }
     if let Some((path, pos)) = app.ui.q_pv.clone() {
@@ -431,7 +404,6 @@ pub(super) fn queue_card(app: &mut App, sk: &mut Sk, y: f32, extract: bool) {
     }
     if let Some(i) = remove {
         app.remove_input(i);
-        app.ui.q_sel = None;
     }
 }
 

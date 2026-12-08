@@ -313,8 +313,8 @@ pub(crate) struct Ui {
 
     /// 解压列表 / 快捷模式清单里右键压缩包弹的小菜单：归档路径 + 屏幕坐标
     pub q_pv: Option<(std::path::PathBuf, egui::Pos2)>,
-    /// 队列里当前选中的行。表头的「打开」只对选中行生效，避免多归档时猜错
-    pub q_sel: Option<usize>,
+    /// 主窗口上次的位置与大小，下次启动还在原处（任务窗口 / 预览窗口同一套）
+    pub main_geom: Option<[f32; 4]>,
     /// 二级弹窗入场动画起点（密码编辑 / 密码选择共用）
     pub dlg_t0: Instant,
     /// 页面切换淡入起点
@@ -542,6 +542,10 @@ impl App {
                 fade_secs: 0.35,
                 chrome_applied: None,
                 saved: prefs.clone(),
+                // 主窗口几何要在 `prefs` 被移动进 ui 之前先取出来
+                main_geom: prefs
+                    .main_geom
+                    .map(|g| [g[0] as f32, g[1] as f32, g[2] as f32, g[3] as f32]),
                 last_write: Instant::now(),
                 save_pending: false,
                 confirm_close: false,
@@ -554,7 +558,6 @@ impl App {
                 update: crate::update::State::Idle,
                 update_rx: None,
                 q_pv: None,
-                q_sel: None,
                 // 首帧直接是最终状态，避免启动就淡入（截图与冷启动都更稳）
                 dlg_t0: Instant::now() - std::time::Duration::from_secs(9),
                 page_t0: Instant::now() - std::time::Duration::from_secs(9),
@@ -775,6 +778,7 @@ impl App {
             pv_panel: self.pv.panel,
             pv_view: if self.pv.grid { "grid".into() } else { "list".into() },
             pv_geom: self.pv.geom.map(|g| g.map(|v| v.round() as i32)),
+            main_geom: self.ui.main_geom.map(|g| g.map(|v| v.round() as i32)),
         }
     }
 

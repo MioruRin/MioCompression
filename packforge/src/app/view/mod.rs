@@ -59,7 +59,24 @@ const PAD_BOTTOM: f32 = 8.0;
 
 pub(super) const TAB_H: f32 = 48.0;
 
+/// 记下主窗口的位置与大小（逻辑像素）：关闭后下次还在原地、同样大。
+/// 位置取外框（含系统看不见的边），大小取内框（和 `with_inner_size` 同一口径）。
+fn remember_geom(app: &mut App, ctx: &egui::Context) {
+    let (outer, inner) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect));
+    let Some(outer) = outer else {
+        return;
+    };
+    let size = inner.map(|r| r.size()).unwrap_or(outer.size());
+    let g = [outer.min.x, outer.min.y, size.x, size.y];
+    // 只有真的变了才写：偏好落盘靠「快照变了」触发，别每帧都标脏
+    if app.ui.main_geom.is_none_or(|o| o != g) {
+        app.ui.main_geom = Some(g);
+    }
+}
+
 pub fn shell(app: &mut App, ctx: &egui::Context) {
+    // 主窗口的位置与大小每帧记下来（变了才写），下次启动按这里恢复
+    remember_geom(app, ctx);
     let pal = app.pal();
     titlebar(app, ctx, &pal);
     tabbar(app, ctx, &pal);
