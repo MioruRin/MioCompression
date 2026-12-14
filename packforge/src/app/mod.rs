@@ -46,23 +46,13 @@ pub(crate) enum Page {
     Compress,
     Extract,
     Vault,
+    History,
+    Settings,
     Engine,
     /// 主题、主题色（在「更多」里）
     Appearance,
     Integrate,
     About,
-}
-
-/// 主题色取色盘。HSV 是唯一的状态源，hex 只是它的文本投影。
-pub(crate) struct AccentDlg {
-    pub h: f32,
-    pub s: f32,
-    pub v: f32,
-    pub hex: String,
-    /// 输入框里的十六进制不合法：框内标红，不生效
-    pub err: bool,
-    /// 打开前存的 `prefs.accent`：取消要原样退回去
-    pub orig: String,
 }
 
 /// 密码库「新增/编辑」弹窗的状态
@@ -102,6 +92,7 @@ pub(crate) enum PendingPick {
     AddFolders,
     /// 预览窗口的「解压到…」：选完目录后解出选中的条目
     PreviewExtract,
+    SingleExtract,
     /// 预览窗口的「添加」：选完文件后加入当前归档的暂存区
     PreviewAdd,
 }
@@ -261,12 +252,7 @@ pub(crate) struct Ui {
 
     /// 系统深浅 / 强调色缓存（1s 节流，只在需要时读注册表）
     pub sys_dark: Option<bool>,
-    pub sys_accent: Option<[u8; 3]>,
     pub sys_t: Instant,
-    /// 主题色取色盘
-    pub accent_dlg: Option<AccentDlg>,
-    /// 主题色输入框的编辑缓冲：有值就用它（用户正在打字），否则显示当前生效色
-    pub accent_buf: Option<String>,
 
     /// 这条轻提示该画在任务窗口而不是主窗口
     pub toast_task: bool,
@@ -349,6 +335,7 @@ pub(crate) struct Sys {
 }
 
 pub struct App {
+    pub desk: view::desk::Desk,
     /// 快捷模式：从右键菜单 / 文件关联 / 拖到 exe 上拉起，不出主界面，
     /// 根窗口本身就是任务窗口（先停在准备页，等用户点开始）
     pub(crate) quick: bool,
@@ -396,12 +383,11 @@ impl App {
         } else {
             prefs.out_dir.clone()
         };
-        // 已经在用密码库的用户，勾选默认打开（首次使用则默认不保存）
+        // 仅使用用户明确保存的选择
         let vault = Vault::load();
-        let save_pw = prefs.save_pw || !vault.entries.is_empty();
+        let save_pw = prefs.save_pw;
         // 跟随系统时首帧就要用系统的深浅，否则会先按上次手动值画一帧再切
         let sys_dark = crate::syscolor::dark();
-        let sys_accent = crate::syscolor::accent();
         let dark = if prefs.follow_dark {
             sys_dark.unwrap_or(prefs.dark)
         } else {
@@ -427,6 +413,7 @@ impl App {
 
         let quick = arg_page.is_some() || hooks::quick().is_some();
         let mut app = Self {
+            desk: Default::default(),
             quick,
             task_root: hooks::task_root(),
             pv_root: hooks::pv_root(),
@@ -526,10 +513,7 @@ impl App {
                 applied_pal: None,
                 page,
                 sys_dark,
-                sys_accent,
                 sys_t: Instant::now(),
-                accent_dlg: None,
-                accent_buf: None,
                 toast: None,
                 toast_task: false,
                 demo_busy: false,
@@ -604,7 +588,7 @@ impl App {
         // 视觉回归：`MIO_PREVIEW=<归档路径>` 启动即打开操作窗口
         #[cfg(feature = "shot")]
         if let Some(p) = hooks::env("MIO_PREVIEW") {
-            previewwin::open(&mut app, std::path::PathBuf::from(p));
+            if let Some(name)=hooks::env("MIO_ENTRY"){previewwin::open_entry(&mut app,p.into(),name)}else{previewwin::open(&mut app,p.into())}
             // `MIO_PV_STAGE=<n>`：顺手铺几条暂存改动，供截图比对
             if let Some(n) = hooks::env("MIO_PV_STAGE").and_then(|v| v.parse::<usize>().ok()) {
                 previewwin::stage_demo(&mut app, n);
@@ -627,6 +611,8 @@ impl App {
             Page::Compress => 0,
             Page::Extract => 1,
             Page::Vault => 2,
+            Page::History => 7,
+            Page::Settings => 8,
             Page::Engine => 3,
             Page::Appearance => 6,
             Page::Integrate => 4,
@@ -678,9 +664,9 @@ impl App {
         }
         if self.list().is_empty() {
             return Some(if self.ui.page == Page::Extract {
-                "先添加要解压的归档文件"
+                "等待添加归档"
             } else {
-                "先添加要压缩的文件或文件夹"
+                "等待添加文件"
             });
         }
         if self.ui.page == Page::Compress
@@ -731,7 +717,8 @@ impl App {
             if self.opt.format == Format::SevenZ && self.opt.head_encrypt && pw.is_empty() {
                 return Some("头加密需要先设置密码：在「压缩密码」里输入密码，或关闭「加密文件名」");
             }
-            if !pw.is_empty() && pw != pw2 {
+            if (self.desk.encrypt || !pw2.is_empty()) && pw.is_empty() { return Some("请输入加密密码，或关闭文件加密"); }
+            if self.pw.comp_pw != self.pw.comp_pw2 {
                 return Some("两次输入的密码不一致");
             }
         }
@@ -753,13 +740,13 @@ impl App {
             } else {
                 self.ui.dark
             },
+            pink:self.ui.prefs.pink,
             follow_dark: self.ui.prefs.follow_dark,
-            accent: self.ui.prefs.accent.clone(),
-            follow_accent: self.ui.prefs.follow_accent,
             nav_collapsed: self.ui.nav_collapsed,
             open_after: self.opt.open_after,
             update_check: self.ui.prefs.update_check,
             format: format_code(self.opt.format).to_string(),
+            profiles:self.ui.prefs.profiles.clone(),
             algo: algo_code(self.opt.algo).to_string(),
             level: self.opt.level,
             block_mb: self.opt.block_mb,
@@ -797,6 +784,9 @@ impl App {
     }
 
     pub(super) fn resolve_out(&self) -> PathBuf {
+        if self.ui.page==Page::Extract && self.desk.route==engine::conflicts::Route::Sources{
+            if let Some(p)=self.list().first().and_then(|x|x.parent()){return p.to_path_buf();}
+        }
         if self.quick {
             // 快捷模式的输出目录是准备页里那个，不碰主界面的「存到源目录」开关
             let q = self.taskwin.qout.trim();
@@ -878,10 +868,6 @@ impl App {
                 self.ui.confirm_close = false;
                 return;
             }
-            if self.ui.accent_dlg.is_some() {
-                self.ui.accent_dlg = None;
-                return;
-            }
             if self.pw.pw_ask.is_some() {
                 self.pw.pw_ask = None;
                 return;
@@ -899,7 +885,6 @@ impl App {
             return;
         }
         let modal = self.pw.picker
-            || self.ui.accent_dlg.is_some()
             || self.task.conflict.is_some()
             || self.pw.pw_edit.is_some()
             || self.pw.pw_ask.is_some()
@@ -939,6 +924,7 @@ impl App {
         if !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
+        if previewwin::protect(self, true) {ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose); return;}
         if !self.running() && self.task.elev.is_none() {
             return;
         }
@@ -1092,7 +1078,7 @@ impl eframe::App for App {
         // 中性底色。毛玻璃由 DwmEnableBlurBehindWindow 在窗口底下提供，
         // 各面板的半透明填充决定模糊透出多少；底色本身保持稳定灰阶，
         // 面板间再小的缝隙也不会露出刺眼的原色壁纸。
-        theme::pal(self.ui.dark).bg.to_normalized_gamma_f32()
+        self.pal().bg.to_normalized_gamma_f32()
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
@@ -1175,8 +1161,7 @@ impl eframe::App for App {
             self.ui.shown_page = self.ui.page;
             self.ui.page_t0 = Instant::now();
             self.ui.page_h = 0.0;
-            // 主题色输入框的未提交文本不跨页带走：留着半截非法值，下次进来会以为没生效
-            self.ui.accent_buf = None;
+
         }
         if self.quick || self.task_root {
             // 快捷模式：根窗口就是任务窗口，主界面整层不画
@@ -1199,6 +1184,7 @@ impl eframe::App for App {
             previewwin::show(self, ctx, &p);
         }
 
+        if self.desk.quit && !self.pv.open{self.desk.quit=false;ctx.send_viewport_cmd(egui::ViewportCommand::Close);}
         edge_resize(ctx);
 
         // 状态持久化：主题、参数、输出目录等，下次启动原样恢复

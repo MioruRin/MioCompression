@@ -1,7 +1,8 @@
 //! Design system: colour palette, fonts, style injection.
 //!
-//! Direction: clean, spacious, airy. Neutral greys with a single accent
-//! (electric blue) for emphasis. No pink. Generous padding, soft shadows.
+//! Shared corner radius in logical points for standard and custom widgets.
+
+pub const RADIUS: u8 = 2;
 
 use egui::{Color32, Context, FontData, FontDefinitions, FontFamily, FontId, TextStyle};
 
@@ -77,215 +78,76 @@ pub fn pal(dark: bool) -> Pal {
     if dark {
         Pal {
             dark,
-            bg: Color32::from_rgb(0x0F, 0x11, 0x17),
-            surface: Color32::from_rgb(0x16, 0x19, 0x22),
-            card: Color32::from_rgb(0x1C, 0x1F, 0x2B),
-            card_alt: Color32::from_rgb(0x25, 0x28, 0x36),
-            border: Color32::from_rgb(0x2E, 0x32, 0x42),
-            divider: Color32::from_rgb(0x25, 0x28, 0x34),
-            text: Color32::from_rgb(0xF1, 0xF4, 0xF8),
-            text2: Color32::from_rgb(0xB8, 0xBC, 0xC8),
-            text3: Color32::from_rgb(0x7D, 0x82, 0x96),
-            accent: Color32::from_rgb(0x3B, 0x8D, 0xFF),
-            accent_hover: Color32::from_rgb(0x63, 0xA9, 0xFF),
-            accent_dim: Color32::from_rgb(0x1A, 0x3A, 0x6E),
-            sel: Color32::from_rgb(0x2A, 0x3C, 0x5E),
-            on_accent: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+            bg: Color32::from_rgb(0x19, 0x1A, 0x18),
+            surface: Color32::from_rgb(0x20, 0x21, 0x1F),
+            card: Color32::from_rgb(0x23, 0x24, 0x20),
+            card_alt: Color32::from_rgb(0x2A, 0x2B, 0x27),
+            border: Color32::from_rgb(0x46, 0x47, 0x40),
+            divider: Color32::from_rgb(0x38, 0x39, 0x33),
+            text: Color32::from_rgb(0xF2, 0xEF, 0xE7),
+            text2: Color32::from_rgb(0xCC, 0xCA, 0xC1),
+            text3: Color32::from_rgb(0xA6, 0xA6, 0x9B),
+            accent: Color32::from_rgb(0xE0, 0xB8, 0x92),
+            accent_hover: Color32::from_rgb(0xF0, 0xD1, 0xAF),
+            accent_dim: Color32::from_rgb(0x3E, 0x38, 0x2F),
+            sel: Color32::from_rgb(0x51, 0x44, 0x38),
+            on_accent: Color32::from_rgb(0x19, 0x1A, 0x18),
             hover: Color32::from_white_alpha(10),
-            hover_strong: Color32::from_rgb(0x2A, 0x2D, 0x3A),
+            hover_strong: Color32::from_rgb(0x39, 0x39, 0x33),
             shadow: Color32::from_black_alpha(100),
-            ok: Color32::from_rgb(0x34, 0xD7, 0x7C),
+            ok: Color32::from_rgb(0xB7, 0xC8, 0x95),
             warn: Color32::from_rgb(0xFF, 0xC1, 0x56),
-            err: Color32::from_rgb(0xFF, 0x5C, 0x5C),
+            err: Color32::from_rgb(0xF1, 0x77, 0x80),
         }
     } else {
         Pal {
             dark,
-            bg: Color32::from_rgb(0xF4, 0xF6, 0xFA),
-            surface: Color32::from_rgb(0xF8, 0xF9, 0xFC),
-            card: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            card_alt: Color32::from_rgb(0xF0, 0xF2, 0xF7),
-            border: Color32::from_rgb(0xE2, 0xE5, 0xEE),
-            divider: Color32::from_rgb(0xEA, 0xEC, 0xEF),
-            text: Color32::from_rgb(0x12, 0x14, 0x1E),
-            text2: Color32::from_rgb(0x3D, 0x41, 0x52),
-            text3: Color32::from_rgb(0x75, 0x7A, 0x8E),
-            accent: Color32::from_rgb(0x15, 0x6D, 0xF5),
-            accent_hover: Color32::from_rgb(0x0F, 0x5B, 0xD4),
-            accent_dim: Color32::from_rgb(0xE3, 0xF0, 0xFF),
-            sel: Color32::from_rgb(0xE3, 0xF0, 0xFF),
+            bg: Color32::from_rgb(0xEE, 0xEC, 0xE7),
+            surface: Color32::from_rgb(0xE8, 0xE6, 0xE0),
+            card: Color32::from_rgb(0xF6, 0xF4, 0xEE),
+            card_alt: Color32::from_rgb(0xE6, 0xE4, 0xDE),
+            border: Color32::from_rgb(0xCC, 0xC9, 0xBF),
+            divider: Color32::from_rgb(0xD2, 0xCF, 0xC6),
+            text: Color32::from_rgb(0x17, 0x19, 0x15),
+            text2: Color32::from_rgb(0x48, 0x49, 0x41),
+            text3: Color32::from_rgb(0x6C, 0x6C, 0x61),
+            accent: Color32::from_rgb(0x25, 0x29, 0x1F),
+            accent_hover: Color32::from_rgb(0x68, 0x52, 0x3B),
+            accent_dim: Color32::from_rgb(0xDE, 0xDC, 0xD1),
+            sel: Color32::from_rgb(0xD8, 0xD7, 0xC9),
             on_accent: Color32::from_rgb(0xFF, 0xFF, 0xFF),
             hover: Color32::from_black_alpha(7),
-            hover_strong: Color32::from_rgb(0xEB, 0xED, 0xF3),
+            hover_strong: Color32::from_rgb(0xDB, 0xDB, 0xD1),
             shadow: Color32::from_black_alpha(30),
-            ok: Color32::from_rgb(0x0F, 0x9F, 0x3D),
+            ok: Color32::from_rgb(0x53, 0x68, 0x3E),
             warn: Color32::from_rgb(0x92, 0x5C, 0x00),
-            err: Color32::from_rgb(0xB8, 0x1E, 0x1E),
+            err: Color32::from_rgb(0xCA, 0x39, 0x45),
         }
     }
 }
 
-// ───────── 主题色：一个种子派生整套蓝 ─────────
-
-/// 主题色种子：`[r, g, b]`。深浅两套都从它派生；`None` = 内置蓝。
-pub type Rgb = [u8; 3];
-
-/// 深色主题色的目标明度（HSL 的 L）。内置蓝正好落在这两档上，
-/// 所以默认值代入后与写死的那两组字面量只差几个色阶。
-const L_LIGHT: f32 = 0.52;
-const L_DARK: f32 = 0.62;
-
-/// 亮底上的深色字（`on_accent` 用）。不能用 `Pal.text`：深色主题的 text 是白的。
-const INK: Color32 = Color32::from_rgb(0x12, 0x14, 0x1E);
-
-/// `#RGB` / `#RRGGBB` / `RGB` / `RRGGBB` 都收；其它一律当无效。
-pub fn parse_hex(s: &str) -> Option<Rgb> {
-    let t = s.trim().trim_start_matches('#');
-    if !t.is_ascii() {
-        return None;
-    }
-    let n = |i: usize| u8::from_str_radix(&t[i..i + 1], 16).ok();
-    match t.len() {
-        3 => Some([n(0)? * 17, n(1)? * 17, n(2)? * 17]),
-        6 => {
-            let b = |i: usize| u8::from_str_radix(&t[i..i + 2], 16).ok();
-            Some([b(0)?, b(2)?, b(4)?])
-        }
-        _ => None,
-    }
-}
-
-pub fn hex(c: Rgb) -> String {
-    format!("{:02X}{:02X}{:02X}", c[0], c[1], c[2])
-}
-
-/// RGB → HSL（h 为 0..360，s/l 为 0..1）
-fn rgb_to_hsl(c: Rgb) -> (f32, f32, f32) {
-    let f = |v: u8| v as f32 / 255.0;
-    let (r, g, b) = (f(c[0]), f(c[1]), f(c[2]));
-    let mx = r.max(g).max(b);
-    let mn = r.min(g).min(b);
-    let l = (mx + mn) / 2.0;
-    let d = mx - mn;
-    if d < 1e-6 {
-        return (0.0, 0.0, l);
-    }
-    let s = d / (1.0 - (2.0 * l - 1.0).abs());
-    let h = if mx == r {
-        60.0 * (((g - b) / d) % 6.0)
-    } else if mx == g {
-        60.0 * ((b - r) / d + 2.0)
-    } else {
-        60.0 * ((r - g) / d + 4.0)
-    };
-    ((h + 360.0) % 360.0, s.clamp(0.0, 1.0), l)
-}
-
-fn hsl_to_rgb(h: f32, s: f32, l: f32) -> Rgb {
-    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
-    let hp = (h.rem_euclid(360.0)) / 60.0;
-    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
-    let (r, g, b) = match hp as i32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    let m = l - c / 2.0;
-    let q = |v: f32| ((v + m).clamp(0.0, 1.0) * 255.0).round() as u8;
-    [q(r), q(g), q(b)]
-}
-
-/// RGB → HSV（色盘用：h 0..360，s/v 0..1）
-pub fn to_hsv(c: Rgb) -> (f32, f32, f32) {
-    let f = |v: u8| v as f32 / 255.0;
-    let (r, g, b) = (f(c[0]), f(c[1]), f(c[2]));
-    let mx = r.max(g).max(b);
-    let mn = r.min(g).min(b);
-    let d = mx - mn;
-    if d < 1e-6 {
-        return (0.0, 0.0, mx);
-    }
-    let h = if mx == r {
-        60.0 * (((g - b) / d) % 6.0)
-    } else if mx == g {
-        60.0 * ((b - r) / d + 2.0)
-    } else {
-        60.0 * ((r - g) / d + 4.0)
-    };
-    ((h + 360.0) % 360.0, d / mx, mx)
-}
-
-pub fn from_hsv(h: f32, s: f32, v: f32) -> Rgb {
-    let c = v * s;
-    let hp = (h.rem_euclid(360.0)) / 60.0;
-    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
-    let (r, g, b) = match hp as i32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    let m = v - c;
-    let q = |t: f32| ((t + m).clamp(0.0, 1.0) * 255.0).round() as u8;
-    [q(r), q(g), q(b)]
-}
-
-/// 把种子压进当前主题的明度区间：色相、饱和度原样保留，只动亮度。
-/// 浅色主题压到 0.52 以下、深色主题提到 0.62 以上——内置蓝那一对就是这么来的。
-fn normalize(seed: Rgb, dark: bool) -> Rgb {
-    let (h, s, l) = rgb_to_hsl(seed);
-    let nl = if dark { l.max(L_DARK) } else { l.min(L_LIGHT) };
-    hsl_to_rgb(h, s, nl)
-}
-
-fn lum(c: Rgb) -> f32 {
-    let f = |v: u8| {
-        let x = v as f32 / 255.0;
-        if x <= 0.04045 {
-            x / 12.92
-        } else {
-            ((x + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
-}
-
-/// 由一个种子算出整套蓝。`base` 只用它的 `bg / card / card_alt` 当混合基准。
-fn derive(seed: Rgb, dark: bool, base: &Pal) -> (Color32, Color32, Color32, Color32, Color32) {
-    let a = normalize(seed, dark);
-    let ac = Color32::from_rgb(a[0], a[1], a[2]);
-    let hover = if dark {
-        mix(ac, Color32::WHITE, 0.20)
-    } else {
-        mix(ac, Color32::BLACK, 0.12)
-    };
-    // 浅底往白卡上靠、深底往背景上靠：两种底色下的「淡蓝」不是同一个混法
-    let dim = if dark {
-        mix(base.bg, ac, 0.33)
-    } else {
-        mix(base.card, ac, 0.12)
-    };
-    // 选中格比淡淡的填充再中性一档，深色下才不会艳成一块色斑
-    let sel = if dark { mix(base.card_alt, ac, 0.18) } else { dim };
-    let on = if lum(a) > 0.5 { INK } else { Color32::WHITE };
-    (ac, hover, dim, sel, on)
-}
-
-/// 当前色板：`seed` 为 `None` 时与原来那两套写死的值逐字节相同。
-pub fn pal_seed(dark: bool, seed: Option<Rgb>) -> Pal {
-    let mut p = pal(dark);
-    if let Some(s) = seed {
-        let (a, hv, dim, sel, on) = derive(s, dark, &p);
-        p.accent = a;
-        p.accent_hover = hv;
-        p.accent_dim = dim;
-        p.sel = sel;
-        p.on_accent = on;
+pub fn palette(dark:bool,pink:bool)->Pal{
+    let mut p=pal(dark);
+    if pink {
+        let color=|day:u32,night:u32|{
+            let [_,r,g,b]=if dark{night}else{day}.to_be_bytes();
+            Color32::from_rgb(r,g,b)
+        };
+        p.bg=color(0xFFF7F5,0x231C20);
+        p.surface=color(0xF8E6E5,0x2B2026);
+        p.card=color(0xFFFCFB,0x32272D);
+        p.card_alt=color(0xFAEDEC,0x3F2E35);
+        p.border=color(0xE3C6C7,0x60424C);
+        p.divider=color(0xEAD2D1,0x513942);
+        p.text=color(0x342529,0xFFEFEB);
+        p.text2=color(0x67484E,0xE5C3C5);
+        p.text3=color(0x815E65,0xD7AEB3);
+        p.accent=color(0xB84360,0xFFA7B1);
+        p.accent_hover=color(0x9F334F,0xFFBCC4);
+        p.accent_dim=color(0xF7D0D3,0x56333E);
+        p.sel=color(0xFBD9DA,0x67404C);
+        p.on_accent=color(0xFFFFFF,0x351A22);
+        p.hover_strong=color(0xF6DCDD,0x563842);
     }
     p
 }
@@ -402,8 +264,8 @@ pub fn apply_style(ctx: &Context, p: &Pal) {
     style.text_styles = [
         (TextStyle::Heading, semibold(26.0)),
         (TextStyle::Body, ui(14.0)),
-        (TextStyle::Button, ui(13.0)),
-        (TextStyle::Small, ui(11.5)),
+        (TextStyle::Button, ui(14.0)),
+        (TextStyle::Small, ui(12.0)),
         (TextStyle::Monospace, mono(12.5)),
     ]
     .into();
@@ -421,12 +283,14 @@ pub fn apply_style(ctx: &Context, p: &Pal) {
     } else {
         egui::Visuals::light()
     };
+    v.window_corner_radius = egui::CornerRadius::same(RADIUS);
+    v.menu_corner_radius = egui::CornerRadius::same(RADIUS);
     v.panel_fill = p.bg;
     v.window_fill = p.surface;
     v.window_stroke = egui::Stroke::new(1.0, p.border);
     v.extreme_bg_color = p.card_alt;
     v.faint_bg_color = p.card_alt;
-    v.override_text_color = Some(p.text);
+    v.override_text_color = None;
     v.hyperlink_color = p.accent;
     v.selection.bg_fill = p.accent_dim;
     v.selection.stroke = egui::Stroke::new(1.0, p.accent);
@@ -445,12 +309,12 @@ pub fn apply_style(ctx: &Context, p: &Pal) {
         &mut v.widgets.active,
         &mut v.widgets.open,
     ] {
-        w.corner_radius = egui::CornerRadius::same(10);
+        w.corner_radius = egui::CornerRadius::same(RADIUS);
     }
     v.widgets.noninteractive.bg_fill = p.card;
     v.widgets.noninteractive.weak_bg_fill = p.card;
     v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, p.border);
-    v.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, p.text3);
+    v.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, p.text);
 
     v.widgets.inactive.weak_bg_fill = p.card_alt;
     v.widgets.inactive.bg_fill = p.card_alt;

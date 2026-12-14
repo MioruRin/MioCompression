@@ -23,23 +23,14 @@ pub const DW: f32 = 1000.0;
 // 不再各自手写常数。改字号或行距只改这里，14 张卡一起跟着变。
 //
 //   top ──── TITLE_DY ──▶ 标题中心
-//   top ──── BODY_DY  ──▶ 正文首行中心（标题中心 +24）
 //   末行中心 ── TAIL_DY ─▶ 卡底
 //
 /// 左右内边距
 pub const PAD_X: f32 = 18.0;
 /// 卡顶 → 标题中心
 pub const TITLE_DY: f32 = 20.0;
-/// 卡顶 → 正文首行中心
-pub const BODY_DY: f32 = 44.0;
 /// 末行中心 → 卡底
 pub const TAIL_DY: f32 = 26.0;
-/// 正文行距（12.5 号）
-pub const LINE: f32 = 22.0;
-/// 正文行距（11.5 号及以下）
-pub const LINE_S: f32 = 20.0;
-/// 段间距：正文块 → 按钮 / 勾选行
-pub const GAP: f32 = 16.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Btn {
@@ -47,8 +38,7 @@ pub enum Btn {
     Primary,
     /// 次级：浅底 + 描边
     Ghost,
-    /// 卡片内的方形按钮
-    Card,
+
 }
 
 pub struct Sk<'a, 'b> {
@@ -252,16 +242,16 @@ fn scroll_draw(ui: &Ui, pal: &Pal, view: Rect, off: f32, max: f32, bar_x: f32) {
                 Pos2::new(bar_x - 2.0, track.top()),
                 Pos2::new(bar_x + 2.0, track.bottom()),
             ),
-            CornerRadius::same(2),
+            CornerRadius::same(theme::RADIUS),
             theme::alpha(pal.text, 14),
         );
         p.rect_filled(
             thumb.expand2(Vec2::new(0.5, 0.0)),
-            CornerRadius::same(2),
+            CornerRadius::same(theme::RADIUS),
             theme::alpha(pal.text, 96),
         );
     } else {
-        p.rect_filled(thumb, CornerRadius::same(2), theme::alpha(pal.text, 46));
+        p.rect_filled(thumb, CornerRadius::same(theme::RADIUS), theme::alpha(pal.text, 46));
     }
 }
 
@@ -323,8 +313,8 @@ impl<'a, 'b> Sk<'a, 'b> {
     /// 卡片：填充 + 1px 描边
     pub fn card(&self, x: f32, y: f32, w: f32, h: f32) {
         let r = self.rect(x, y, w, h);
-        self.fill(r, 12.0, self.pal.card);
-        self.stroke(r, 12.0, self.pal.border, 1.0);
+        self.fill(r, theme::RADIUS as f32, self.pal.card);
+        self.stroke(r, theme::RADIUS as f32, self.pal.border, 1.0);
     }
 
     /// 卡高由末行中心算出来：末行 + `TAIL_DY` 就是卡底。
@@ -414,7 +404,7 @@ impl<'a, 'b> Sk<'a, 'b> {
             0.1,
         );
         if hv > 0.001 {
-            self.fill(r, 6.0, theme::alpha(self.pal.text2, (22.0 * hv) as u8));
+            self.fill(r, theme::RADIUS as f32, theme::alpha(self.pal.text2, (22.0 * hv) as u8));
         }
         let color = if enabled {
             theme::mix(self.pal.text2, self.pal.text, hv)
@@ -439,7 +429,7 @@ impl<'a, 'b> Sk<'a, 'b> {
         let resp = self.ui.interact(r, id, egui::Sense::click());
         let hv = widgets::anim_bool(self.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.1);
         if hv > 0.001 {
-            self.fill(r, 6.0, theme::alpha(self.pal.text2, (22.0 * hv) as u8));
+            self.fill(r, theme::RADIUS as f32, theme::alpha(self.pal.text2, (22.0 * hv) as u8));
         }
         widgets::icon(
             &self.painter(),
@@ -506,12 +496,12 @@ impl<'a, 'b> Sk<'a, 'b> {
         let hov = widgets::anim_bool(self.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.10);
         let press = resp.is_pointer_button_down_on();
         let p = self.pal;
-        let radius = 9.0;
+        let radius = theme::RADIUS as f32;
 
         let (mut bg, mut bd, fg) = match kind {
             Btn::Primary => (p.accent, p.accent, p.on_accent),
             Btn::Ghost => (p.card_alt, p.border, p.text),
-            Btn::Card => (p.card, p.border, p.text2),
+
         };
         match kind {
             Btn::Primary => {
@@ -521,7 +511,7 @@ impl<'a, 'b> Sk<'a, 'b> {
                     bg = theme::mix(p.accent, Color32::BLACK, 0.08);
                 }
             }
-            Btn::Ghost | Btn::Card => {
+            Btn::Ghost => {
                 bg = theme::mix(bg, p.hover_strong, hov);
                 bd = theme::mix(bd, p.accent, hov * 0.35);
             }
@@ -590,8 +580,8 @@ impl<'a, 'b> Sk<'a, 'b> {
                 p.text,
             )
         };
-        self.fill(r, 10.0, bg);
-        self.stroke(r, 10.0, bd, 1.0);
+        self.fill(r, theme::RADIUS as f32, bg);
+        self.stroke(r, theme::RADIUS as f32, bd, 1.0);
         let font = if primary {
             theme::semibold(14.0)
         } else {
@@ -630,142 +620,20 @@ impl<'a, 'b> Sk<'a, 'b> {
         // 才是一颗钮在轨道里滑动，而不是「贴边」。
         const TRACK_W: f32 = 34.0;
         const TRACK_H: f32 = 20.0;
-        const KNOB: f32 = 14.0;
-        const PAD: f32 = 3.0;
+
         let r = Rect::from_center_size(
             Pos2::new(self.x(x + TRACK_W / 2.0), self.y(cy)),
-            Vec2::new(self.w(TRACK_W), TRACK_H),
+            Vec2::new(TRACK_W, TRACK_H),
         );
         let resp = self.ui.interact(r, self.id(r), Sense::click());
         let t = widgets::anim_bool(self.ui.ctx(), resp.id.with("s"), on, 0.12);
-        let p = self.pal;
-        let bg = if on { p.accent } else { p.card_alt };
-        self.fill(r, TRACK_H / 2.0, theme::mix(p.card_alt, bg, t.max(if on { 0.001 } else { 0.0 })));
-        if !on {
-            self.stroke(r, TRACK_H / 2.0, p.border, 1.0);
-        }
-        let travel = TRACK_W - KNOB - PAD * 2.0;
-        let kx = r.left() + PAD + travel * t;
-        self.painter().circle_filled(
-            Pos2::new(kx + KNOB / 2.0, r.center().y),
-            KNOB / 2.0,
-            if on { Color32::WHITE } else { p.text3 },
-        );
+        crate::widgets::paint_switch(&self.painter(), r.center(), self.pal, t);
         if resp.hovered() {
             self.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         resp
     }
 
-    /// 勾选框：18×18。
-    pub fn check(&self, x: f32, cy: f32, on: bool) -> Response {
-        let r = Rect::from_center_size(
-            Pos2::new(self.x(x + 9.0), self.y(cy)),
-            Vec2::splat(18.0),
-        );
-        let resp = self.ui.interact(r, self.id(r), Sense::click());
-        let p = self.pal;
-        let bg = if on { p.accent } else { Color32::TRANSPARENT };
-        self.fill(r, 4.0, bg);
-        self.stroke(r, 4.0, if on { p.accent } else { p.text3 }, 1.0);
-        if on {
-            let c = r.center();
-            let pts = [
-                Pos2::new(c.x - 3.4, c.y + 0.2),
-                Pos2::new(c.x - 1.0, c.y + 2.6),
-                Pos2::new(c.x + 3.4, c.y - 2.4),
-            ];
-            self.painter()
-                .add(egui::Shape::line(pts.to_vec(), Stroke::new(1.7, p.on_accent)));
-        }
-        if resp.hovered() {
-            self.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        resp
-    }
-
-    /// 拉杆：4px 轨道 + 13px 圆点，可直接拖，也可点轨道跳转。
-    pub fn slider(&self, r: Rect, value: &mut i32, lo: i32, hi: i32) -> Response {
-        let mut hit = self
-            .ui
-            .interact(r.expand2(Vec2::new(0.0, 8.0)), self.id(r), Sense::click_and_drag());
-        if (hit.dragged() || hit.clicked()) && hi > lo {
-            if let Some(pos) = self.ui.ctx().pointer_interact_pos() {
-                let t = ((pos.x - r.left()) / r.width()).clamp(0.0, 1.0);
-                *value = lo + ((hi - lo) as f32 * t).round() as i32;
-                hit.mark_changed();
-            }
-        }
-        let p = self.pal;
-        let t = if hi > lo {
-            ((*value - lo) as f32 / (hi - lo) as f32).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let track = Rect::from_center_size(
-            Pos2::new(r.center().x, r.center().y),
-            Vec2::new(r.width(), 4.0),
-        );
-        self.fill(track, 2.0, p.card_alt);
-        if t > 0.0 {
-            let f = Rect::from_min_size(
-                track.min,
-                Vec2::new(r.width() * t, 4.0),
-            );
-            self.fill(f, 2.0, p.accent);
-        }
-        let kx = r.left() + r.width() * t;
-        // 圆点：卡底色填充 + 强调色描边。纯白圆点在浅色主题的白卡上直接消失
-        let knob = Pos2::new(kx, r.center().y);
-        self.painter().circle_filled(knob, 7.5, p.card);
-        self.painter().circle_stroke(knob, 6.5, Stroke::new(2.0, p.accent));
-        if hit.hovered() || hit.dragged() {
-            self.ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-        }
-        hit
-    }
-
-    /// 内嵌分段（1M/2M/4M…）：底槽 card_alt，选中格用 sel 色。
-    pub fn seg(
-        &self,
-        x: f32,
-        y: f32,
-        labels: &[&str],
-        sel: usize,
-        cell: f32,
-        idtag: &str,
-    ) -> Option<usize> {
-        let h = 28.0;
-        let total = cell * labels.len() as f32 + 4.0;
-        let r = self.rect(x, y, total, h);
-        self.fill(r, 8.0, self.pal.card_alt);
-        let mut out = None;
-        for (i, lb) in labels.iter().enumerate() {
-            let cr = Rect::from_min_size(
-                Pos2::new(r.left() + self.w(2.0 + cell * i as f32), r.top() + 2.0),
-                Vec2::new(self.w(cell), h - 4.0),
-            );
-            let resp = self
-                .ui
-                .interact(cr, self.id(r).with((idtag, i)), Sense::click());
-            if i == sel {
-                self.fill(cr, 6.0, self.pal.accent_dim);
-            } else if resp.hovered() {
-                self.fill(cr, 6.0, self.pal.hover_strong);
-            }
-            self.painter().text(
-                cr.center(),
-                Align2::CENTER_CENTER,
-                *lb,
-                theme::ui(11.0),
-                if i == sel { self.pal.text } else { self.pal.text3 },
-            );
-            if resp.clicked() {
-                out = Some(i);
-            }
-        }
-        out
-    }
 
     /// 输入框外壳：底、描边、右侧动作按钮（从右往左排，和「更改」一致）。
     ///
@@ -778,8 +646,8 @@ impl<'a, 'b> Sk<'a, 'b> {
         acts: &[&str],
         tag: &str,
     ) -> (Rect, Option<usize>) {
-        self.fill(r, 9.0, self.pal.card_alt);
-        self.stroke(r, 9.0, stroke.0, stroke.1);
+        self.fill(r, theme::RADIUS as f32, self.pal.card_alt);
+        self.stroke(r, theme::RADIUS as f32, stroke.0, stroke.1);
         let mut right = r.right() - self.w(6.0);
         let mut hit = None;
         let bh = 24.0;
@@ -793,8 +661,8 @@ impl<'a, 'b> Sk<'a, 'b> {
             let resp = self
                 .ui
                 .interact(br, self.id(r).with((tag, i)), Sense::click());
-            self.fill(br, 6.0, self.pal.card);
-            self.stroke(br, 6.0, self.pal.border, 1.0);
+            self.fill(br, theme::RADIUS as f32, self.pal.card);
+            self.stroke(br, theme::RADIUS as f32, self.pal.border, 1.0);
             self.painter().text(
                 br.center(),
                 Align2::CENTER_CENTER,
@@ -872,7 +740,7 @@ impl<'a, 'b> Sk<'a, 'b> {
         let te = egui::TextEdit::singleline(text)
             .id(fid)
             .frame(false)
-            .font(theme::mono(11.5))
+            .font(theme::ui(13.0))
             .text_color(if dim { self.pal.text3 } else { self.pal.text })
             .desired_width(f32::INFINITY)
             .vertical_align(egui::Align::Center)
@@ -947,7 +815,7 @@ impl<'a, 'b> Sk<'a, 'b> {
         let mut te = egui::TextEdit::singleline(text)
             .id(fid)
             .frame(false)
-            .font(theme::mono(11.5))
+            .font(theme::ui(13.0))
             .text_color(self.pal.text)
             .desired_width(f32::INFINITY)
             .vertical_align(egui::Align::Center)
@@ -989,172 +857,7 @@ impl<'a, 'b> Sk<'a, 'b> {
         out
     }
 
-    /// 下拉选择。触发器与输入框同一家族（当前项 + 右侧箭头），
-    /// 展开的菜单与「更多」菜单同一家族（卡底 + 描边 + 悬停行，选中项打勾）。
-    ///
-    /// `items` 是 (标签, 补充说明)，补充说明可以留空；`sel` 是当前选中的下标。
-    /// 返回这一帧被点中的下标。菜单最多露 7 行，再多的卡内滚动；
-    /// 下方放不下就翻到触发器上面。点菜单外、按 Esc、或选中一项都会收起。
-    pub fn dropdown(
-        &mut self,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        current: &str,
-        items: &[(&str, &str)],
-        sel: Option<usize>,
-        idtag: &str,
-    ) -> Option<usize> {
-        const PAD: f32 = 6.0;
-        const IH: f32 = 32.0;
-        const MAX: usize = 7;
 
-        let r = self.rect(x, y, w, h);
-        let open_key = egui::Id::new(("dd-open", idtag));
-        let mut open = self.ui.data(|d| d.get_temp::<bool>(open_key).unwrap_or(false));
-        let tid = self.ui.id().with(("dropdown", idtag));
-        let resp = self.ui.interact(r, tid, Sense::click());
-        if resp.clicked() {
-            open = !open;
-        }
-        let p = self.pal;
-
-        // 触发器：与 edit_field 同一套底 / 描边，展开时描边亮起
-        self.fill(r, 9.0, p.card_alt);
-        self.stroke(
-            r,
-            9.0,
-            if open { p.accent } else { p.border },
-            if open { 1.4 } else { 1.0 },
-        );
-        let tx = r.left() + self.w(12.0);
-        let font = theme::ui(12.0);
-        let room = r.right() - self.w(40.0) - tx;
-        let shown = widgets::ellipsize(self.ui, current, &font, room.max(10.0));
-        self.painter().text(
-            Pos2::new(tx, r.center().y),
-            Align2::LEFT_CENTER,
-            shown,
-            font,
-            p.text,
-        );
-        widgets::icon(
-            &self.painter(),
-            Pos2::new(r.right() - self.w(16.0), r.center().y),
-            12.0,
-            Ic::ChevronDown,
-            if open { p.text2 } else { p.text3 },
-            1.6,
-            p.card_alt,
-        );
-        if resp.hovered() {
-            self.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-
-        let mut chosen = None;
-        if open {
-            let vis = items.len().clamp(1, MAX);
-            let mh = PAD * 2.0 + IH * vis as f32;
-            let screen = self.ui.ctx().screen_rect();
-            let below = r.bottom() + 6.0;
-            // 贴底就往上翻：菜单不能压出窗口
-            let top = if below + mh > screen.bottom() - 8.0 {
-                r.top() - 6.0 - mh
-            } else {
-                below
-            };
-            let mr = Rect::from_min_size(
-                Pos2::new(r.left(), top.max(screen.top() + 8.0)),
-                Vec2::new(r.width(), mh),
-            );
-
-            let ctx = self.ui.ctx().clone();
-            let mut oui = overlay_ui(&ctx, &format!("dropdown-{idtag}"), mr.expand(24.0));
-            let mut msk = Sk::new(&mut oui, p, self.o, self.k);
-            msk.painter().rect_filled(mr, CornerRadius::same(12), p.card);
-            msk.painter().rect_stroke(
-                mr,
-                CornerRadius::same(12),
-                Stroke::new(1.0, p.border),
-                StrokeKind::Inside,
-            );
-            let list = Rect::from_min_size(
-                Pos2::new(mr.left() + PAD, mr.top() + PAD),
-                Vec2::new(mr.width() - PAD * 2.0, IH * vis as f32),
-            );
-            let rects = msk.scroll_rows(list, items.len(), IH, idtag);
-            for (i, row) in rects {
-                let on = sel == Some(i);
-                let rresp = msk
-                    .ui
-                    .interact(row, egui::Id::new(("dd-item", idtag, i)), Sense::click());
-                // 悬停自己按指针命中算：弹层上的 hovered() 在行边缘会一帧有一帧没有，
-                // 动画跟着重启，看起来就是「闪」。
-                let hot = ctx.pointer_latest_pos().is_some_and(|q| row.contains(q));
-                let hv = widgets::anim_bool(&ctx, rresp.id.with("h"), hot, 0.12);
-                if hv > 0.001 {
-                    // 只渐变 alpha，不从黑色混起——中间那段会先变暗再变亮
-                    msk.fill(row, 8.0, widgets::fade(p.card_alt, hv));
-                }
-                let (label, hint) = items[i];
-                let f = theme::ui(12.5);
-                let lw = msk.measure(label, &f) * msk.k;
-                msk.painter().text(
-                    Pos2::new(row.left() + 12.0, row.center().y),
-                    Align2::LEFT_CENTER,
-                    label,
-                    f,
-                    if on { p.text } else { p.text2 },
-                );
-                if !hint.is_empty() {
-                    // 补充说明只在放得下时才画：窄窗口里宁可省略，也不挤到打勾的位置
-                    let hf = theme::ui(10.5);
-                    let hw = msk.measure(hint, &hf) * msk.k;
-                    let free = row.right() - 36.0 - (row.left() + 12.0 + lw + 8.0);
-                    if hw < free {
-                        msk.painter().text(
-                            Pos2::new(row.left() + 12.0 + lw + 8.0, row.center().y),
-                            Align2::LEFT_CENTER,
-                            hint,
-                            hf,
-                            p.text3,
-                        );
-                    }
-                }
-                if on {
-                    widgets::icon(
-                        &msk.painter(),
-                        Pos2::new(row.right() - 16.0, row.center().y),
-                        13.0,
-                        Ic::Check,
-                        p.accent,
-                        1.9,
-                        p.card,
-                    );
-                }
-                if rresp.hovered() {
-                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                if rresp.clicked() {
-                    chosen = Some(i);
-                }
-            }
-
-            // 点菜单外、且不是点触发器，才收起；Esc 同样收起
-            let outside = ctx.input(|i| i.pointer.any_click())
-                && ctx
-                    .pointer_latest_pos()
-                    .map(|pos| !mr.contains(pos) && !r.contains(pos))
-                    .unwrap_or(false);
-            let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-            if chosen.is_some() || outside || esc {
-                open = false;
-            }
-        }
-        self.ui.data_mut(|d| d.insert_temp(open_key, open));
-        chosen
-    }
 }
 
 /// 覆盖层用的 Ui：直接挂到 Foreground 图层。

@@ -37,6 +37,8 @@ pub(crate) fn env_os(key: &str) -> bool {
 pub(crate) fn page() -> Option<Page> {
     match env("MIO_PAGE").unwrap_or_default().to_ascii_lowercase().as_str() {
         "extract" => Some(Page::Extract),
+        "settings" => Some(Page::Settings),
+        "history" => Some(Page::History),
         "vault" => Some(Page::Vault),
         "engine" => Some(Page::Engine),
         "appearance" => Some(Page::Appearance),
@@ -70,34 +72,10 @@ pub(crate) fn pv_root() -> bool {
 
 /// 启动时把界面摆成环境变量指定的状态。
 pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
+    if let Some(v)=env("MIO_PALETTE"){app.ui.prefs.pink=v=="pink";}
     // MIO_THEME=light|dark：强制主题
     if let Some(v) = env("MIO_THEME") {
         app.ui.dark = v.to_ascii_lowercase() != "light";
-    }
-    // MIO_ACCENT=RRGGBB：指定主题色种子；MIO_ACCENT_DLG：直接弹出取色盘
-    if let Some(v) = env("MIO_ACCENT") {
-        if let Some(c) = crate::theme::parse_hex(&v) {
-            app.ui.prefs.accent = crate::theme::hex(c);
-        }
-    }
-    // MIO_FOLLOW=dark|accent|both：把「跟随系统」开关打开（本机色值各不相同，只看版式）
-    if let Some(v) = env("MIO_FOLLOW") {
-        let v = v.to_ascii_lowercase();
-        app.ui.prefs.follow_dark = v == "dark" || v == "both";
-        app.ui.prefs.follow_accent = v == "accent" || v == "both";
-    }
-    if env_os("MIO_ACCENT_DLG") {
-        let a = app.pal().accent;
-        let (h, s, vv) = crate::theme::to_hsv([a.r(), a.g(), a.b()]);
-        app.ui.accent_dlg = Some(AccentDlg {
-            h,
-            s,
-            v: vv,
-            hex: crate::theme::hex([a.r(), a.g(), a.b()]),
-            err: false,
-            orig: app.ui.prefs.accent.clone(),
-        });
-        app.ui.dlg_t0 = Instant::now() - std::time::Duration::from_secs(9);
     }
     // MIO_NAV=1 收起、MIO_NAV=0 强制展开
     match env("MIO_NAV").as_deref() {
@@ -161,6 +139,10 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
             app.files.sizes.insert(p.clone(), n);
         }
         app.add_inputs(paths);
+        if app.ui.page==Page::Extract && app.list().len()==1 && env_os("MIO_PREVIEW_WAIT"){
+            let src=app.list()[0].clone();
+            app.files.preview=Some((src.clone(),crate::preview::load(&src)));
+        }
         // 快捷模式的默认位置 = 来源所在目录；上面加输入发生在建 App 之后，这里补算
         if app.quick && app.taskwin.qout.trim().is_empty() {
             if let Some(d) = app.list().first().and_then(|p| p.parent()) {
@@ -274,6 +256,7 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
             if state == "run" {
                 let cur = pr.push_row("audio/ambience/ocean_loop.wav", 96_000_000);
                 pr.touch_row(cur);
+                pr.add_done(43_200_000);
             }
             if state == "run" {
                 app.ui.demo_busy = true;

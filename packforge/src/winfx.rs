@@ -21,7 +21,7 @@ const DWMWA_BORDER_COLOR: u32 = 34;
 // 在激活权被系统拿走/还回来的两个时刻丢一次 DWM 旧帧，平时不碰。
 
 // DWM_WINDOW_CORNER_PREFERENCE
-const DWMWCP_ROUND: i32 = 2;
+const DWMWCP_ROUNDSMALL: i32 = 3; // Match the compact corners of in-app dialogs.
 
 // 窗口样式位
 const GWL_STYLE: i32 = -16;
@@ -264,7 +264,7 @@ pub fn prepare(hwnd: Hwnd, dark: bool) -> Result<(), String> {
     kill_nc(hwnd);
     let _ = ensure_no_caption(hwnd);
     unsafe {
-        let corner = DWMWCP_ROUND;
+        let corner = DWMWCP_ROUNDSMALL;
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_WINDOW_CORNER_PREFERENCE,
@@ -306,7 +306,7 @@ pub fn refresh(hwnd: Hwnd, dark: bool) {
     let _ = ensure_no_caption(hwnd);
     set_dark_title(hwnd, dark);
     unsafe {
-        let corner = DWMWCP_ROUND;
+        let corner = DWMWCP_ROUNDSMALL;
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_WINDOW_CORNER_PREFERENCE,

@@ -31,10 +31,10 @@ pub(super) fn modal<R>(
     painter.rect_filled(screen, CornerRadius::ZERO, Color32::from_black_alpha(150));
 
     let card = Rect::from_center_size(screen.center() + Vec2::new(0.0, lift), size);
-    painter.rect_filled(card, CornerRadius::same(15), p.card);
+    painter.rect_filled(card, CornerRadius::same(theme::RADIUS), p.card);
     painter.rect_stroke(
         card,
-        CornerRadius::same(15),
+        CornerRadius::same(theme::RADIUS),
         Stroke::new(1.0, p.border),
         egui::StrokeKind::Inside,
     );
@@ -58,11 +58,22 @@ pub(super) fn pw_add_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
         ctx,
         p,
         "pw_add",
-        Vec2::new(420.0, 324.0),
+        Vec2::new(420.0, 296.0),
         Some(app.ui.dlg_t0),
         |sk| {
-            let title = if ed.idx.is_some() { "编辑密码" } else { "添加密码" };
-            sk.text(0.0, 11.0, Align2::LEFT_CENTER, title, theme::semibold(16.0), p.text);
+            let title = if ed.idx.is_some() {
+                "编辑密码"
+            } else {
+                "添加密码"
+            };
+            sk.text(
+                0.0,
+                11.0,
+                Align2::LEFT_CENTER,
+                title,
+                theme::semibold(16.0),
+                p.text,
+            );
             sk.text(
                 0.0,
                 44.0,
@@ -72,10 +83,17 @@ pub(super) fn pw_add_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 p.text3,
             );
 
-            sk.text(0.0, 70.0, Align2::LEFT_CENTER, "密码", theme::ui(11.0), p.text3);
+            sk.text(
+                0.0,
+                70.0,
+                Align2::LEFT_CENTER,
+                "密码",
+                theme::ui(11.0),
+                p.text3,
+            );
             let fr = sk.rect(0.0, 82.0, 380.0, 34.0);
-            sk.fill(fr, 6.0, p.card_alt);
-            sk.stroke(fr, 6.0, p.border, 1.0);
+            sk.fill(fr, theme::RADIUS as f32, p.card_alt);
+            sk.stroke(fr, theme::RADIUS as f32, p.border, 1.0);
             let mut te = egui::TextEdit::singleline(&mut ed.pw)
                 .frame(false)
                 .font(theme::ui(13.0))
@@ -85,7 +103,12 @@ pub(super) fn pw_add_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
             if !ed.reveal {
                 te = te.password(true);
             }
-            sk.ui.put(fr.shrink2(Vec2::new(10.0, 6.0)), te);
+            sk.ui.put(
+                fr.shrink2(Vec2::new(10.0, 6.0))
+                    .with_max_x(fr.right() - 34.),
+                te,
+            );
+            widgets::reveal(sk.ui, p, fr, &mut ed.reveal);
 
             sk.text(
                 0.0,
@@ -96,8 +119,8 @@ pub(super) fn pw_add_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 p.text3,
             );
             let nr = sk.rect(0.0, 140.0, 380.0, 34.0);
-            sk.fill(nr, 6.0, p.card_alt);
-            sk.stroke(nr, 6.0, p.border, 1.0);
+            sk.fill(nr, theme::RADIUS as f32, p.card_alt);
+            sk.stroke(nr, theme::RADIUS as f32, p.border, 1.0);
             let nte = egui::TextEdit::singleline(&mut ed.note)
                 .frame(false)
                 .font(theme::ui(13.0))
@@ -111,33 +134,40 @@ pub(super) fn pw_add_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 );
             sk.ui.put(nr.shrink2(Vec2::new(10.0, 6.0)), nte);
 
-            if sk.check(0.0, 192.0, ed.reveal).clicked() {
-                ed.reveal = !ed.reveal;
-            }
-            sk.text(26.0, 192.0, Align2::LEFT_CENTER, "显示明文", theme::ui(13.0), p.text2);
-
             if let Some(e) = &ed.error {
                 widgets::icon(
                     &sk.painter(),
-                    Pos2::new(sk.x(7.0), sk.y(222.0)),
+                    Pos2::new(sk.x(7.0), sk.y(194.0)),
                     13.0,
                     Ic::Warn,
                     p.err,
                     1.8,
                     p.card,
                 );
-                sk.text(20.0, 222.0, Align2::LEFT_CENTER, e.clone(), theme::ui(12.0), p.err);
+                sk.text(
+                    20.0,
+                    194.0,
+                    Align2::LEFT_CENTER,
+                    e.clone(),
+                    theme::ui(12.0),
+                    p.err,
+                );
             }
 
             // 底栏按钮统一靠右：主键贴卡片右缘（内容区宽 380），次键在它左边
             if sk
-                .mbtn(sk.rect(172.0, 252.0, 76.0, 32.0), "取消", None, false)
+                .mbtn(sk.rect(172.0, 224.0, 76.0, 32.0), "取消", None, false)
                 .clicked()
             {
                 close = true;
             }
             if sk
-                .mbtn(sk.rect(264.0, 252.0, 116.0, 32.0), "保存", Some(Ic::Check), true)
+                .mbtn(
+                    sk.rect(264.0, 224.0, 116.0, 32.0),
+                    "保存",
+                    Some(Ic::Check),
+                    true,
+                )
                 .clicked()
             {
                 save = true;
@@ -170,7 +200,8 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
     let vault: Vec<(String, u32)> = if app.ui.demo_vault_empty {
         Vec::new()
     } else {
-        app.pw.vault
+        app.pw
+            .vault
             .entries
             .iter()
             .map(|e| (e.password.clone(), e.uses.max(1)))
@@ -180,16 +211,17 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
     // 一行 34，固定露 4 行，超出的在卡内滚
     const VIS: usize = 4;
     const RH: f32 = 34.0;
+    let layout_state = (ask.pick, ask.save);
     let btn_y = if !ask.pick {
         if ask.save {
-            258.0
+            230.0
         } else {
-            214.0
+            186.0
         }
     } else if vault.is_empty() {
-        248.0
+        220.0
     } else {
-        200.0 + VIS as f32 * RH + 16.0
+        172.0 + VIS as f32 * RH + 16.0
     };
     let mut go = false;
     let mut close = false;
@@ -220,8 +252,8 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
             // 收窄 84：右边给「密码库」。解压到一半才要密码时，用户十有八九
             // 是存过这条的，不该逼他切回主窗口翻一遍。
             let fr = sk.rect(0.0, 68.0, 296.0, 34.0);
-            sk.fill(fr, 6.0, p.card_alt);
-            sk.stroke(fr, 6.0, p.border, 1.0);
+            sk.fill(fr, theme::RADIUS as f32, p.card_alt);
+            sk.stroke(fr, theme::RADIUS as f32, p.border, 1.0);
             let mut te = egui::TextEdit::singleline(&mut ask.pw)
                 .id(egui::Id::new("pw_ask_field"))
                 .frame(false)
@@ -237,14 +269,19 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
             if !ask.reveal {
                 te = te.password(true);
             }
-            let resp = sk.ui.put(fr.shrink2(Vec2::new(10.0, 6.0)), te);
+            let resp = sk.ui.put(
+                fr.shrink2(Vec2::new(10.0, 6.0))
+                    .with_max_x(fr.right() - 34.),
+                te,
+            );
+            widgets::reveal(sk.ui, p, fr, &mut ask.reveal);
             if ask.focus {
                 resp.request_focus();
                 ask.focus = false;
             }
             if sk
                 .mbtn(
-                    sk.rect(304.0, 69.0, 76.0, 32.0),
+                    sk.rect(304.0, 68.0, 76.0, 34.0),
                     "密码库",
                     Some(Ic::Key),
                     ask.pick,
@@ -258,39 +295,37 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 }
             }
 
-            if sk.check(0.0, 124.0, ask.reveal).clicked() {
-                ask.reveal = !ask.reveal;
-            }
-            sk.text(26.0, 124.0, Align2::LEFT_CENTER, "显示明文", theme::ui(13.0), p.text2);
-
-            if sk.check(0.0, 152.0, ask.save).clicked() {
-                ask.save = !ask.save;
+            let row = sk.rect(0., 111., 180., 26.);
+            if sk
+                .ui
+                .scope_builder(egui::UiBuilder::new().max_rect(row), |ui| {
+                    widgets::check(ui, p, &mut ask.save, "存入常用密码库")
+                })
+                .inner
+                .changed()
+            {
                 // 勾选保存后收起密码库列表，给备注输入腾位置
                 if ask.save {
                     ask.pick = false;
                 }
             }
-            sk.text(
-                26.0,
-                152.0,
-                Align2::LEFT_CENTER,
-                "存入常用密码库",
-                theme::ui(13.0),
-                p.text2,
-            );
 
+            if layout_state != (ask.pick, ask.save) {
+                sk.ui.ctx().request_discard("Resize password prompt");
+                return;
+            }
             if ask.save {
                 sk.text(
                     0.0,
-                    172.0,
+                    144.0,
                     Align2::LEFT_CENTER,
                     "备注（必填）",
                     theme::ui(11.0),
                     p.text3,
                 );
-                let nr = sk.rect(0.0, 184.0, 380.0, 34.0);
-                sk.fill(nr, 6.0, p.card_alt);
-                sk.stroke(nr, 6.0, p.border, 1.0);
+                let nr = sk.rect(0.0, 156.0, 380.0, 34.0);
+                sk.fill(nr, theme::RADIUS as f32, p.card_alt);
+                sk.stroke(nr, theme::RADIUS as f32, p.border, 1.0);
                 let nte = egui::TextEdit::singleline(&mut ask.note)
                     .id(egui::Id::new("pw_ask_note"))
                     .frame(false)
@@ -307,7 +342,7 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
             }
 
             // 出错原因：保存备注时下移一行，避免压住输入框
-            let err_y = if ask.save { 228.0 } else { 186.0 };
+            let err_y = if ask.save { 200.0 } else { 158.0 };
             if let Some(e) = &ask.error {
                 if !ask.pick {
                     widgets::icon(
@@ -319,9 +354,23 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                         1.8,
                         p.card,
                     );
-                    sk.text(20.0, err_y, Align2::LEFT_CENTER, e.clone(), theme::ui(12.0), p.err);
+                    sk.text(
+                        20.0,
+                        err_y,
+                        Align2::LEFT_CENTER,
+                        e.clone(),
+                        theme::ui(12.0),
+                        p.err,
+                    );
                 } else {
-                    sk.text(380.0, 186.0, Align2::RIGHT_CENTER, e.clone(), theme::ui(12.0), p.err);
+                    sk.text(
+                        380.0,
+                        158.0,
+                        Align2::RIGHT_CENTER,
+                        e.clone(),
+                        theme::ui(12.0),
+                        p.err,
+                    );
                 }
             }
 
@@ -332,7 +381,12 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 close = true;
             }
             if sk
-                .mbtn(sk.rect(264.0, btn_y, 116.0, 32.0), "继续解压", Some(Ic::Play), true)
+                .mbtn(
+                    sk.rect(264.0, btn_y, 116.0, 32.0),
+                    "继续解压",
+                    Some(Ic::Play),
+                    true,
+                )
                 .clicked()
             {
                 go = true;
@@ -344,7 +398,7 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
             }
             sk.text(
                 0.0,
-                186.0,
+                158.0,
                 Align2::LEFT_CENTER,
                 "选择常用密码",
                 theme::ui(11.0),
@@ -353,7 +407,7 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
             if vault.is_empty() {
                 sk.text(
                     0.0,
-                    216.0,
+                    188.0,
                     Align2::LEFT_CENTER,
                     "密码库还是空的。勾选「存入常用密码库」解压一次即可收录。",
                     theme::ui(11.5),
@@ -361,7 +415,7 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 );
                 return;
             }
-            let list = sk.rect(0.0, 200.0, 380.0, VIS as f32 * RH);
+            let list = sk.rect(0.0, 172.0, 380.0, VIS as f32 * RH);
             for (i, r) in sk.scroll_rows(list, vault.len(), RH, "pwask-pick-rows") {
                 let (pw, uses) = &vault[i];
                 let resp = sk
@@ -374,7 +428,11 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                     .is_some_and(|q| r.contains(q));
                 let hv = widgets::anim_bool(sk.ui.ctx(), resp.id.with("h"), hot, 0.12);
                 if hv > 0.001 {
-                    sk.fill(r, 4.0, theme::alpha(p.accent, (30.0 * hv) as u8));
+                    sk.fill(
+                        r,
+                        theme::RADIUS as f32,
+                        theme::alpha(p.accent, (30.0 * hv) as u8),
+                    );
                 }
                 sk.text(
                     8.0,
@@ -438,7 +496,8 @@ pub(super) fn pw_pick_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
     let rows: Vec<(String, u32)> = if app.ui.demo_vault_empty {
         Vec::new()
     } else {
-        app.pw.vault
+        app.pw
+            .vault
             .entries
             .iter()
             .map(|e| (e.password.clone(), e.uses.max(1)))
@@ -456,7 +515,14 @@ pub(super) fn pw_pick_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
     let mut chosen: Option<String> = None;
     let mut close = false;
     modal(ctx, p, "pw_pick", size, Some(app.ui.dlg_t0), |sk| {
-        sk.text(0.0, 11.0, Align2::LEFT_CENTER, "选择常用密码", theme::semibold(16.0), p.text);
+        sk.text(
+            0.0,
+            11.0,
+            Align2::LEFT_CENTER,
+            "选择常用密码",
+            theme::semibold(16.0),
+            p.text,
+        );
         if empty {
             sk.text(
                 0.0,
@@ -477,7 +543,9 @@ pub(super) fn pw_pick_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
         let list = sk.rect(0.0, 42.0, 400.0, list_h);
         for (i, r) in sk.scroll_rows(list, rows.len(), ROW_H, "pw-pick-rows") {
             let (pw, uses) = &rows[i];
-            let resp = sk.ui.interact(r, egui::Id::new(("pwpick", i)), Sense::click());
+            let resp = sk
+                .ui
+                .interact(r, egui::Id::new(("pwpick", i)), Sense::click());
             let hot = sk
                 .ui
                 .ctx()
@@ -485,9 +553,20 @@ pub(super) fn pw_pick_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 .is_some_and(|q| r.contains(q));
             let hv = widgets::anim_bool(sk.ui.ctx(), resp.id.with("h"), hot, 0.12);
             if hv > 0.001 {
-                sk.fill(r, 4.0, theme::alpha(p.accent, (30.0 * hv) as u8));
+                sk.fill(
+                    r,
+                    theme::RADIUS as f32,
+                    theme::alpha(p.accent, (30.0 * hv) as u8),
+                );
             }
-            sk.text(8.0, r.center().y - sk.o.y, Align2::LEFT_CENTER, pw, theme::mono(12.5), p.text2);
+            sk.text(
+                8.0,
+                r.center().y - sk.o.y,
+                Align2::LEFT_CENTER,
+                pw,
+                theme::mono(12.5),
+                p.text2,
+            );
             sk.text(
                 380.0,
                 r.center().y - sk.o.y,
@@ -505,7 +584,12 @@ pub(super) fn pw_pick_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
         }
         // 只有一个按钮也靠右贴边（内容区宽 400）
         if sk
-            .mbtn(sk.rect(324.0, 54.0 + list_h, 76.0, 32.0), "取消", None, false)
+            .mbtn(
+                sk.rect(324.0, 54.0 + list_h, 76.0, 32.0),
+                "取消",
+                None,
+                false,
+            )
             .clicked()
         {
             close = true;
@@ -599,11 +683,22 @@ pub(super) fn conflict_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
         Vec2::new(470.0, 260.0),
         Some(app.ui.dlg_t0),
         |sk| {
-            sk.text(0.0, 11.0, Align2::LEFT_CENTER, "同名文件冲突", theme::semibold(16.0), p.text);
-            let ct = if req.compress { "压缩输出" } else { "解压输出" };
+            sk.text(
+                0.0,
+                11.0,
+                Align2::LEFT_CENTER,
+                "同名文件冲突",
+                theme::semibold(16.0),
+                p.text,
+            );
+            let ct = if req.compress {
+                "压缩输出"
+            } else {
+                "解压输出"
+            };
             let cw = sk.measure(ct, &theme::ui(11.0)) + 18.0;
             let cr = sk.rect(430.0 - cw, 1.0, cw, 20.0);
-            sk.fill(cr, 10.0, theme::alpha(p.warn, 30));
+            sk.fill(cr, theme::RADIUS as f32, theme::alpha(p.warn, 30));
             sk.painter().text(
                 cr.center(),
                 Align2::CENTER_CENTER,
@@ -618,10 +713,17 @@ pub(super) fn conflict_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
             } else {
                 "目标目录里已经有同名的文件，要覆盖它吗？"
             };
-            sk.text(0.0, 44.0, Align2::LEFT_CENTER, ask, theme::ui(12.0), p.text3);
+            sk.text(
+                0.0,
+                44.0,
+                Align2::LEFT_CENTER,
+                ask,
+                theme::ui(12.0),
+                p.text3,
+            );
 
             let fr = sk.rect(0.0, 74.0, 430.0, 52.0);
-            sk.fill(fr, 8.0, p.card_alt);
+            sk.fill(fr, theme::RADIUS as f32, p.card_alt);
             let name = req
                 .path
                 .file_name()
@@ -636,38 +738,47 @@ pub(super) fn conflict_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
             sk.text_clip(10.0, 94.0, 410.0, &name, theme::semibold(13.0), p.text);
             sk.text_clip(10.0, 112.0, 410.0, &dir, theme::ui(11.0), p.text3);
 
-            if sk.check(0.0, 146.0, apply).clicked() {
-                apply = !apply;
-            }
             let apply_label = if req.compress {
                 "剩余同名归档按同样方式处理"
             } else {
                 "剩余同名文件按同样方式处理"
             };
-            sk.text(
-                26.0,
-                146.0,
-                Align2::LEFT_CENTER,
-                apply_label,
-                theme::ui(13.0),
-                p.text2,
-            );
+            let row = sk.rect(0., 133., 260., 26.);
+            sk.ui
+                .scope_builder(egui::UiBuilder::new().max_rect(row), |ui| {
+                    widgets::check(ui, p, &mut apply, apply_label)
+                });
 
             // 底栏按钮统一靠右（内容区宽 430）：取消 · 跳过 · 覆盖（主键贴右缘）
             if sk
-                .mbtn(sk.rect(110.0, 188.0, 86.0, 32.0), "取消", Some(Ic::Close), false)
+                .mbtn(
+                    sk.rect(110.0, 188.0, 86.0, 32.0),
+                    "取消",
+                    Some(Ic::Close),
+                    false,
+                )
                 .clicked()
             {
                 act = Some(engine::ConflictAct::Cancel);
             }
             if sk
-                .mbtn(sk.rect(212.0, 188.0, 86.0, 32.0), "跳过", Some(Ic::ChevronRight), false)
+                .mbtn(
+                    sk.rect(212.0, 188.0, 86.0, 32.0),
+                    "跳过",
+                    Some(Ic::ChevronRight),
+                    false,
+                )
                 .clicked()
             {
                 act = Some(engine::ConflictAct::Skip);
             }
             if sk
-                .mbtn(sk.rect(314.0, 188.0, 116.0, 32.0), "覆盖", Some(Ic::Check), true)
+                .mbtn(
+                    sk.rect(314.0, 188.0, 116.0, 32.0),
+                    "覆盖",
+                    Some(Ic::Check),
+                    true,
+                )
                 .clicked()
             {
                 act = Some(engine::ConflictAct::Overwrite);

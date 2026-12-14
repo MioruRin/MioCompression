@@ -19,13 +19,12 @@
 
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
-use crate::engine::{algo::Algo, Format, Row, RowState};
-use crate::layout::Sk;
+use crate::engine::{Row, RowState};
 use crate::theme::{self, Pal};
 use crate::widgets::{self, Ic};
 
-use super::{sysdlg, winfx, App, Page, PendingPick};
-use std::time::Instant;
+use super::{sysdlg, winfx, App, Page};
+
 
 /// 窗口标题。`winfx::find_window` 靠它认领自己的 HWND，不能和主窗口重名。
 pub const TITLE: &str = "MioCompression 任务";
@@ -44,7 +43,7 @@ pub const MIN_H: f32 = 460.0;
 /// 文件清单吃掉余下的高度，窗口更矮时才整页滚动。
 pub const QUICK_H: f32 = 664.0;
 /// 准备页只有两行设置时的初始高度（解压）；四行的非 ZIP 压缩再要 [`QUICK_H_MID`]。
-pub const QUICK_H_LOW: f32 = 460.0;
+pub const QUICK_H_LOW: f32 = 680.0;
 pub const QUICK_H_MID: f32 = 584.0;
 
 /// 任务窗口当根窗口时的参数：标题、无边框、上次的位置。初始尺寸 560 × [`quick_h`]。
@@ -210,7 +209,7 @@ pub(crate) fn app_icon() -> std::sync::Arc<egui::IconData> {
 
 fn frame(app: &mut App, ctx: &egui::Context, p: &Pal) {
     titlebar(app, ctx, p);
-    footer(app, ctx, p);
+    if app.pw.pw_ask.is_none() { footer(app, ctx, p); }
     egui::CentralPanel::default()
         .frame(
             egui::Frame::new()
@@ -223,12 +222,13 @@ fn frame(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 }),
         )
         .show(ctx, |ui| {
+            if app.pw.pw_ask.is_some() { return; }
             // 这一页的行距全由各处的 add_space 决定：主题的 item_spacing 是给
             // 主界面的按钮、开关准备的，叠在定高的文字行上会让行距忽大忽小
             ui.spacing_mut().item_spacing.y = 0.0;
             if app.taskwin.setup {
                 // 快捷模式的准备页：还没开始，先选位置 / 密码 / 格式
-                setup(app, ui, p);
+                super::view::desk::quick(app,ui,p);
                 return;
             }
             head(app, ui, p);
@@ -244,466 +244,14 @@ fn frame(app: &mut App, ctx: &egui::Context, p: &Pal) {
             }
             // 校验没有逐文件产物，列表留空反而像出错了
             if !app.task.run_is_verify {
-                list(app, ui, p);
+
+                if app.quick && !app.running() && app.taskwin.err.is_some() && ui.button("修改设置并重试").clicked(){app.taskwin.setup=true;app.taskwin.err=None;}
+                if !app.running(){ui.vertical_centered(|ui|{if ui.link(if app.desk.details{"收起文件详情"}else{"查看文件详情"}).clicked(){app.desk.details=!app.desk.details;}});}
+                ui.add_space(8.);
+                if app.running() || app.desk.details{list(app, ui, p);}
             }
         });
 }
-
-// ---------------------------------------------------------------------------
-// 准备页（快捷模式）
-// ---------------------------------------------------------------------------
-//
-// 快捷模式是根窗口，宽度可变：这里不套主界面的 1000 设计宽映射，Sk 的横向缩放取 1，
-// 宽度 `w` 由调用方按实际可用宽度传入。控件、卡片、段标题、间距全部沿用主界面那一套
-// （`Sk::addr_field / edit_field / dropdown`、`card_h` 的度量规则），两扇窗口才像同一个程序。
-
-/// 页头高度（标题 + 说明），与主界面页头同一套度量
-const HEAD_H: f32 = 66.0;
-/// 设置卡里首行中心线到卡顶的距离；之后每行间隔 `ROW_DY`
-const ROW0_DY: f32 = 48.0;
-const ROW_DY: f32 = 44.0;
-/// 末行中心线到卡底（与主界面卡片的 `TAIL_DY` 同值）
-const TAIL: f32 = 26.0;
-/// 输入框 / 下拉框的高度
-const FIELD_H: f32 = 34.0;
-/// 行首标签列的宽度
-const LABEL_W: f32 = 64.0;
-/// 输入清单：行高、上下内边距、最多露出的行数
-const IN_ROW_H: f32 = 34.0;
-const IN_PAD: f32 = 8.0;
-const IN_MAX: usize = 6;
-
-/// 输出格式的五个选项：(格式, 名称, 一句话说明)
-const FORMATS: [(Format, &str, &str); 5] = [
-    (Format::Csa, "自研 .csa", "分块并行 · 可选校验"),
-    (Format::Zip, "ZIP", "通用兼容 · 可设密码"),
-    (Format::SevenZ, "7z", "官方引擎 · LZMA2"),
-    (Format::Tar, "TAR", "打包 + 压缩"),
-    (Format::Raw, "单文件流", "无目录 · 只支持单个文件"),
-];
-
-/// 密码行是否出现。解压总有；压缩只有 ZIP / 7z 带加密——但已经输了密码又切到别的
-/// 格式时行不能凭空消失，否则「密码只对 ZIP / 7z 生效」这句提示就无处可指。
-fn show_pw(app: &App) -> bool {
-    app.ui.page == Page::Extract
-        || matches!(app.opt.format, Format::Zip | Format::SevenZ)
-        || !app.pw.comp_pw.trim().is_empty()
-        || !app.pw.comp_pw2.trim().is_empty()
-}
-
-/// 设置卡的行数：位置必有；压缩再加格式与算法；密码行按 [`show_pw`] 追加在末尾
-/// （追加在末尾，前两行的位置不会因为切到 ZIP 而跳动）。
-fn row_count(app: &App) -> usize {
-    // 解压：位置 + 密码；压缩：位置 + 文件名 + 格式 + 算法（ZIP 再加两行密码）
-    let base = if app.ui.page == Page::Extract { 2 } else { 4 };
-    if show_pw(app) {
-        base + if app.ui.page == Page::Extract { 0 } else { 2 }
-    } else {
-        base
-    }
-}
-
-/// 卡高由行数算出来，规则与主界面卡片一致：首行 `ROW0_DY`，末行到卡底 `TAIL`
-fn card_h(rows: usize) -> f32 {
-    ROW0_DY + ROW_DY * rows.saturating_sub(1) as f32 + TAIL
-}
-
-/// 输入清单卡的高度：最多露 `IN_MAX` 行，再多的卡内滚动
-fn inputs_h(n: usize) -> f32 {
-    if n == 0 {
-        0.0
-    } else {
-        IN_PAD * 2.0 + IN_ROW_H * n.clamp(1, IN_MAX) as f32
-    }
-}
-
-/// 准备页的总高度：高度是算出来的，不依赖上一帧量到的值
-fn setup_height(app: &App) -> f32 {
-    let n = app.list().len();
-    let mut y = HEAD_H + card_h(row_count(app)) + 24.0;
-    if n > 0 {
-        y += 12.0 + inputs_h(n) + 24.0;
-    }
-    y
-}
-
-/// 准备页一帧：页头 + 设置卡 + 文件清单。高度放不下就整页滚，规则与主界面页面相同。
-fn setup(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
-    let aw = ui.available_width();
-    let avail = ui.available_height();
-    // 窗口比内容高时，多出来的高度全给文件清单，
-    // 清单卡底与底栏对齐；窗口太矮（内容放不下）才整页滚动
-    let extra = (avail - setup_height(app)).max(0.0);
-    let h = setup_height(app).max(avail);
-    let view = Rect::from_min_size(ui.cursor().min, Vec2::new(aw, avail));
-    let sp = crate::layout::scroll_begin(
-        ui,
-        view,
-        h,
-        "task-setup",
-        crate::layout::scroll_bar_x(view),
-    );
-    ui.set_clip_rect(view);
-    // 卡片仍旧占满内容宽：条落在卡片的 8px 内边距里（清单行止于 card-8，抓不到行上去）
-    let w = aw;
-    let mut sk = Sk::new(ui, p, Pos2::new(view.left(), view.top() - sp.off), 1.0);
-    sk.clip = view;
-    setup_page(app, &mut sk, w, extra);
-    crate::layout::scroll_end(ui, sp, p);
-    ui.advance_cursor_after_rect(view);
-}
-
-fn setup_page(app: &mut App, sk: &mut Sk, w: f32, extra: f32) {
-    let p = sk.pal.clone();
-    let extract = app.ui.page == Page::Extract;
-    let n = app.list().len();
-    let total = app.total_input();
-
-    // ---- 页头 ----
-    let unit = if extract { "个归档" } else { "项" };
-    let what = if extract { "位置" } else { "格式与算法" };
-    sk.head(
-        if extract { "准备解压" } else { "准备压缩" },
-        &format!("{n} {unit} · {} · 选好{what}后按「开始」", widgets::human_bytes(total)),
-    );
-
-    // ---- 设置卡：行首标签 + 右侧控件 ----
-    let rows = row_count(app);
-    sk.card(0.0, HEAD_H, w, card_h(rows));
-    sk.text(18.0, HEAD_H + 19.0, Align2::LEFT_CENTER, "任务设置", theme::ui(11.5), p.text3);
-
-    // 卡片右上角的提示：密码相关的说明 / 出错原因都放这里，不另起一行挤布局
-    let (a, b) = (app.pw.comp_pw.trim(), app.pw.comp_pw2.trim());
-    let mismatch = !extract && !a.is_empty() && !b.is_empty() && a != b;
-    let (tail, tail_c) = if extract {
-        ("加密的归档才需要密码", p.text3)
-    } else if mismatch {
-        ("两次输入不一致", p.err)
-    } else if matches!(app.opt.format, Format::Zip | Format::SevenZ) {
-        ("留空则不加密 · AES-256", p.text3)
-    } else if show_pw(app) {
-        ("密码只对 ZIP / 7z 生效", p.warn)
-    } else {
-        ("", p.text3)
-    };
-    if !tail.is_empty() {
-        sk.text(w - 18.0, HEAD_H + 19.0, Align2::RIGHT_CENTER, tail, theme::ui(11.5), tail_c);
-    }
-
-    let lx = 18.0;
-    let cx = lx + LABEL_W;
-    let cw = w - 18.0 - cx;
-    let mut cy = HEAD_H + ROW0_DY;
-
-    // 位置：可直接输入 / 粘贴的地址框，「更改」仍走系统对话框，两条路写同一个值
-    sk.text(lx, cy, Align2::LEFT_CENTER, "位置", theme::ui(12.0), p.text2);
-    // 空着时框里提示「实际会用的目录」：继承主界面的设置，比「选择输出目录」有信息量
-    let hint = format!("默认 {}", app.resolve_out().display());
-    if sk.addr_field(
-        cx,
-        cy - FIELD_H / 2.0,
-        cw,
-        FIELD_H,
-        &mut app.taskwin.qout,
-        &hint,
-        false,
-        &["更改"],
-    ) == Some(0)
-    {
-        app.pick(PendingPick::BrowseOut);
-    }
-
-    if !extract {
-        // 文件名：留空按输入推导（文件夹名 / 文件名），填了就用它，扩展名按格式补
-        cy += ROW_DY;
-        let auto = app.out_file_name();
-        sk.text(lx, cy, Align2::LEFT_CENTER, "文件名", theme::ui(12.0), p.text2);
-        sk.edit_field(
-            cx,
-            cy - FIELD_H / 2.0,
-            cw,
-            FIELD_H,
-            &mut app.opt.out_name,
-            &format!("留空自动：{auto}"),
-            true,
-            &[],
-        );
-
-        // 格式
-        cy += ROW_DY;
-        let sel = FORMATS.iter().position(|(f, _, _)| *f == app.opt.format);
-        let items: Vec<(&str, &str)> = FORMATS.iter().map(|(_, a, b)| (*a, *b)).collect();
-        let cur = sel.map(|i| FORMATS[i].1).unwrap_or("");
-        sk.text(lx, cy, Align2::LEFT_CENTER, "格式", theme::ui(12.0), p.text2);
-        if let Some(i) = sk.dropdown(
-            cx,
-            cy - FIELD_H / 2.0,
-            cw,
-            FIELD_H,
-            cur,
-            &items,
-            sel,
-            "quick-format",
-        ) {
-            app.set_format(FORMATS[i].0);
-        }
-
-        // 算法：ZIP 固定 Deflate、7z 固定 LZMA2，不给下拉——摆着选不动的项，
-        // 用户会以为选了就生效。其余格式（CSA / TAR / 单文件流）才出下拉。
-        cy += ROW_DY;
-        sk.text(lx, cy, Align2::LEFT_CENTER, "算法", theme::ui(12.0), p.text2);
-        match app.opt.format {
-            Format::Zip => {
-                sk.text(
-                    cx,
-                    cy,
-                    Align2::LEFT_CENTER,
-                    "Deflate · 并行（固定）",
-                    theme::ui(11.5),
-                    p.text3,
-                );
-            }
-            Format::SevenZ => {
-                sk.text(
-                    cx,
-                    cy,
-                    Align2::LEFT_CENTER,
-                    "LZMA2 · 7z.dll（固定）",
-                    theme::ui(11.5),
-                    p.text3,
-                );
-            }
-            _ => {
-                let algos: &[Algo] = if app.opt.format == Format::Raw {
-                    &Algo::STREAM
-                } else {
-                    &Algo::ALL
-                };
-                let items: Vec<(&str, &str)> =
-                    algos.iter().map(|a| (a.label(), a.cname())).collect();
-                let sel = algos.iter().position(|a| *a == app.opt.algo);
-                if let Some(i) = sk.dropdown(
-                    cx,
-                    cy - FIELD_H / 2.0,
-                    cw,
-                    FIELD_H,
-                    app.opt.algo.label(),
-                    &items,
-                    sel,
-                    "quick-algo",
-                ) {
-                    app.set_algo(algos[i]);
-                }
-            }
-        }
-    }
-
-    // 密码：解压一行（带「密码库」一键填入）；压缩两行（密码 + 确认）
-    if show_pw(app) {
-        cy += ROW_DY;
-        if extract {
-            let acts: &[&str] = if app.pw.show_pw { &["密码库", "隐藏"] } else { &["密码库", "显示"] };
-            sk.text(lx, cy, Align2::LEFT_CENTER, "密码", theme::ui(12.0), p.text2);
-            if let Some(i) = sk.edit_field(
-                cx,
-                cy - FIELD_H / 2.0,
-                cw,
-                FIELD_H,
-                &mut app.pw.password,
-                "归档未加密就留空",
-                app.pw.show_pw,
-                acts,
-            ) {
-                match i {
-                    0 => {
-                        app.pw.picker = true;
-                        app.ui.dlg_t0 = Instant::now();
-                    }
-                    _ => app.pw.show_pw = !app.pw.show_pw,
-                }
-            }
-        } else {
-            let acts: &[&str] = if app.pw.comp_show_pw { &["隐藏"] } else { &["显示"] };
-            sk.text(lx, cy, Align2::LEFT_CENTER, "密码", theme::ui(12.0), p.text2);
-            if let Some(0) = sk.edit_field(
-                cx,
-                cy - FIELD_H / 2.0,
-                cw,
-                FIELD_H,
-                &mut app.pw.comp_pw,
-                "输入密码",
-                app.pw.comp_show_pw,
-                acts,
-            ) {
-                app.pw.comp_show_pw = !app.pw.comp_show_pw;
-            }
-            cy += ROW_DY;
-            sk.text(lx, cy, Align2::LEFT_CENTER, "确认密码", theme::ui(12.0), p.text2);
-            sk.edit_field(
-                cx,
-                cy - FIELD_H / 2.0,
-                cw,
-                FIELD_H,
-                &mut app.pw.comp_pw2,
-                "再输一次",
-                app.pw.comp_show_pw,
-                &[],
-            );
-        }
-    }
-
-    // ---- 文件清单 ----
-    if n == 0 {
-        return;
-    }
-    let paths: Vec<std::path::PathBuf> = app.list().clone();
-    let sy = HEAD_H + card_h(rows) + 24.0;
-    sec_line(sk, w, sy, "文件", &format!("{n} {unit} · {}", widgets::human_bytes(total)));
-    let lt = sy + 12.0;
-    // 多出来的高度给清单，但文件少时最多撑到三行高，免得一个文件占一大块空白
-    let lh = inputs_h(n).max((inputs_h(n) + extra).min(inputs_h(n.max(3))));
-    // 清单卡与上面的设置卡同一个款式：同色底 + 同一条 1px 描边，两块是一套
-    sk.card(0.0, lt, w, lh);
-    let list = sk.rect(IN_PAD, lt + IN_PAD, w - IN_PAD * 2.0, lh - IN_PAD * 2.0);
-    for (i, r) in sk.scroll_rows(list, n, IN_ROW_H, "task-setup-rows") {
-        let path = &paths[i];
-        let (name, note) = app.input_label(path);
-        let is_archive =
-            !path.is_dir() && crate::preview::kind_of(&name, false) == crate::preview::Kind::Archive;
-        let mut s2 = sk.sub(list);
-        if input_row(
-            &mut s2,
-            r,
-            &name,
-            &note,
-            app.size_of(path),
-            path.is_dir(),
-            if is_archive { 46.0 } else { 0.0 },
-        ) {
-            // 快捷模式下根窗口就是任务窗口：右键只留一个「打开」入口
-            if is_archive {
-                app.ui.q_pv = Some((path.clone(), s2.ui.ctx().pointer_latest_pos().unwrap_or_default()));
-            }
-        }
-        // 常显「打开」：和主界面一样，不用先猜右键
-        if is_archive {
-            let br = Rect::from_center_size(
-                Pos2::new(r.right() - 14.0 - 22.0, r.center().y),
-                Vec2::new(44.0, 24.0),
-            );
-            if s2
-                .text_action(br, egui::Id::new(("task-open", i)), "操作", true)
-                .clicked()
-            {
-                super::previewwin::open(app, path.clone());
-            }
-        }
-    }
-    if let Some((path, pos)) = app.ui.q_pv.clone() {
-        let header = path
-            .file_name()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_default();
-        let items: Vec<(&str, Option<Ic>, &str)> = vec![("操作", Some(Ic::Image), "")];
-        let ctx = sk.ui.ctx().clone();
-        let (open, chosen) = widgets::popup_menu(&ctx, sk.pal, pos, &header, &items);
-        if !open {
-            app.ui.q_pv = None;
-        }
-        if chosen == Some(0) {
-            app.ui.q_pv = None;
-            super::previewwin::open(app, path);
-        }
-    }
-}
-
-/// 段标题：与 `Sk::sec` 同一款式，但右端按调用方给的宽度算（任务窗口不是 1000 宽）
-fn sec_line(sk: &Sk, w: f32, y: f32, title: &str, tail: &str) {
-    let tf = theme::ui(12.0);
-    sk.text(0.0, y, Align2::LEFT_CENTER, title, tf.clone(), sk.pal.text3);
-    let tw = sk.measure(title, &tf);
-    let f = theme::ui(11.5);
-    let tw2 = sk.measure(tail, &f);
-    sk.text(w, y, Align2::RIGHT_CENTER, tail, f, sk.pal.text3);
-    if w - tw2 - 12.0 > tw + 20.0 {
-        let r = Rect::from_min_size(
-            Pos2::new(sk.x(tw + 12.0), sk.y(y) - 0.5),
-            Vec2::new(sk.w(w - tw2 - 12.0 - tw - 12.0), 1.0),
-        );
-        sk.painter().rect_filled(r, CornerRadius::ZERO, sk.pal.divider);
-    }
-}
-
-/// 输入清单的一行：方块图标 + 名称 + 右侧的体积（图标块与主界面队列行同一个款式）。
-/// 返回这一行是否被右键点了（预览窗口的入口）。
-fn input_row(sk: &mut Sk, r: Rect, name: &str, note: &str, size: u64, is_dir: bool, reserve: f32) -> bool {
-    let p = sk.pal;
-    let resp = sk.ui.interact(r, egui::Id::new(("task-setup-row", name)), Sense::click());
-    let hv = widgets::anim_bool(
-        sk.ui.ctx(),
-        resp.id.with("h"),
-        // 用指针是否在行内判断，而不是 resp.hovered()：
-        // 指针移到行尾「操作」上时 resp 会失焦，hover 底色一帧有一帧没有，看起来就是闪
-        sk.ui.rect_contains_pointer(r),
-        0.1,
-    );
-    let painter = sk.painter();
-    if hv > 0.001 {
-        // 不要 expand：行外的部分会被列表裁剪，圆角就变成直角
-        painter.rect_filled(
-            r.shrink2(Vec2::new(6.0, 2.0)),
-            CornerRadius::same(8),
-            theme::alpha(p.text, (if p.dark { 10.0 } else { 14.0 } * hv) as u8),
-        );
-    }
-    let ic_r = Rect::from_center_size(Pos2::new(r.left() + 21.0, r.center().y), Vec2::splat(22.0));
-    painter.rect_filled(ic_r, CornerRadius::same(6), p.card_alt);
-    widgets::icon(
-        &painter,
-        ic_r.center(),
-        13.0,
-        if is_dir { Ic::Folder } else { Ic::File },
-        if is_dir { p.accent } else { p.text3 },
-        1.7,
-        p.card_alt,
-    );
-    // 卡内滚动条贴右缘 5 宽，右侧留 14 给它
-    let rx = r.right() - 14.0 - reserve;
-    let sz = widgets::human_bytes(size);
-    let szf = theme::ui(11.0);
-    let szw = sk.measure(&sz, &szf);
-    let note_w = if note.is_empty() { 0.0 } else { sk.measure(&note, &szf) + 10.0 };
-    let maxw = r.width() - 50.0 - 14.0 - szw - note_w - reserve;
-    painter.text(
-        Pos2::new(r.left() + 42.0, r.center().y),
-        Align2::LEFT_CENTER,
-        widgets::ellipsize(sk.ui, name, &theme::ui(12.0), maxw),
-        theme::ui(12.0),
-        p.text,
-    );
-    painter.text(
-        Pos2::new(rx, r.center().y),
-        Align2::RIGHT_CENTER,
-        &sz,
-        szf.clone(),
-        p.text3,
-    );
-    if !note.is_empty() {
-        painter.text(
-            Pos2::new(rx - szw - 10.0, r.center().y),
-            Align2::RIGHT_CENTER,
-            note,
-            szf,
-            p.text3,
-        );
-    }
-    let fired = resp.secondary_clicked();
-    if resp.hovered() {
-        resp.on_hover_text(name);
-    }
-    fired
-}
-
 /// 底栏左侧的文字与颜色（准备页）：不能开始的原因直接写在这里，
 /// 否则说明这次任务会产出什么 / 落到哪里
 fn setup_foot(app: &App) -> (String, Color32) {
@@ -711,12 +259,7 @@ fn setup_foot(app: &App) -> (String, Color32) {
     if let Some(why) = app.start_blocker() {
         return (why.to_string(), p.warn);
     }
-    let out = app.resolve_out();
-    let text = if app.ui.page == Page::Extract {
-        format!("解压到　{}", out.display())
-    } else {
-        format!("将生成　{}", out.join(app.out_file_name()).display())
-    };
+    let text=if app.ui.page==Page::Extract{format!("{} 个归档",app.list().len())}else{format!("{}  /  {}",app.opt.format.label(),widgets::human_bytes(app.total_input()))};
     (text, p.text3)
 }
 
@@ -748,14 +291,14 @@ fn titlebar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 Pos2::new(bar.left() + 22.0, bar.center().y),
                 Vec2::splat(18.0),
             );
-            super::paint_logo(&painter, &app.sys.logo, logo);
+            super::paint_logo(&painter,&app.sys.logo,logo.expand(2.));
 
             let running = app.running();
             // 还没开始时按当前页面判断：设置阶段 run_is_extract 还没被置上，只看它会
             // 把解压的任务窗口写成「压缩任务」
             let action = if app.task.run_is_verify {
                 "校验"
-            } else if app.task.run_is_extract || (app.taskwin.setup && app.ui.page == Page::Extract) {
+            } else if app.pw.pw_ask.is_some() || app.task.run_is_extract || (app.taskwin.setup && app.ui.page == Page::Extract) {
                 "解压"
             } else {
                 "压缩"
@@ -767,7 +310,9 @@ fn titlebar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 .as_ref()
                 .map(|pr| (pr.ratio().clamp(0.0, 1.0) * 100.0).round() as u32)
                 .unwrap_or(0);
-            let sub = if running {
+            let sub = if app.pw.pw_ask.is_some() {
+                "等待密码".to_string()
+            } else if running {
                 format!("进行中 {pct}%")
             } else if app.taskwin.setup {
                 "等待开始".to_string()
@@ -888,7 +433,36 @@ fn head(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         Some((_, false)) => (false, true),
         None => (false, false),
     };
-    let ratio = if running { pr.ratio() } else { 1.0 };
+    if !running{
+        if !app.desk.details && !app.task.run_is_verify && !failed && !cancelled{ui.add_space(((ui.available_height()-260.)*0.42).max(0.));}
+        ui.add_space(12.);
+        ui.vertical_centered(|ui|{
+            let (ic,color,label)=if failed{(Ic::Warn,p.err,"任务失败")}else if cancelled{(Ic::Stop,p.warn,"已取消")}else{(Ic::Check,p.ok,if app.task.run_is_verify{"校验通过"}else if app.task.run_is_extract{"解压完成"}else{"压缩完成"})};
+            let (r,_)=ui.allocate_exact_size(Vec2::splat(62.),Sense::hover());
+            ui.painter().circle_filled(r.center(),30.,theme::mix(p.bg,color,0.14));
+            widgets::icon(ui.painter(),r.center(),31.,ic,color,2.,p.bg);
+            ui.add_space(10.);
+            ui.label(egui::RichText::new(label).font(theme::semibold(23.)));
+            ui.add_space(8.);
+            if !failed && !cancelled{
+                if let Some(s)=app.task.last.as_ref(){
+                    let file=if app.task.run_is_extract||app.task.run_is_verify{app.task.src.as_ref()}else{app.desk.output.as_ref()};
+                    if let Some(path)=file{ui.label(widgets::ellipsize(ui,&path.file_name().unwrap_or_default().to_string_lossy(),&theme::ui(14.),ui.available_width())).on_hover_text(path.display().to_string());}
+                    ui.add_space(14.);
+                    let mut stats=format!("{} 个文件    ·    {}",s.files,widgets::human_bytes(s.out_bytes));
+                    if !app.task.run_is_extract&&!app.task.run_is_verify && s.in_bytes>0 && s.out_bytes>0 {
+                        let saved=100.0*(1.-s.out_bytes as f64/s.in_bytes as f64);
+                        stats=format!("{}   →   {}     {} {:.1}%",widgets::human_bytes(s.in_bytes),widgets::human_bytes(s.out_bytes),if saved>=0.{"节省"}else{"增加"},saved.abs());
+                    }
+                    if app.task.run_is_verify{stats=format!("{} 个文件    ·    {}",s.files,widgets::human_bytes(s.in_bytes));}
+                    ui.label(egui::RichText::new(stats).color(p.text2).size(15.));
+                }
+            }
+        });
+        ui.add_space(12.);
+        return;
+    }
+    let ratio = pr.ratio();
 
     // 状态词 + 大号百分比，同一行两端对齐
     let (word, color) = if running {
@@ -907,14 +481,14 @@ fn head(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     } else {
         p.accent
     };
-    let r = row_rect(ui, 36.0);
+    let r = row_rect(ui, 40.0);
     put_pair(
         ui,
         r,
         (&word, theme::semibold(17.0), color),
         (
             &format!("{:.0}%", ratio * 100.0),
-            theme::mono(24.0),
+            theme::mono(30.0),
             pct_color,
         ),
     );
@@ -931,7 +505,7 @@ fn head(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         ratio.clamp(0.0, 1.0),
         0.16,
     );
-    let radius = CornerRadius::same((h / 2.0) as u8);
+    let radius = CornerRadius::same(theme::RADIUS);
     painter.rect_filled(rect, radius, p.divider);
     if shown > 0.001 {
         let fw = (rect.width() * shown).max(h);
@@ -1049,7 +623,7 @@ fn head(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         r,
         ("当前文件", theme::ui(11.0), p.text3),
         (
-            &format!("{} / {}", widgets::human_bytes(got), widgets::human_bytes(size)),
+            &format!("{} / {}    {:.0}%", widgets::human_bytes(got), widgets::human_bytes(size),100.*fr),
             theme::mono(10.5),
             p.text3,
         ),
@@ -1102,10 +676,10 @@ fn alert(ui: &mut egui::Ui, p: &Pal, msg: &str, hard: bool) {    let text = msg.
     let h = galley.size().y + 22.0;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
     let painter = ui.painter().clone();
-    painter.rect_filled(rect, CornerRadius::same(10), theme::alpha(color, 20));
+    painter.rect_filled(rect, CornerRadius::same(theme::RADIUS), theme::alpha(color, 20));
     painter.rect_stroke(
         rect,
-        CornerRadius::same(10),
+        CornerRadius::same(theme::RADIUS),
         Stroke::new(1.0, theme::alpha(color, 70)),
         StrokeKind::Inside,
     );
@@ -1218,7 +792,7 @@ fn list(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     let height = (ui.available_height() - 8.0).max(72.0);
     egui::Frame::new()
         .fill(p.surface)
-        .corner_radius(CornerRadius::same(12))
+        .corner_radius(CornerRadius::same(theme::RADIUS))
         .inner_margin(egui::Margin::symmetric(10, 6))
         .show(ui, |ui| {
             ui.set_height((height - 12.0).max(48.0));
@@ -1320,7 +894,7 @@ fn row(ui: &mut egui::Ui, p: &Pal, r: &Row, t: f32) {
         // 收缩而不是外扩，否则圆角会被列表裁剪成直角
         painter.rect_filled(
             rect.shrink2(Vec2::new(6.0, 2.0)),
-            CornerRadius::same(7),
+            CornerRadius::same(theme::RADIUS),
             p.hover,
         );
     }
@@ -1494,9 +1068,7 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                             let b = widgets::button(ui, p, "取消", None, false, true, 32.0);
                             btn_left = btn_left.min(b.rect.left());
                             if b.clicked() {
-                                if let Some(j) = &app.task.job {
-                                    j.cancel();
-                                }
+                                app.cancel_job();
                                 if let Some(pr) = &app.task.prog {
                                     pr.set_phase("正在取消…");
                                 }
@@ -1507,8 +1079,7 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                                 if app.task.run_is_extract || app.task.run_is_verify {
                                     app.task.src.clone().filter(|p| p.exists())
                                 } else {
-                                    let p = app.resolve_out().join(app.out_file_name());
-                                    p.exists().then_some(p)
+                                    app.desk.output.clone().filter(|p|p.is_file())
                                 }
                             } else {
                                 None

@@ -42,7 +42,7 @@ pub(super) fn toast(ctx: &egui::Context, p: &Pal, msg: &str, err: bool, t0: Inst
     let w = galley.size().x + 52.0;
     let h = (galley.size().y + 22.0).max(40.0);
     let x = screen.center().x - w / 2.0;
-    let y = screen.bottom() - 56.0 - h + (1.0 - a) * 10.0;
+    let y = screen.bottom() - 94.0 - h + (1.0 - a) * 10.0;
 
     {
         let mut ui = overlay_ui(
@@ -54,7 +54,7 @@ pub(super) fn toast(ctx: &egui::Context, p: &Pal, msg: &str, err: bool, t0: Inst
             ui.set_opacity(a);
             let (r, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
             let painter = ui.painter().clone();
-            painter.rect_filled(r, CornerRadius::same(11), bg);
+            painter.rect_filled(r, CornerRadius::same(theme::RADIUS), bg);
             let cr = Rect::from_center_size(Pos2::new(r.left() + 20.0, r.center().y), Vec2::splat(18.0));
             painter.circle_filled(cr.center(), 9.0, icbg);
             widgets::icon(
@@ -103,29 +103,29 @@ pub(super) fn drop_overlay(app: &mut App, ctx: &egui::Context, p: &Pal) {
             let card = r.shrink(22.0);
             painter.rect_filled(
                 card,
-                CornerRadius::same(18),
-                Color32::from_rgba_unmultiplied(28, 31, 43, 242),
+                CornerRadius::same(theme::RADIUS),
+                theme::alpha(p.bg,245),
             );
-            dashed(&painter, card, 18.0, Stroke::new(2.0, p.accent));
+            dashed(&painter, card, theme::RADIUS as f32, Stroke::new(2.0, p.accent));
 
             let cx = card.center().x;
             let cy = mid;
             let tile = Rect::from_center_size(Pos2::new(cx, cy - 64.0), Vec2::splat(56.0));
-            painter.rect_filled(tile, CornerRadius::same(21), p.accent);
+            painter.rect_filled(tile, CornerRadius::same(theme::RADIUS), p.accent);
             widgets::icon(&painter, tile.center(), 26.0, Ic::FilePlus, p.on_accent, 1.8, p.accent);
             painter.text(
                 Pos2::new(cx, cy + 20.0),
                 Align2::CENTER_CENTER,
                 "松开即可添加到输入列表",
                 theme::semibold(17.0),
-                Color32::from_rgb(0xF1, 0xF4, 0xF8),
+                p.text,
             );
             painter.text(
                 Pos2::new(cx, cy + 48.0),
                 Align2::CENTER_CENTER,
-                "文件与文件夹都可以；解析后直接开始压缩",
+                if app.ui.page==Page::Extract{"添加压缩包后可预览内容"}else{"确认输出设置后再开始压缩"},
                 theme::ui(12.5),
-                Color32::from_rgb(0x7D, 0x82, 0x96),
+                p.text2,
             );
         }
     }

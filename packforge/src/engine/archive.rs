@@ -665,7 +665,8 @@ fn is_tar_file(p: &Path) -> bool {
 /// 依归档内部结构决定展开目录：
 /// 已含顶级目录或只有一个文件 → 直接展开到 out_dir；
 /// 多个平铺条目 → 新建同名子目录，避免污染目标目录。
-pub(crate) fn target_for(out_dir: &Path, layout: &Layout, archive: &Path) -> PathBuf {
+pub(crate) fn target_for(out_dir: &Path, layout: &Layout, archive: &Path, route:super::conflicts::Route) -> PathBuf {
+    if route!=super::conflicts::Route::Smart{return out_dir.to_path_buf();}
     let target = match layout {
         Layout::Root(_) | Layout::Single => out_dir.to_path_buf(),
         Layout::Loose => unique_path(out_dir.join(base_stem(archive))),
@@ -1174,7 +1175,7 @@ pub fn extract(
                 let tmp = TempFile::new("untar");
                 csa::decompress(pool, path, tmp.path(), prog)?;
                 let layout = tar_layout(tmp.path());
-                let target = target_for(out_dir, &layout, path);
+                let target = target_for(out_dir, &layout, path, conflicts.route);
                 *top = top_dir(out_dir, &layout, &target);
                 unpack_tar(tmp.path(), &target, prog, conflicts)
             } else {
@@ -1198,7 +1199,7 @@ pub fn extract(
             let mut ar =
                 zip::ZipArchive::new(BufReader::with_capacity(1 << 20, f)).context("ZIP 归档损坏")?;
             let layout = zip_layout(&mut ar);
-            let target = target_for(out_dir, &layout, path);
+            let target = target_for(out_dir, &layout, path, conflicts.route);
             *top = top_dir(out_dir, &layout, &target);
             unzip(&mut ar, &target, password, prog, conflicts)
         }
@@ -1206,7 +1207,7 @@ pub fn extract(
         Container::Stream => match det.algo {
             None if det.is_tar => {
                 let layout = tar_layout(path);
-                let target = target_for(out_dir, &layout, path);
+                let target = target_for(out_dir, &layout, path, conflicts.route);
                 *top = top_dir(out_dir, &layout, &target);
                 unpack_tar(path, &target, prog, conflicts)
             }
@@ -1229,7 +1230,7 @@ pub fn extract(
                 };
                 if is_tar_file(tmp.path()) {
                     let layout = tar_layout(tmp.path());
-                    let target = target_for(out_dir, &layout, path);
+                    let target = target_for(out_dir, &layout, path, conflicts.route);
                     *top = top_dir(out_dir, &layout, &target);
                     unpack_tar(tmp.path(), &target, prog, conflicts)
                 } else {

@@ -55,6 +55,8 @@ pub struct JobSpec {
     pub out_dir: PathBuf,
     pub password: Option<String>,
     pub skip: bool,
+    pub route:super::conflicts::Route,
+    pub overwrite:bool,
 }
 
 impl Default for JobSpec {
@@ -75,7 +77,7 @@ impl Default for JobSpec {
             inputs: Vec::new(),
             out_dir: PathBuf::new(),
             password: None,
-            skip: false,
+            skip: false, route:Default::default(), overwrite:false,
         }
     }
 }
@@ -119,6 +121,8 @@ impl JobSpec {
             line("in", &i.to_string_lossy());
         }
         line("out", &self.out_dir.to_string_lossy());
+        line("route",&format!("{:?}",self.route));
+        if self.overwrite {line("overwrite","1");}
         if let Some(p) = &self.password {
             if !p.trim().is_empty() {
                 line("pw", p);
@@ -186,6 +190,8 @@ impl JobSpec {
                 Some(("vrf", v)) => spec.verify = v != "0",
                 Some(("name", v)) => spec.out_name = Some(v.to_string()),
                 Some(("in", v)) => spec.inputs.push(PathBuf::from(v)),
+                Some(("route",v))=>{use super::conflicts::Route;spec.route=match v{"Direct"=>Route::Direct,"Folders"=>Route::Folders,"Sources"=>Route::Sources,_=>Route::Smart};},
+                Some(("overwrite","1"))=>spec.overwrite=true,
                 Some(("out", v)) => spec.out_dir = PathBuf::from(v),
                 Some(("pw", v)) => spec.password = Some(v.to_string()),
                 _ => {
@@ -452,7 +458,8 @@ pub fn run_job_file(job_path: &Path, report_path: &Path) -> bool {
 
     // 冲突转交父进程：工作线程在钩子里阻塞等答复。
     // 进度句柄由 start_with 创建，这里用 OnceLock 事后塞进去给钩子用。
-    let conflicts = Conflicts::new();
+    let conflicts = Conflicts::routed(spec.route);
+    if spec.skip{conflicts.set_policy(Some(ConflictAct::Skip));}else if spec.overwrite{conflicts.set_policy(Some(ConflictAct::Overwrite));}
     let prog_slot: Arc<OnceLock<Arc<Progress>>> = Arc::new(OnceLock::new());
     {
         let rep = report.clone();
@@ -571,7 +578,7 @@ mod spec_tests {
             inputs: vec![PathBuf::from(r"C:\a\b.txt"), PathBuf::from(r"C:\a\c")],
             out_dir: PathBuf::from(r"C:\out"),
             password: Some("pw-123".into()),
-            skip: false,
+            skip: false, route:Default::default(), overwrite:false,
         };
         spec.write(&p).unwrap();
         let got = JobSpec::read(&p).unwrap();

@@ -584,11 +584,29 @@ fn run_job(
                 // 目标目录由 archive::extract 依归档内部结构决定：
                 // 已含统一顶级目录则就地展开，否则新建同名子目录。
                 // 完成后要打开的目录也由它一并回填，和落盘位置用同一个判定。
+                use super::conflicts::Route;
+                let base = match conflicts.route {
+                    Route::Sources => input.parent().unwrap_or(&opts.out_dir).to_path_buf(),
+                    Route::Folders => {
+                        let stem=archive::base_stem(input);
+                        let dir=if stem.trim_matches([' ','.']).is_empty(){"output"}else{&stem};
+                        let mut candidate=opts.out_dir.join(dir);
+                        for i in 2.. {
+                            match std::fs::create_dir(&candidate) {
+                                Ok(())=>break,
+                                Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>candidate=opts.out_dir.join(format!("{dir} ({i})")),
+                                Err(e)=>return Err(e.into()),
+                            }
+                        }
+                        candidate
+                    }
+                    _=>opts.out_dir.clone()
+                };
                 let mut top = PathBuf::new();
                 let r = archive::extract(
                     &pool,
                     input,
-                    &opts.out_dir,
+                    &base,
                     prog,
                     opts.password.as_deref().filter(|s| !s.is_empty()),
                     conflicts,
@@ -598,11 +616,12 @@ fn run_job(
                     Ok(r) => r,
                     Err(e) => {
                         // 这个包仍然算「处理过」，打开目录才找得到位置
+                        if conflicts.route==Route::Folders{let _=std::fs::remove_dir(&base);}
                         tops.push(top);
                         return Err(e);
                     }
                 };
-                tops.push(top);
+                tops.push(if conflicts.route==Route::Smart{top}else{base});
                 out_bytes += r.bytes;
                 files += r.files;
                 prog.set_files(i + 1, opts.inputs.len());
@@ -669,6 +688,36 @@ mod name_tests {
         };
         finish(start(opts)).unwrap();
         (dir, out)
+    }
+
+    #[test]
+    fn extraction_destinations_and_conflicts() {
+        use super::super::conflicts::{Route,ConflictAct};
+        let (dir,out)=case("destinations",Some("archive.zip"));
+        let target=dir.join("results");
+        let run=|route,policy|{
+            let gate=Conflicts::routed(route);
+            gate.set_policy(Some(policy));
+            finish(start_with(JobOptions{
+                mode:Mode::Extract,format:Format::Zip,algo:Algo::Deflate,level:5,
+                block_mb:4,volume_mb:0,head_encrypt:false,solid:true,dict_mb:16,
+                threads:2,verify:false,inputs:vec![out.join("archive.zip")],
+                out_dir:target.clone(),out_name:None,password:None,entries:None,
+            },gate)).unwrap()
+        };
+        run(Route::Folders,ConflictAct::Skip);
+        assert!(target.join("archive/in/a.txt").is_file());
+        run(Route::Folders,ConflictAct::Skip);
+        assert!(target.join("archive (2)/in/a.txt").is_file());
+        run(Route::Sources,ConflictAct::Skip);
+        assert!(out.join("in/a.txt").is_file());
+        run(Route::Direct,ConflictAct::Skip);
+        let f=target.join("in/a.txt");
+        std::fs::write(&f,b"keep").unwrap();
+        run(Route::Direct,ConflictAct::Skip);
+        assert_eq!(std::fs::read(&f).unwrap(),b"keep");
+        run(Route::Direct,ConflictAct::Overwrite);
+        assert_eq!(std::fs::metadata(&f).unwrap().len(),200000);
     }
 
     #[test]

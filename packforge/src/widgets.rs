@@ -3,8 +3,8 @@
 //! 全部用 Painter 直接绘制，保证在任意 DPI 下清晰，且不依赖任何图标字体。
 
 use egui::{
-    Align2, Color32, Context, CornerRadius, FontId, Id, Pos2, Rect, Response, Sense,
-    Stroke, StrokeKind, Ui, Vec2,
+    Align2, Color32, Context, CornerRadius, FontId, Id, Pos2, Rect, Response, Sense, Stroke,
+    StrokeKind, Ui, Vec2,
 };
 
 use crate::theme::{self, Pal};
@@ -26,6 +26,18 @@ pub fn anim_bool(ctx: &Context, id: Id, on: bool, secs: f32) -> f32 {
         return if on { 1.0 } else { 0.0 };
     }
     ctx.animate_bool_with_time(id, on, secs)
+}
+
+/// Smoothstep keeps velocity at zero at both ends. The linear clock can reverse mid-flight.
+pub fn sidebar_motion(ctx: &Context, key: &str, open: bool) -> f32 {
+    let t = anim_bool(ctx, Id::new(key), open, 0.22);
+    #[cfg(feature = "shot")]
+    let t = std::env::var("MIO_RAIL_PHASE")
+        .ok()
+        .and_then(|s| s.parse::<f32>().ok())
+        .unwrap_or(t)
+        .clamp(0., 1.);
+    t * t * (3. - 2. * t)
 }
 
 /// 连续值 → 平滑后的值（进度条、滑动指示器用）。
@@ -111,50 +123,50 @@ impl Ic {
     /// 换字形只改这张表，不用碰任何调用点。
     pub fn ch(self) -> char {
         match self {
-            Ic::Plus => '\u{e13d}',       // plus
-            Ic::Folder => '\u{e0d7}',     // folder
-            Ic::FilePlus => '\u{e0c9}',   // file-plus
-            Ic::File => '\u{e0c0}',       // file
-            Ic::Trash => '\u{e18e}',      // trash-2
-            Ic::Play => '\u{e13c}',       // play
-            Ic::Stop => '\u{e167}',       // square
-            Ic::Archive => '\u{e041}',    // archive
-            Ic::Extract => '\u{e2cd}',    // archive-restore
-            Ic::Cpu => '\u{e0a9}',        // cpu
-            Ic::Info => '\u{e0f9}',       // info
-            Ic::Sun => '\u{e178}',        // sun
-            Ic::Moon => '\u{e11e}',       // moon
-            Ic::Close => '\u{e1b2}',      // x
-            Ic::Check => '\u{e06c}',      // check
-            Ic::Bolt => '\u{e1b4}',       // zap
-            Ic::ChevronDown => '\u{e06d}',// chevron-down
-            Ic::Gear => '\u{e154}',       // settings
-            Ic::Warn => '\u{e193}',       // triangle-alert
-            Ic::Layers => '\u{e529}',     // layers
-            Ic::Key => '\u{e4a3}',        // key-round
-            Ic::Menu => '\u{e115}',       // menu
-            Ic::ChevronLeft => '\u{e06e}',// chevron-left
-            Ic::ChevronRight => '\u{e06f}',// chevron-right
-            Ic::WinMin => '\u{e11c}',     // minus
-            Ic::WinMax => '\u{e167}',     // square
-            Ic::WinRestore => '\u{e09e}', // copy
-            Ic::Home => '\u{e0f5}',       // house
-            Ic::Desktop => '\u{e11d}',    // monitor
-            Ic::Download => '\u{e0b2}',   // download
-            Ic::Doc => '\u{e0cc}',        // file-text
-            Ic::Image => '\u{e0f6}',      // image
-            Ic::Video => '\u{e321}',      // file-video
-            Ic::Music => '\u{e55e}',      // file-music
-            Ic::Drive => '\u{e0ed}',      // hard-drive
-            Ic::FolderPlus => '\u{e0d9}', // folder-plus
-            Ic::ArrowUp => '\u{e04a}',    // arrow-up
-            Ic::Zip => '\u{e30d}',        // file-archive
-            Ic::Stream => '\u{e0cf}',     // files
-            Ic::Palette => '\u{e1dd}',    // palette
-            Ic::List => '\u{e106}',       // list
-            Ic::Grid => '\u{e0ff}',       // layout-grid
-            Ic::PanelLeft => '\u{e12a}',  // panel-left
-            Ic::PanelRight => '\u{e431}', // panel-right
+            Ic::Plus => '\u{e13d}',         // plus
+            Ic::Folder => '\u{e0d7}',       // folder
+            Ic::FilePlus => '\u{e0c9}',     // file-plus
+            Ic::File => '\u{e0c0}',         // file
+            Ic::Trash => '\u{e18e}',        // trash-2
+            Ic::Play => '\u{e13c}',         // play
+            Ic::Stop => '\u{e167}',         // square
+            Ic::Archive => '\u{e041}',      // archive
+            Ic::Extract => '\u{e2cd}',      // archive-restore
+            Ic::Cpu => '\u{e0a9}',          // cpu
+            Ic::Info => '\u{e0f9}',         // info
+            Ic::Sun => '\u{e178}',          // sun
+            Ic::Moon => '\u{e11e}',         // moon
+            Ic::Close => '\u{e1b2}',        // x
+            Ic::Check => '\u{e06c}',        // check
+            Ic::Bolt => '\u{e1b4}',         // zap
+            Ic::ChevronDown => '\u{e06d}',  // chevron-down
+            Ic::Gear => '\u{e154}',         // settings
+            Ic::Warn => '\u{e193}',         // triangle-alert
+            Ic::Layers => '\u{e529}',       // layers
+            Ic::Key => '\u{e4a3}',          // key-round
+            Ic::Menu => '\u{e115}',         // menu
+            Ic::ChevronLeft => '\u{e06e}',  // chevron-left
+            Ic::ChevronRight => '\u{e06f}', // chevron-right
+            Ic::WinMin => '\u{e11c}',       // minus
+            Ic::WinMax => '\u{e167}',       // square
+            Ic::WinRestore => '\u{e09e}',   // copy
+            Ic::Home => '\u{e0f5}',         // house
+            Ic::Desktop => '\u{e11d}',      // monitor
+            Ic::Download => '\u{e0b2}',     // download
+            Ic::Doc => '\u{e0cc}',          // file-text
+            Ic::Image => '\u{e0f6}',        // image
+            Ic::Video => '\u{e321}',        // file-video
+            Ic::Music => '\u{e55e}',        // file-music
+            Ic::Drive => '\u{e0ed}',        // hard-drive
+            Ic::FolderPlus => '\u{e0d9}',   // folder-plus
+            Ic::ArrowUp => '\u{e04a}',      // arrow-up
+            Ic::Zip => '\u{e30d}',          // file-archive
+            Ic::Stream => '\u{e0cf}',       // files
+            Ic::Palette => '\u{e1dd}',      // palette
+            Ic::List => '\u{e106}',         // list
+            Ic::Grid => '\u{e0ff}',         // layout-grid
+            Ic::PanelLeft => '\u{e12a}',    // panel-left
+            Ic::PanelRight => '\u{e431}',   // panel-right
         }
     }
 }
@@ -163,7 +175,15 @@ impl Ic {
 ///
 /// `sw` / `bg` 是自绘时代的参数（线宽、挖空底色），字体字形没有这两个概念；
 /// 签名保留是为了不动 100 多处调用点。
-pub fn icon(p: &egui::Painter, center: Pos2, size: f32, ic: Ic, color: Color32, sw: f32, bg: Color32) {
+pub fn icon(
+    p: &egui::Painter,
+    center: Pos2,
+    size: f32,
+    ic: Ic,
+    color: Color32,
+    sw: f32,
+    bg: Color32,
+) {
     let _ = (sw, bg);
     // Lucide 字形在 24 网格里四周留了约 2.5 的空隙，视觉边长约字号的 0.85；
     // 0.92 让 size 回到「看上去这么大」的语义——和 Remix 时代 1.15×0.68 的观感对齐。
@@ -220,7 +240,7 @@ pub fn button(
         0.0
     };
     let rect = slot.translate(Vec2::new(0.0, press));
-    let radius = CornerRadius::same(10);
+    let radius = CornerRadius::same(theme::RADIUS);
     let painter = ui.painter().clone();
 
     let (fill, stroke, fg) = if !enabled {
@@ -256,7 +276,15 @@ pub fn button(
     if let Some(i) = ic {
         if primary {
             // 主按钮整体已是强调色块，图标用前景色融入即可
-            icon(&painter, Pos2::new(x + 9.5, rect.center().y), 19.0, i, fg, 2.0, fill);
+            icon(
+                &painter,
+                Pos2::new(x + 9.5, rect.center().y),
+                19.0,
+                i,
+                fg,
+                2.0,
+                fill,
+            );
         } else {
             icon(
                 &painter,
@@ -314,7 +342,7 @@ pub fn progress_bar_ex(ui: &mut Ui, p: &Pal, ratio: f32, height: f32, running: b
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(w, height.max(4.0)), Sense::hover());
     let painter = ui.painter().clone();
-    let radius = CornerRadius::same((height / 2.0).round() as u8);
+    let radius = CornerRadius::same(theme::RADIUS);
     let target = ratio.clamp(0.0, 1.0);
     let shown = anim_f32(ui.ctx(), ui.id().with("ratio"), target, 0.18);
 
@@ -331,14 +359,15 @@ pub fn progress_bar_ex(ui: &mut Ui, p: &Pal, ratio: f32, height: f32, running: b
         let phase = (ui.input(|i| i.time) as f32 * 0.55).fract();
         let band_w = fw * 0.28;
         let x = bar.left() - band_w + (fw + band_w) * phase;
-        let highlight = Rect::from_min_max(
-            Pos2::new(x, bar.top()),
-            Pos2::new(x + band_w, bar.bottom()),
+        let highlight =
+            Rect::from_min_max(Pos2::new(x, bar.top()), Pos2::new(x + band_w, bar.bottom()));
+        painter.with_clip_rect(bar).rect_filled(
+            highlight,
+            CornerRadius::same(theme::RADIUS),
+            Color32::from_white_alpha(34),
         );
-        painter
-            .with_clip_rect(bar)
-            .rect_filled(highlight, CornerRadius::same(2), Color32::from_white_alpha(34));
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(16));
     }
 }
 
@@ -370,11 +399,11 @@ pub fn chip_button(ui: &mut Ui, p: &Pal, text: &str, color: Color32, on: bool) -
     } else {
         fade(theme::alpha(p.text3, 0x1E), h)
     };
-    painter.rect_filled(rect, CornerRadius::same(11), bg);
+    painter.rect_filled(rect, CornerRadius::same(theme::RADIUS), bg);
     if on {
         painter.rect_stroke(
             rect,
-            CornerRadius::same(11),
+            CornerRadius::same(theme::RADIUS),
             Stroke::new(1.0, theme::alpha(color, 0x66)),
             StrokeKind::Inside,
         );
@@ -422,10 +451,10 @@ pub fn popup_menu(
 
     let ui = crate::layout::overlay_ui(ctx, "popup-menu", mr.expand(14.0));
     let painter = ui.painter().clone();
-    painter.rect_filled(mr, CornerRadius::same(10), p.card);
+    painter.rect_filled(mr, CornerRadius::same(theme::RADIUS), p.card);
     painter.rect_stroke(
         mr,
-        CornerRadius::same(10),
+        CornerRadius::same(theme::RADIUS),
         Stroke::new(1.0, p.border),
         StrokeKind::Inside,
     );
@@ -455,7 +484,11 @@ pub fn popup_menu(
         let resp = ui.interact(row, Id::new(("pmi", i)), Sense::click());
         let hv = anim_bool(ctx, resp.id.with("h"), resp.hovered(), 0.1);
         if hv > 0.001 {
-            painter.rect_filled(row, CornerRadius::same(7), theme::alpha(p.text, (18.0 * hv) as u8));
+            painter.rect_filled(
+                row,
+                CornerRadius::same(theme::RADIUS),
+                theme::alpha(p.text, (18.0 * hv) as u8),
+            );
         }
         if let Some(ic) = ic {
             icon(
@@ -551,6 +584,198 @@ pub fn human_time(s: f64) -> String {
     } else if s < 3600.0 {
         format!("{:.0} 分 {:.0} 秒", (s / 60.0).floor(), s % 60.0)
     } else {
-        format!("{:.0} 时 {:.0} 分", (s / 3600.0).floor(), (s % 3600.0) / 60.0)
+        format!(
+            "{:.0} 时 {:.0} 分",
+            (s / 3600.0).floor(),
+            (s % 3600.0) / 60.0
+        )
     }
+}
+
+pub fn paint_switch(painter: &egui::Painter, center: Pos2, p: &theme::Pal, t: f32) {
+    let track = Rect::from_center_size(center, Vec2::new(28., 14.));
+    painter.rect_filled(track, theme::RADIUS, theme::mix(p.card_alt, p.accent, t));
+    painter.rect_stroke(
+        track,
+        theme::RADIUS,
+        Stroke::new(1., theme::mix(p.border, p.accent, t)),
+        StrokeKind::Inside,
+    );
+    let knob = Rect::from_center_size(center + Vec2::new(14. * t - 7., 0.), Vec2::splat(10.));
+    painter.rect_filled(knob, theme::RADIUS, theme::mix(p.text2, p.on_accent, t));
+}
+
+#[cfg(test)]
+#[test]
+fn sidebar_reverses_without_jumping() {
+    if noanim() {
+        return;
+    }
+    let ctx = Context::default();
+    let frame = |tick: u32, open: bool| {
+        let mut t = 0.;
+        let _ = ctx.run(
+            egui::RawInput {
+                time: Some(tick as f64 / 60.),
+                ..Default::default()
+            },
+            |ctx| {
+                t = sidebar_motion(ctx, "test-sidebar", open);
+            },
+        );
+        t
+    };
+    assert_eq!(frame(0, false), 0.);
+    let mut last = 0.;
+    for tick in 1..=7 {
+        let t = frame(tick, true);
+        assert!(t > last && t - last < 0.15);
+        last = t;
+    }
+    for tick in 8..=16 {
+        let t = frame(tick, false);
+        assert!(t <= last && last - t < 0.15);
+        last = t;
+    }
+    assert_eq!(last, 0.);
+    for tick in 17..=33 {
+        last = frame(tick, true);
+    }
+    assert_eq!(last, 1.);
+}
+
+pub fn check(ui: &mut Ui, p: &Pal, value: &mut bool, label: &str) -> Response {
+    let w = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), theme::ui(13.), p.text)
+        .size()
+        .x
+        + 32.;
+    check_cell(ui, p, value, label, w)
+}
+pub fn check_cell(ui: &mut Ui, p: &Pal, value: &mut bool, label: &str, width: f32) -> Response {
+    let (r, mut resp) = ui.allocate_exact_size(Vec2::new(width, 26.), Sense::click());
+    if resp.clicked() {
+        *value = !*value;
+        resp.mark_changed();
+    }
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *value, label)
+    });
+    let t = anim_bool(ui.ctx(), resp.id.with("fill"), *value, 0.14);
+    let h = anim_bool(
+        ui.ctx(),
+        resp.id.with("hover"),
+        resp.hovered() || resp.has_focus(),
+        0.12,
+    );
+    let painter = ui.painter();
+    painter.rect_filled(r, theme::RADIUS, p.hover.gamma_multiply(h));
+    let center = r.left_center() + Vec2::new(11., 0.);
+    let ink = theme::mix(p.text3, p.accent, t.max(h));
+    painter.rect_stroke(
+        Rect::from_center_size(center, Vec2::splat(14.)),
+        theme::RADIUS,
+        Stroke::new(1., ink),
+        StrokeKind::Inside,
+    );
+    if t > 0. {
+        painter.rect_filled(
+            Rect::from_center_size(center, Vec2::splat(8. * t)),
+            1,
+            p.accent.gamma_multiply(t),
+        );
+    }
+    painter.text(
+        r.left_center() + Vec2::new(27., 0.),
+        Align2::LEFT_CENTER,
+        label,
+        theme::ui(13.),
+        p.text,
+    );
+    if resp.has_focus() {
+        painter.rect_stroke(
+            r,
+            theme::RADIUS,
+            Stroke::new(1., p.accent),
+            StrokeKind::Inside,
+        );
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Reserve space inside the field so the eye never covers editable text.
+pub fn reveal(ui: &mut Ui, p: &Pal, field: Rect, visible: &mut bool) {
+    let c = field.right_center() - Vec2::new(17., 0.);
+    let r = Rect::from_center_size(c, Vec2::splat(28.));
+    let res = ui.interact(r, ui.next_auto_id().with("eye"), Sense::click());
+    if res.clicked() {
+        *visible = !*visible;
+    }
+    let label = if *visible {
+        "隐藏密码"
+    } else {
+        "显示密码"
+    };
+    res.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
+    let painter = ui.painter();
+    if res.hovered() || res.has_focus() {
+        painter.rect_filled(r, theme::RADIUS, p.hover);
+    }
+    let color = if *visible || res.hovered() {
+        p.text
+    } else {
+        p.text2
+    };
+    let stroke = Stroke::new(1.35, color);
+    for sign in [-1., 1.] {
+        painter.add(egui::Shape::line(
+            (-8..=8)
+                .map(|i| {
+                    let x = i as f32;
+                    c + Vec2::new(x, sign * 5. * (1. - x * x / 64.))
+                })
+                .collect(),
+            stroke,
+        ));
+    }
+    painter.circle_filled(c, 2.2, color);
+    if !*visible {
+        painter.line_segment([c - Vec2::new(6., 7.), c + Vec2::new(6., 7.)], stroke);
+    }
+    res.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label);
+}
+
+#[cfg(test)]
+#[test]
+fn checkbox_label_toggles_and_disabled_row_is_inert() {
+    let ctx = Context::default();
+    let mut checked = false;
+    let mut pos = Pos2::ZERO;
+    for (frame, enabled) in [true, true, true, false, false, false]
+        .into_iter()
+        .enumerate()
+    {
+        let mut input = egui::RawInput::default();
+        if frame % 3 != 0 {
+            input.events.push(egui::Event::PointerMoved(pos));
+            input.events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: frame % 3 == 1,
+                modifiers: Default::default(),
+            });
+        }
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.add_enabled_ui(enabled, |ui| {
+                    let r = check(ui, &theme::palette(false, false), &mut checked, "ZIP");
+                    pos = r.rect.left_center() + Vec2::new(35., 0.);
+                    assert_eq!(r.changed(), frame == 2);
+                });
+            });
+        });
+    }
+    assert!(checked);
 }

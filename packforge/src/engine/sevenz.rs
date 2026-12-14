@@ -123,7 +123,7 @@ pub fn extract(
         return Err(anyhow::Error::new(Fail::NeedPassword));
     }
     let layout = layout_of(items);
-    let target = target_for(out_dir, &layout, path);
+    let target = target_for(out_dir, &layout, path, conflicts.route);
     *top = top_dir(out_dir, &layout, &target);
     prog.set_total_floor(prog.done() + total);
     prog.set_phase("展开 7z…");

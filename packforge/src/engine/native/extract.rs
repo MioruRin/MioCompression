@@ -305,7 +305,7 @@ pub fn extract_all(
         let items = read_items(arch.ptr, arch.vtbl)?;
         let shape: Vec<(String, bool)> = items.iter().map(|e| (e.path.clone(), e.is_dir)).collect();
         let layout = layout_of(shape);
-        let target = target_for(out_dir, &layout, src);
+        let target = target_for(out_dir, &layout, src, conflicts.route);
         *out_dest = top_dir(out_dir, &layout, &target);
 
         let has_password = password.map(|p| !p.is_empty()).unwrap_or(false);

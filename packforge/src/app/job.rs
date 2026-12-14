@@ -152,7 +152,17 @@ impl App {
         // 快捷模式：准备页收起，切到进度页
         self.taskwin.setup = false;
         let src = opts.inputs.first().cloned();
-        let job = engine::start(opts);
+        self.desk.details=self.quick;
+        self.desk.output=opts.out_name.as_ref().map(|n|opts.out_dir.join(n));
+        self.desk.current=Some(view::desk::Record{
+            inputs:opts.inputs.clone(),dest:opts.out_dir.clone(),mode,partial:opts.entries.is_some(),result:String::new(),
+            name:opts.out_name.clone().unwrap_or_else(||if opts.inputs.len()>1{format!("{} 个归档",opts.inputs.len())}else{src.as_ref().and_then(|p|p.file_name()).unwrap_or_default().to_string_lossy().into_owned()})
+        });
+        let job = if mode==Mode::Extract && opts.entries.is_none(){
+            let gate=Conflicts::routed(self.desk.route);
+            gate.set_policy(self.desk.conflict.take());
+            engine::start_with(opts,gate)
+        }else{engine::start(opts)};
         self.task.run_is_extract = mode == Mode::Extract;
         self.task.run_is_verify = mode == Mode::Verify;
         self.task.src = src;
@@ -163,6 +173,7 @@ impl App {
         self.task.job = Some(job);
         // 新任务开始：上一次的结果只留着显示，不能再当成本次结果去「打开文件夹」
         self.task.last_ok = false;
+        self.task.last=None;
         self.task.banner_t0 = Some(Instant::now());
         // 任务一开就弹自己的窗口：主界面可以继续用来加下一批文件
         self.taskwin.open = true;
@@ -251,6 +262,7 @@ impl App {
             s.seconds,
             widgets::human_bytes((s.in_bytes as f64 / s.seconds.max(0.001)) as u64)
         ));
+        self.desk.finish(format!("已完成   ·   {:.1} 秒",s.seconds));
         self.task.last = Some(s);
         self.task.last_ok = true;
         // 密码只有在解压真正成功后才证明是对的，此时才入库
@@ -274,12 +286,9 @@ impl App {
                 self.toast_job("操作完成 · 密码已存入常用库", false);
             } else {
                 self.task.log.push("该密码已在常用密码库中，已刷新使用记录".into());
-                self.toast_job("操作完成", false);
             }
             // 备注是这次归档的用途；下一次换归档要重新写，避免张冠李戴
             self.pw.save_note.clear();
-        } else {
-            self.toast_job("操作完成", false);
         }
         // 勾了「完成后打开所在目录」就自动定位过去。
         // 解压进的是新建的那个文件夹，不是输出根目录。
@@ -302,6 +311,8 @@ impl App {
     pub(super) fn finish_fail(&mut self, fail: engine::Fail, elevated: bool) {
         let msg = fail.to_string();
         let cancelled = fail.is_cancel();
+        self.desk.details=true;
+        self.desk.finish(if cancelled{"已取消".into()}else{format!("失败   ·   {msg}")});
         // 任务窗口把它顶在列表上方：用户先看到原因，再看清单
         self.taskwin.err = Some(if cancelled {
             ("任务已取消，未完成的文件没有写入。".into(), false)

@@ -59,7 +59,7 @@ fn main() -> eframe::Result<()> {
         #[allow(unused_mut)]
         let mut vp = egui::ViewportBuilder::default()
             .with_inner_size([w, h])
-            .with_min_inner_size([980.0, 660.0])
+            .with_min_inner_size([760.0, 580.0])
             .with_decorations(false)
             .with_transparent(false)
             .with_title("MioCompression · 压缩工坊")
@@ -74,7 +74,7 @@ fn main() -> eframe::Result<()> {
             if let Some([x, y, sw, sh]) = crate::prefs::Prefs::load().main_geom {
                 vp = vp
                     .with_position([x as f32, y as f32])
-                    .with_inner_size([(sw as f32).max(980.0), (sh as f32).max(660.0)]);
+                    .with_inner_size([(sw as f32).max(760.0), (sh as f32).max(580.0)]);
             }
         }
         vp

@@ -43,7 +43,11 @@ struct ConflictInner {
 /// 返回 `None` 表示转交失败，按取消处理。
 pub type ConflictHook = Arc<dyn Fn(ConflictReq) -> Option<(ConflictAct, bool)> + Send + Sync>;
 
+#[derive(Default,Debug,Copy,Clone,PartialEq,Eq)]
+pub enum Route { #[default] Smart, Folders, Direct, Sources }
+
 pub struct Conflicts {
+    pub route:Route,
     inner: Mutex<ConflictInner>,
     cv: Condvar,
     hook: Mutex<Option<ConflictHook>>,
@@ -51,7 +55,11 @@ pub struct Conflicts {
 
 impl Conflicts {
     pub fn new() -> Arc<Self> {
+        Self::routed(Route::Smart)
+    }
+    pub fn routed(route:Route)->Arc<Self>{
         Arc::new(Self {
+            route,
             inner: Mutex::new(ConflictInner {
                 req: None,
                 ans: None,

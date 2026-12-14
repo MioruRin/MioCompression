@@ -1,7 +1,4 @@
-//! 界面层（重写版）：按 design/gen.py 的设计稿坐标 1:1 落地。
-//!
-//! 结构：标题栏 44 + 标签栏 48 + 页面（内容区 1000 宽，顶部 100）+ 状态行 30。
-//! 页面内全部绝对定位，滚动只在「文件列表 / 归档内容」这类不定长区域里发生。
+//! 共享外壳、侧栏与覆盖层。主任务工作区由 desk 按可用空间排版。
 
 use std::time::Instant;
 
@@ -9,23 +6,23 @@ use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Vec2};
 
 use crate::engine::{self, Format};
 use crate::layout::{
-    overlay_ui, scroll_begin, scroll_end, Btn, Sk, BODY_DY, GAP, LINE, LINE_S, PAD_X, TAIL_DY,
+    overlay_ui, scroll_begin, scroll_end, Btn, Sk, PAD_X, TAIL_DY,
     TITLE_DY, DW,
 };
 use crate::preview;
 use crate::theme::{self, Pal};
 use crate::widgets::{self, Ic};
 
-use super::{App, AccentDlg, Page, PendingPick, PwEdit, paint_logo, window_button};
+use super::{App, Page, PendingPick, PwEdit, paint_logo, window_button};
 
 mod chrome;
+pub(crate) mod desk;
 mod list;
 mod compress;
 mod extract;
 mod vault;
 mod engine_page;
 mod appearance;
-mod picker;
 pub(super) mod integrate;
 mod about;
 mod overlay;
@@ -36,12 +33,10 @@ mod modals;
 #[allow(unused_imports)]
 use chrome::*;
 use list::*;
-use compress::*;
-use extract::*;
+
 use vault::*;
 use engine_page::*;
 use appearance::*;
-use picker::*;
 use integrate::*;
 use about::*;
 use overlay::*;
@@ -57,7 +52,7 @@ const PAD_TOP: f32 = 8.0;
 /// 滚到底时最后一张卡与状态行之间留的余量
 const PAD_BOTTOM: f32 = 8.0;
 
-pub(super) const TAB_H: f32 = 48.0;
+pub(super) const TAB_H: f32 = 0.0;
 
 /// 记下主窗口的位置与大小（逻辑像素）：关闭后下次还在原地、同样大。
 /// 位置取外框（含系统看不见的边），大小取内框（和 `with_inner_size` 同一口径）。
@@ -79,8 +74,8 @@ pub fn shell(app: &mut App, ctx: &egui::Context) {
     remember_geom(app, ctx);
     let pal = app.pal();
     titlebar(app, ctx, &pal);
-    tabbar(app, ctx, &pal);
-    dock(app, ctx, &pal);
+    desk::nav(app, ctx, &pal);
+    if !desk::workspace(app,ctx,&pal) {
 
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(pal.bg))
@@ -124,14 +119,13 @@ pub fn shell(app: &mut App, ctx: &egui::Context) {
             scroll_end(ui, sp, &pal);
         });
 
+    }
     // 覆盖层：弹窗 → 轻提示 → 拖拽。
     // 注意这里只有「主窗口自己的」弹窗；任务进行中的决策（同名冲突、补输密码）
     // 画在任务窗口里，见 `task_modals`。两类弹窗的 ctx 不能混，混了就盖错窗口。
     pw_add_modal(app, ctx, &pal);
     pw_pick_modal(app, ctx, &pal);
     close_confirm_modal(app, ctx, &pal);
-    // 主题色取色盘：只属于主窗口（外观页在那边）
-    accent_modal(app, ctx, &pal);
     // 兜底：任务窗口被关掉而决策还挂着时，仍然要有人来问，
     // 否则后台线程在闸门上永远等不到回答。
     if !app.taskwin.open {
@@ -155,6 +149,7 @@ pub(crate) fn task_modals(app: &mut App, ctx: &egui::Context, p: &Pal) {
     pw_ask_modal(app, ctx, p);
     // 准备页的密码框带「密码库」：选常用密码的弹窗也落在这扇窗上
     if app.quick {
+        desk::dialogs(app,ctx,p);
         pw_pick_modal(app, ctx, p);
     }
     conflict_modal(app, ctx, p);
@@ -177,13 +172,12 @@ pub(super) fn page(app: &mut App, sk: &mut Sk) {
     // 各页返回自己用了多少高度（静态页也是按末卡卡底算的），交给外壳的滚动
     // 决定能滚多远：内容没超过可视区就不滚。
     let h = match app.ui.page {
-        Page::Compress => compress(app, sk),
-        Page::Extract => extract(app, sk),
+        Page::Compress | Page::Extract => unreachable!(),
+        Page::History | Page::Settings => unreachable!(),
         Page::Vault => vault(app, sk),
-        Page::Engine => engine_page(app, sk),
+        Page::Engine | Page::Integrate => unreachable!(),
         Page::Appearance => appearance(app, sk),
-        Page::Integrate => integrate(app, sk),
-        Page::About => about(app, sk),
+        Page::About => unreachable!(),
     };
     app.ui.page_h = h;
 }

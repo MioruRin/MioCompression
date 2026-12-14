@@ -4,9 +4,6 @@ use super::*;
 
 impl App {
     /// 当前生效的色板。切换主题后的一段时间内返回插值色板，做柔和过渡。
-    ///
-    /// 主题色是「读一次偏好 + 一个派生函数」：没有第二份蓝被缓存，
-    /// 所以改种子就是改全局，这一帧画的所有蓝同时换掉。
     pub(super) fn pal(&self) -> Pal {
         if let Some((from, to, start)) = &self.ui.theme_fade {
             let secs = self.ui.fade_secs.max(0.01);
@@ -21,29 +18,12 @@ impl App {
                 return theme::blend(from, to, e);
             }
         }
-        theme::pal_seed(self.ui.dark, self.accent_seed())
-    }
-
-    /// 主题色种子：跟随系统时取系统强调色，否则读偏好（空 = 内置蓝）。
-    pub(super) fn accent_seed(&self) -> Option<theme::Rgb> {
-        if self.ui.prefs.follow_accent {
-            self.ui.sys_accent
-        } else {
-            theme::parse_hex(&self.ui.prefs.accent)
-        }
+        theme::palette(self.ui.dark, self.ui.prefs.pink)
     }
 
     /// 目标色板（不考虑过渡）
     fn target_pal(&self) -> Pal {
-        theme::pal_seed(self.ui.dark, self.accent_seed())
-    }
-
-    /// 立即生效：拖动色盘时用，再叠 0.2s 过渡就「跟不上手」了
-    pub(super) fn theme_now(&mut self, ctx: &egui::Context) {
-        self.ui.theme_fade = None;
-        // 内建控件的样式（超链接 / 选中 / 按下态）也得跟着重刷
-        self.ui.applied_pal = None;
-        ctx.request_repaint();
+        theme::palette(self.ui.dark, self.ui.prefs.pink)
     }
 
     /// 从当前色板过渡到当前偏好。点预选色、开关「跟随系统」都走这里。
@@ -72,19 +52,14 @@ impl App {
     }
 
     /// 打开「跟随系统」时，把系统的深浅 / 强调色同步进来。
-    ///
-    /// 注册表按 1 秒节流读一次；只有在「开着某个跟随开关」或「停在外观页」时才读，
-    /// 其余时候一帧都不碰注册表。强调色的变化不用额外处理——`pal()` 每帧都从
-    /// `sys_accent` 现算，读到新值的那一帧就整体换掉了。
     pub(super) fn sync_sys_theme(&mut self, ctx: &egui::Context) {
-        let follow = self.ui.prefs.follow_dark || self.ui.prefs.follow_accent;
+        let follow = self.ui.prefs.follow_dark;
         if !follow && self.ui.page != Page::Appearance {
             return;
         }
         if self.ui.sys_t.elapsed() >= std::time::Duration::from_millis(1000) {
             self.ui.sys_t = Instant::now();
             self.ui.sys_dark = crate::syscolor::dark();
-            self.ui.sys_accent = crate::syscolor::accent();
         }
         if self.ui.prefs.follow_dark {
             if let Some(d) = self.ui.sys_dark {

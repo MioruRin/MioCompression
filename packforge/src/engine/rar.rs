@@ -83,7 +83,7 @@ pub fn extract(
              请使用完整的安装版或便携包（里面带 7z.dll），不要只拿走一个 exe。"
         ));
     }
-    let target = target_for(out_dir, &layout, path);
+    let target = target_for(out_dir, &layout, path, conflicts.route);
     *out_dest = top_dir(out_dir, &layout, &target);
 
     // 只抬不降：多包连解时进度条才不会在第二个包开始时倒退

@@ -18,7 +18,10 @@ impl App {
     }
 
     /// 解压页上的分卷归档：整组卷的信息。压缩页上不认——那里一卷就是一卷。
-    pub(super) fn volume_of(&self, p: &std::path::Path) -> Option<crate::engine::archive::VolumeSet> {
+    pub(super) fn volume_of(
+        &self,
+        p: &std::path::Path,
+    ) -> Option<crate::engine::archive::VolumeSet> {
         if self.ui.page != Page::Extract {
             return None;
         }
@@ -77,14 +80,37 @@ impl App {
         let extract = self.ui.page == Page::Extract;
         let mut fresh: Vec<PathBuf> = Vec::new();
         for p in list {
+            if extract && !p.is_file() {
+                self.toast(
+                    if p.is_dir() {
+                        "已跳过文件夹。请在压缩页添加文件夹，或选择要解压的归档。"
+                    } else {
+                        "已跳过无法访问的文件"
+                    },
+                    true,
+                );
+                continue;
+            }
             // 解压页上分卷归档按整组算一个归档：拖进来几个卷都只留一行，记主卷
             // （`.zip` / `.001`），解压与预览都从它进
             let p = if extract {
-                crate::engine::archive::volume_set(&p).map(|v| v.main).unwrap_or(p)
+                crate::engine::archive::volume_set(&p)
+                    .map(|v| v.main)
+                    .unwrap_or(p)
             } else {
                 p
             };
-            let dst = if extract { &mut self.files.ext_inputs } else { &mut self.files.comp_inputs };
+            if extract
+                && matches!(crate::engine::archive::sniff(&p),Ok(d) if d.container==crate::engine::archive::Container::Unknown)
+            {
+                self.toast("已跳过无法识别的文件，请选择压缩包", true);
+                continue;
+            }
+            let dst = if extract {
+                &mut self.files.ext_inputs
+            } else {
+                &mut self.files.comp_inputs
+            };
             if !dst.iter().any(|x| x == &p) {
                 dst.push(p.clone());
                 fresh.push(p);
@@ -94,7 +120,11 @@ impl App {
             self.size_pending(fresh);
         }
         if self.opt.same_dir {
-            let first = if extract { self.files.ext_inputs.first() } else { self.files.comp_inputs.first() };
+            let first = if extract {
+                self.files.ext_inputs.first()
+            } else {
+                self.files.comp_inputs.first()
+            };
             if let Some(parent) = first.and_then(|p| p.parent()) {
                 self.opt.out_dir = parent.display().to_string();
             }
@@ -131,12 +161,16 @@ impl App {
     }
 
     pub(super) fn remove_input(&mut self, i: usize) {
-        let dst = if self.ui.page == Page::Extract { &mut self.files.ext_inputs } else { &mut self.files.comp_inputs };
+        let dst = if self.ui.page == Page::Extract {
+            &mut self.files.ext_inputs
+        } else {
+            &mut self.files.comp_inputs
+        };
         if i < dst.len() {
             let p = dst.remove(i);
             self.files.sizes.remove(&p);
             self.files.preview = None;
-        self.files.preview_rx = None;
+            self.files.preview_rx = None;
         }
     }
 
@@ -206,7 +240,11 @@ impl App {
             password: (!pw.is_empty()).then(|| self.pw.password.clone()),
             entries: None,
         };
+        let route = std::mem::replace(&mut self.desk.route, engine::conflicts::Route::Direct);
+        let policy = self.desk.conflict.take();
         self.begin_job(opts, Mode::Extract);
+        self.desk.route = route;
+        self.desk.conflict = policy;
     }
 
     /// 解压页的归档内容预览：输入只有单个归档时读一次目录结构并缓存。
@@ -236,9 +274,8 @@ impl App {
                             // 一条都没送到就断了：标记失败，避免界面一直显示 0 项
                             if matches!(data, preview::Preview::List { items, .. } if items.is_empty())
                             {
-                                *data = preview::Preview::Failed(
-                                    "读取归档失败：后台线程已退出".into(),
-                                );
+                                *data =
+                                    preview::Preview::Failed("读取归档失败：后台线程已退出".into());
                             }
                             break;
                         }
@@ -254,7 +291,7 @@ impl App {
             (1, Some(p)) => p.clone(),
             _ => {
                 self.files.preview = None;
-        self.files.preview_rx = None;
+                self.files.preview_rx = None;
                 return;
             }
         };
@@ -267,7 +304,8 @@ impl App {
         // 换了归档：先摆一个空列表，再让后台逐批填
         let (tx, rx) = std::sync::mpsc::channel();
         let path = one.clone();
-        std::thread::spawn(move || preview::load_stream(path, None, tx));
+        let password = (!self.pw.password.is_empty()).then(|| self.pw.password.clone());
+        std::thread::spawn(move || preview::load_stream(path, password, tx));
         self.files.preview = Some((
             one,
             preview::Preview::List {
@@ -290,6 +328,20 @@ impl App {
                 .collect()
         });
         if !dropped.is_empty() {
+            if !self.quick
+                && self.ui.page != Page::Extract
+                && self.files.comp_inputs.is_empty()
+                && dropped.iter().all(|p| {
+                    matches!(
+                        preview::kind_of(&p.to_string_lossy(), false),
+                        preview::Kind::Archive
+                    ) && p.is_file()
+                })
+            {
+                self.ui.page = Page::Compress;
+                self.desk.dropped = dropped;
+                return;
+            }
             self.add_inputs(dropped);
             // 在解压页拖入文件时保持当前页，否则切到压缩页
             if self.ui.page != Page::Extract {
@@ -336,7 +388,12 @@ impl App {
         let Some(what) = self.ui.pickq.take() else {
             return;
         };
-        let owner = self.sys.hwnd.unwrap_or(0);
+        let owner = if matches!(what, PendingPick::PreviewAdd | PendingPick::PreviewExtract) {
+            self.pv.hwnd.or(self.sys.hwnd)
+        } else {
+            self.sys.hwnd
+        }
+        .unwrap_or(0);
         let start = if what == PendingPick::PreviewExtract {
             // 预览窗的「解压到…」：从归档所在目录起步
             self.pv
@@ -407,12 +464,18 @@ impl App {
                     self.ui.page = Page::Compress;
                 }
             }
-            (PendingPick::BrowseOut, sysdlg::Picked::Folder(Some(d))) => {                if self.quick {
+            (PendingPick::BrowseOut, sysdlg::Picked::Folder(Some(d))) => {
+                if self.quick {
                     // 快捷模式选的位置只属于这次任务
                     self.taskwin.qout = d.display().to_string();
                 } else {
                     self.opt.out_dir = d.display().to_string();
                     self.opt.same_dir = false;
+                }
+            }
+            (PendingPick::SingleExtract, sysdlg::Picked::Folder(folder)) => {
+                if let (Some((path, name)), Some(dest)) = (self.desk.single.take(), folder) {
+                    self.extract_selection(path, vec![name], dest);
                 }
             }
             (PendingPick::PreviewExtract, sysdlg::Picked::Folder(Some(d))) => {

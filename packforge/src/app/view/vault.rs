@@ -4,7 +4,7 @@ use super::*;
 
 pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
     let p = sk.pal.clone();
-    sk.head("密码库", "解压成功后自动收集；也可以手动保存一次性密码。");
+    sk.head("密码库", "仅在勾选记住密码后保存。密码库仅做混淆，共用电脑请勿保存敏感密码。");
 
     let bw = sk.btn_w("添加密码", true, Btn::Primary);
     let br = sk.rect(DW - bw, 0.0, bw, 38.0);
@@ -67,7 +67,7 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
                 Pos2::new(sk.x(18.0 + 14.0), sk.y(ry + ROW_H / 2.0)),
                 Vec2::splat(28.0),
             );
-            sk.fill(ir, 8.0, p.card_alt);
+            sk.fill(ir, theme::RADIUS as f32, p.card_alt);
             widgets::icon(&sk.painter(), ir.center(), 15.0, Ic::Key, p.text3, 1.7, p.card_alt);
 
             let reveal = app.pw.vault_reveal.as_deref() == Some(e.password.as_str());
@@ -76,14 +76,14 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
             } else {
                 "•".repeat(e.password.chars().count().min(14))
             };
-            sk.text(48.0, ry + ROW_H / 2.0, Align2::LEFT_CENTER, shown, theme::mono(12.5), if reveal { p.accent } else { p.text2 });
+            sk.text_clip(64.0, ry + ROW_H / 2.0, 174.0, &shown, theme::mono(12.5), if reveal { p.accent } else { p.text2 });
 
             let note = if e.note.trim().is_empty() {
                 "未备注".to_string()
             } else {
                 e.note.clone()
             };
-            sk.text_clip(250.0, ry + ROW_H / 2.0, 380.0, &note, theme::ui(11.5), p.text3);
+            sk.text_clip(250.0, ry + ROW_H / 2.0, 350.0, &note, theme::ui(11.5), p.text3);
             let used = if e.uses == 0 {
                 "从未".to_string()
             } else {
@@ -131,8 +131,8 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
         resp.clicked()
     };
 
-    y += 12.0;
-    let info_last = y + BODY_DY + 2.0 * 30.0;
+    y += 18.0;
+    let info_last = y + TAIL_DY + 2.0 * 30.0;
     sk.card_auto(0.0, y, DW, info_last);
     let loc = {
         let mut s = crate::vault::Vault::path().display().to_string();
@@ -141,7 +141,7 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
         }
         s
     };
-    let row0 = y + BODY_DY;
+    let row0 = y + TAIL_DY;
     for (i, (k, v)) in [
         ("保存位置", loc.as_str()),
         ("保护方式", "字节混淆，不是加密——能挡住随意一瞥，挡不住有意读取。"),
@@ -154,17 +154,17 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
         sk.text(18.0, yy, Align2::LEFT_CENTER, *k, theme::ui(11.5), p.text3);
         if i == 0 {
             // 等宽字体的字面中心比 MiSans 低约 1px，手动补回来
-            sk.text(106.0, yy - 1.0, Align2::LEFT_CENTER, *v, theme::mono(11.5), p.text2);
+            sk.text_clip(118.0, yy - 1.0, 860., v, theme::mono(11.5), p.text2);
         } else {
-            sk.text(106.0, yy, Align2::LEFT_CENTER, *v, theme::ui(11.5), p.text2);
+            sk.text(118.0, yy, Align2::LEFT_CENTER, *v, theme::ui(11.5), p.text2);
         }
     }
 
     // 明文警告条
     y = info_last + TAIL_DY + 20.0;
     let wr = sk.rect(0.0, y, DW, 44.0);
-    sk.fill(wr, 10.0, theme::alpha(p.warn, 20));
-    sk.stroke(wr, 10.0, theme::alpha(p.warn, 56), 1.0);
+    sk.fill(wr, theme::RADIUS as f32, theme::alpha(p.warn, 20));
+    sk.stroke(wr, theme::RADIUS as f32, theme::alpha(p.warn, 56), 1.0);
     widgets::icon(
         &sk.painter(),
         Pos2::new(sk.x(24.0), sk.y(y + 22.0)),
@@ -185,22 +185,22 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
 
     y += 44.0 + 24.0;
     sk.sec(y, "自动收集规则", None);
-    y += 12.0;
-    let rule0 = y + BODY_DY;
-    let rule_last = rule0 + 24.0;
+    y += 18.0;
+    let rule0 = y + TAIL_DY;
+    let rule_last = rule0 + 60.0;
     sk.card_auto(0.0, y, DW, rule_last);
-    let col_w = (DW - 36.0) / 3.0;
+
     for (i, (title, body)) in [
-        ("什么时候写入", "解压成功后自动加入，失败的密码不会保存。"),
+        ("保存条件", "勾选记住密码且解压成功后保存。"),
         ("去重", "同一密码只保留一条，重复使用会刷新最近使用时间。"),
         ("上限", "最多 40 条，超出后淘汰最久未使用的那条。"),
     ]
     .iter()
     .enumerate()
     {
-        let x = 18.0 + i as f32 * col_w;
-        sk.text(x, rule0, Align2::LEFT_CENTER, *title, theme::ui(12.0), p.text2);
-        sk.text(x, rule0 + 24.0, Align2::LEFT_CENTER, *body, theme::ui(11.5), p.text3);
+        let line = rule0 + i as f32 * 30.0;
+        sk.text(18., line, Align2::LEFT_CENTER, *title, theme::ui(12.0), p.text2);
+        sk.text(172., line, Align2::LEFT_CENTER, *body, theme::ui(11.5), p.text3);
     }
 
     if wipe {

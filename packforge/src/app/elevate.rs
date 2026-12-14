@@ -5,7 +5,12 @@ use super::*;
 impl App {
     /// 探测输出目录是否可写。失败返回 true 表示需要管理员权限。
     pub(super) fn out_needs_admin(&self) -> bool {
-        let out = self.resolve_out();
+        if self.ui.page==Page::Extract && self.desk.route==engine::conflicts::Route::Sources{
+            return self.list().iter().filter_map(|x|x.parent()).any(Self::check_output);
+        }
+        Self::check_output(&self.resolve_out())
+    }
+    fn check_output(out:&std::path::Path)->bool{
         if std::fs::create_dir_all(&out).is_err() {
             return true;
         }
@@ -67,7 +72,9 @@ impl App {
             inputs: self.list().clone(),
             out_dir: self.resolve_out(),
             password,
-            skip: false,
+            skip: self.ui.page==Page::Extract && self.desk.conflict==Some(ConflictAct::Skip),
+            overwrite:self.ui.page==Page::Extract && self.desk.conflict==Some(ConflictAct::Overwrite),
+            route:self.desk.route,
         };
         if let Err(e) = spec.write(&job_path) {
             self.toast(format!("无法创建提权作业文件：{e}"), true);
@@ -76,6 +83,9 @@ impl App {
         // 子进程回的是同一个 mode，但本进程这一侧要靠它决定标题/日志，
         // 所以先记下来：窗口一变成进度页，就没有「当前页」可看了。
         self.task.elev_extract = !compress;
+        if !compress{self.desk.conflict=None;}
+        self.desk.output=spec.out_name.as_ref().map(|n|spec.out_dir.join(n));
+        self.desk.current=Some(view::desk::Record{inputs:spec.inputs.clone(),dest:spec.out_dir.clone(),mode:spec.mode,partial:false,result:String::new(),name:spec.out_name.clone().unwrap_or_else(||format!("{} 个归档",spec.inputs.len()))});
         let args = vec![
             "--extract-job".into(),
             job_path.display().to_string(),
@@ -161,6 +171,7 @@ impl App {
     pub(super) fn begin_elevated(&mut self, proc_: isize, report: engine::elevate::Report) {
         let extract = self.task.elev_extract;
         self.task.run_is_extract = extract;
+        self.desk.details=self.quick;self.task.run_is_verify=false;self.task.last=None;
         self.taskwin.setup = false;
         self.task.prog = Some(Progress::new());
         // 窗口换成进度页的**这一帧**就把子进程已经写下的快照读进来。

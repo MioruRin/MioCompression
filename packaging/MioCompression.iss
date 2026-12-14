@@ -1,9 +1,9 @@
-﻿; MioCompression 安装包 — Inno Setup 7
+; MioCompression 安装包 — Inno Setup 7
 ; 构建：packaging\build.ps1（或 ISCC.exe packaging\MioCompression.iss）
 ; 默认按用户安装到 %LOCALAPPDATA%\Programs，不需要管理员权限。
 
 #define AppName "MioCompression"
-#define AppVersion "0.2.0"
+#define AppVersion "0.3.3"
 #define ProjectRoot ".."
 #define AppExe ProjectRoot + "\packforge\target\release\MioCompression.exe"
 

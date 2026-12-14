@@ -13,12 +13,9 @@ pub const SCHEMA_VERSION: u32 = 1;
 #[derive(Clone, PartialEq)]
 pub struct Prefs {
     pub dark: bool,
+    pub pink: bool,
     /// 浅色/深色跟随系统（`dark` 仍然记住上次手动选的，关掉开关就回到它）
     pub follow_dark: bool,
-    /// 主题色（6 位十六进制，空 = 内置蓝）
-    pub accent: String,
-    /// 主题色跟随系统强调色
-    pub follow_accent: bool,
     /// 左侧导航是否收起成窄图标栏
     pub nav_collapsed: bool,
     /// 任务完成后自动打开输出目录
@@ -29,6 +26,7 @@ pub struct Prefs {
     // ---- 工作状态：下次启动沿用上次的设置 ----
     /// 输出格式：csa / zip / 7z / tar / raw
     pub format: String,
+    pub profiles: std::collections::BTreeMap<String,String>,
     /// 压缩算法：zstd / lz4 / snappy / brotli / deflate / bzip2 / xz / store
     pub algo: String,
     /// 压缩等级；-1 表示沿用算法的默认等级
@@ -74,16 +72,16 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Self {
-            dark: true,
+            dark: false,
+            pink: false,
             follow_dark: false,
-            accent: String::new(),
-            follow_accent: false,
             nav_collapsed: false,
             open_after: true,
             update_check: true,
-            format: "csa".into(),
+            format: "zip".into(),
+            profiles: Default::default(),
             algo: "zstd".into(),
-            level: -1,
+            level: 5,
             block_mb: 4,
             vol_mb: 0,
             head_encrypt: false,
@@ -98,7 +96,7 @@ impl Default for Prefs {
             task_geom: None,
             pv_side: true,
             pv_panel: true,
-            pv_view: "grid".into(),
+            pv_view: "list".into(),
             pv_geom: None,
             main_geom: None,
         }
@@ -152,21 +150,14 @@ impl Prefs {
                     }
                 }
                 "dark" => me.dark = on,
+                "palette" => me.pink = v=="pink",
                 "follow_dark" => me.follow_dark = on,
                 // 只存 6 位；大小写、# 前缀、非法值都在这里洗掉
-                "accent" => {
-                    let t = v.trim().trim_start_matches('#').to_ascii_uppercase();
-                    me.accent = if t.len() == 6 && t.chars().all(|c| c.is_ascii_hexdigit()) {
-                        t
-                    } else {
-                        String::new()
-                    };
-                }
-                "follow_accent" => me.follow_accent = on,
                 "nav_collapsed" => me.nav_collapsed = on,
                 "open_after" => me.open_after = on,
                 "update_check" => me.update_check = on,
                 "format" => me.format = v.to_ascii_lowercase(),
+                "preset_zip"|"preset_7z"|"preset_tar"|"preset_raw"|"preset_csa" => {me.profiles.insert(k[7..].to_owned(),v.to_owned());},
                 "algo" => me.algo = v.to_ascii_lowercase(),
                 // 数字解析失败就保持默认，不让一行坏数据毁掉全部偏好
                 "level" => me.level = v.parse().unwrap_or(-1),
@@ -219,8 +210,6 @@ impl Prefs {
              schema_version={}\n\
              dark={}\n\
              follow_dark={}\n\
-             accent={}\n\
-             follow_accent={}\n\
              nav_collapsed={}\n\
              open_after={}\n\
              update_check={}\n\
@@ -247,8 +236,6 @@ impl Prefs {
             SCHEMA_VERSION,
             self.dark as u8,
             self.follow_dark as u8,
-            self.accent,
-            self.follow_accent as u8,
             self.nav_collapsed as u8,
             self.open_after as u8,
             self.update_check as u8,
@@ -280,6 +267,9 @@ impl Prefs {
                 .unwrap_or_default()
         );
         // 先写临时文件再改名：中途崩溃也不会留下半截配置
+        let mut text=text;
+        text.push_str(if self.pink{"palette=pink\n"}else{"palette=warm\n"});
+        for (format,values) in &self.profiles {text.push_str(&format!("\npreset_{format}={values}\n"));}
         let tmp = p.with_extension("tmp");
         if fs::write(&tmp, text).is_ok() {
             let _ = fs::rename(&tmp, &p);
@@ -298,6 +288,23 @@ mod tests {
         assert_eq!(p.algo, "xz");
         assert_eq!(p.level, 5);
         assert!(p.head_encrypt);
+    }
+
+    #[test]
+    fn obsolete_accent_does_not_replace_palette() {
+        let p=Prefs::parse_text("accent=00FF00\nfollow_accent=1\npalette=pink\nfollow_dark=1\n");
+        assert!(p.pink && p.follow_dark);
+        let colors=crate::theme::palette(false,p.pink);
+        assert_eq!(colors.accent,egui::Color32::from_rgb(0xB8,0x43,0x60));
+    }
+
+    #[test]
+    fn defaults_and_format_profiles() {
+        let p=Prefs::parse_text("preset_zip=4,5,8,4,1,0,1,16\npreset_raw=3,3,8,4,1,0,1,16\nsave_pw=0");
+        assert_eq!(p.format,"zip");
+        assert!(!p.save_pw && !p.dark);
+        assert_eq!(p.profiles.get("zip").unwrap(),"4,5,8,4,1,0,1,16");
+        assert_eq!(p.profiles.len(),2);
     }
 
     #[test]
