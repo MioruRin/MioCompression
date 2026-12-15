@@ -110,7 +110,7 @@ pub fn compress(
     };
 
     let bs = opt.block_size.max(64 * 1024);
-    let n_blocks = ((len + bs as u64 - 1) / bs as u64) as usize;
+    let n_blocks = len.div_ceil(bs as u64) as usize;
 
     let out = File::create(dst).with_context(|| format!("无法创建 {}", dst.display()))?;
     let mut w = BufWriter::with_capacity(4 << 20, out);
@@ -220,7 +220,7 @@ pub fn peek(path: &Path) -> Result<(CsaInfo, Vec<BlockEntry>)> {
         f.read_exact(&mut idx)?;
     }
     let mut entries = Vec::with_capacity(n as usize);
-    for c in idx.chunks_exact(ENTRY_LEN) {
+    for c in idx.as_chunks::<ENTRY_LEN>().0 {
         entries.push(BlockEntry {
             comp_len: u32::from_le_bytes(c[0..4].try_into().unwrap()),
             raw_len: u32::from_le_bytes(c[4..8].try_into().unwrap()),

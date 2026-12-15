@@ -345,7 +345,7 @@ fn decode_any(b: &[u8]) -> Option<String> {
 
 fn utf16_to_string(b: &[u8], le: bool) -> String {
     let units: Vec<u16> = b
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|c| {
             if le {
                 u16::from_le_bytes([c[0], c[1]])
@@ -355,6 +355,32 @@ fn utf16_to_string(b: &[u8], le: bool) -> String {
         })
         .collect();
     String::from_utf16_lossy(&units)
+}
+
+/// GB18030 兜底：国内归档里的 .txt / .nfo 大多是这一档。
+fn gb18030(b: &[u8]) -> Option<String> {
+    use windows_sys::Win32::Globalization::MultiByteToWideChar;
+    const CP_GB18030: u32 = 54936;
+    unsafe {
+        let n = MultiByteToWideChar(CP_GB18030, 0, b.as_ptr(), b.len() as i32, std::ptr::null_mut(), 0);
+        if n <= 0 {
+            return None;
+        }
+        let mut out = vec![0u16; n as usize];
+        let k = MultiByteToWideChar(
+            CP_GB18030,
+            0,
+            b.as_ptr(),
+            b.len() as i32,
+            out.as_mut_ptr(),
+            n,
+        );
+        if k <= 0 {
+            return None;
+        }
+        out.truncate(k as usize);
+        Some(String::from_utf16_lossy(&out))
+    }
 }
 
 #[cfg(test)]
@@ -451,11 +477,11 @@ mod tests {
             }
             out.extend_from_slice(name.as_bytes());
             out.push(0);
-            while out.len() % 4 != 0 {
+            while !out.len().is_multiple_of(4) {
                 out.push(0);
             }
             out.extend_from_slice(data);
-            while out.len() % 4 != 0 {
+            while !out.len().is_multiple_of(4) {
                 out.push(0);
             }
         }
@@ -471,31 +497,5 @@ mod tests {
             _ => panic!("CPIO 文本没有走 Text 分支"),
         }
         let _ = std::fs::remove_file(path);
-    }
-}
-
-/// GB18030 兜底：国内归档里的 .txt / .nfo 大多是这一档。
-fn gb18030(b: &[u8]) -> Option<String> {
-    use windows_sys::Win32::Globalization::MultiByteToWideChar;
-    const CP_GB18030: u32 = 54936;
-    unsafe {
-        let n = MultiByteToWideChar(CP_GB18030, 0, b.as_ptr(), b.len() as i32, std::ptr::null_mut(), 0);
-        if n <= 0 {
-            return None;
-        }
-        let mut out = vec![0u16; n as usize];
-        let k = MultiByteToWideChar(
-            CP_GB18030,
-            0,
-            b.as_ptr(),
-            b.len() as i32,
-            out.as_mut_ptr(),
-            n,
-        );
-        if k <= 0 {
-            return None;
-        }
-        out.truncate(k as usize);
-        Some(String::from_utf16_lossy(&out))
     }
 }

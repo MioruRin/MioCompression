@@ -260,6 +260,7 @@ pub fn icon(size: f32) -> FontId {
 
 pub fn apply_style(ctx: &Context, p: &Pal) {
     let mut style = (*ctx.style()).clone();
+    style.animation_time = if crate::widgets::noanim() { 0.0 } else { 0.16 };
 
     style.text_styles = [
         (TextStyle::Heading, semibold(26.0)),
@@ -274,9 +275,22 @@ pub fn apply_style(ctx: &Context, p: &Pal) {
     style.spacing.button_padding = egui::vec2(14.0, 7.0);
     style.spacing.interact_size.y = 32.0;
     style.spacing.slider_width = 160.0;
+    style.spacing.menu_margin = egui::Margin::same(5);
     style.spacing.indent = 16.0;
-    style.spacing.scroll.bar_width = 6.0;
-    style.spacing.scroll.floating = true;
+    // Animate the thumb inside a reserved gutter, keeping content width stable.
+    let scroll = &mut style.spacing.scroll;
+    scroll.floating = true;
+    scroll.bar_width = 6.0;
+    scroll.floating_width = 1.5;
+    scroll.bar_outer_margin = 2.0;
+    scroll.floating_allocated_width = scroll.bar_width + scroll.bar_outer_margin + 6.0;
+    scroll.dormant_background_opacity = 0.0;
+    scroll.active_background_opacity = 0.0;
+    scroll.interact_background_opacity = 0.08;
+    scroll.foreground_color = true;
+    scroll.dormant_handle_opacity = 0.16;
+    scroll.active_handle_opacity = 0.26;
+    scroll.interact_handle_opacity = 0.55;
 
     let mut v = if p.dark {
         egui::Visuals::dark()
@@ -284,7 +298,7 @@ pub fn apply_style(ctx: &Context, p: &Pal) {
         egui::Visuals::light()
     };
     v.window_corner_radius = egui::CornerRadius::same(RADIUS);
-    v.menu_corner_radius = egui::CornerRadius::same(RADIUS);
+    v.menu_corner_radius = egui::CornerRadius::same(8);
     v.panel_fill = p.bg;
     v.window_fill = p.surface;
     v.window_stroke = egui::Stroke::new(1.0, p.border);

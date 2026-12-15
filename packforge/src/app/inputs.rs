@@ -130,6 +130,7 @@ impl App {
             }
         }
         // 输入变了，归档预览跟着失效
+        self.desk.directory_cache = None;
         self.files.preview = None;
         self.files.preview_rx = None;
     }
@@ -169,6 +170,7 @@ impl App {
         if i < dst.len() {
             let p = dst.remove(i);
             self.files.sizes.remove(&p);
+            self.desk.directory_cache = None;
             self.files.preview = None;
             self.files.preview_rx = None;
         }
@@ -189,6 +191,7 @@ impl App {
                 self.files.sizes.remove(p);
             }
         }
+        self.desk.directory_cache = None;
         self.files.preview = None;
         self.files.preview_rx = None;
     }
@@ -258,6 +261,7 @@ impl App {
                     match rx.try_recv() {
                         Ok(m) => {
                             count += 1;
+                            self.desk.directory_cache = None;
                             if data.absorb(m) {
                                 break;
                             }
@@ -290,6 +294,7 @@ impl App {
         let one = match (self.list().len(), self.list().first()) {
             (1, Some(p)) => p.clone(),
             _ => {
+                self.desk.directory_cache = None;
                 self.files.preview = None;
                 self.files.preview_rx = None;
                 return;
@@ -306,6 +311,7 @@ impl App {
         let path = one.clone();
         let password = (!self.pw.password.is_empty()).then(|| self.pw.password.clone());
         std::thread::spawn(move || preview::load_stream(path, password, tx));
+        self.desk.directory_cache = None;
         self.files.preview = Some((
             one,
             preview::Preview::List {

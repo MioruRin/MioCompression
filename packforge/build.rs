@@ -38,13 +38,15 @@ fn main() {
     // 必须把每个分隔符写成 `\\`。
     let icon_lit = icon.display().to_string().replace('\\', "\\\\");
 
+    let version = env!("CARGO_PKG_VERSION");
+    let numeric = version.replace('.', ",");
     let script = format!(
         "#pragma code_page(65001)\n\
          1 ICON \"{}\"\n\
          \n\
          1 VERSIONINFO\n\
-         FILEVERSION 0,3,3,0\n\
-         PRODUCTVERSION 0,3,3,0\n\
+         FILEVERSION {numeric},0\n\
+         PRODUCTVERSION {numeric},0\n\
          FILEOS 0x40004\n\
          FILETYPE 0x1\n\
          BEGIN\n\
@@ -54,8 +56,8 @@ fn main() {
          \x20   BEGIN\n\
          \x20     VALUE \"FileDescription\", \"MioCompression 压缩工坊\"\n\
          \x20     VALUE \"ProductName\", \"MioCompression\"\n\
-         \x20     VALUE \"FileVersion\", \"0.3.3.0\"\n\
-         \x20     VALUE \"ProductVersion\", \"0.3.3.0\"\n\
+         \x20     VALUE \"FileVersion\", \"{version}.0\"\n\
+         \x20     VALUE \"ProductVersion\", \"{version}.0\"\n\
          \x20     VALUE \"OriginalFilename\", \"MioCompression.exe\"\n\
          \x20   END\n\
          \x20 END\n\

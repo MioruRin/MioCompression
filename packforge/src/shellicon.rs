@@ -111,7 +111,8 @@ extern "system" {
 ///
 /// 结果按扩展名缓存：同一类型在一次会话里只问系统一次。
 pub fn icon_rgba(ext: &str) -> Option<(Vec<u8>, u32, u32)> {
-    static CACHE: Mutex<Vec<(String, Option<(Vec<u8>, u32, u32)>)>> = Mutex::new(Vec::new());
+    type IconData = (Vec<u8>, u32, u32);
+    static CACHE: Mutex<Vec<(String, Option<IconData>)>> = Mutex::new(Vec::new());
     let key = ext.to_ascii_lowercase();
     if let Ok(c) = CACHE.lock() {
         if let Some((_, v)) = c.iter().find(|(k, _)| *k == key) {
@@ -201,7 +202,7 @@ unsafe fn hicon_to_rgba(icon: Hicon) -> Option<(Vec<u8>, u32, u32)> {
     // 老图标没有 alpha 通道，透明信息只在 1bpp 掩码里：位=1 表示透明。
     // 不读掩码就只能整体补不透明，结果是资源管理器里的小图标变成一块黑方块。
     let mask = if ii.hbm_mask != 0 && dc != 0 {
-        let stride = ((w as usize + 31) / 32) * 4;
+        let stride = (w as usize).div_ceil(32) * 4;
         let mut mb = vec![0u8; stride * h as usize];
         let mut bi2: BitmapInfo = std::mem::zeroed();
         bi2.header.size = std::mem::size_of::<BitmapInfoHeader>() as u32;
@@ -236,8 +237,8 @@ unsafe fn hicon_to_rgba(icon: Hicon) -> Option<(Vec<u8>, u32, u32)> {
     // HICON 的像素是 BGRA。掩码（1bpp，位=1 表示透明）**只要存在就必须叠加**：
     // 系统图标常见「alpha 满 255 + 靠掩码抠形」，只看 alpha 会得到一块黑方块；
     // alpha 全 0 的老图标在没有掩码时只能整体补不透明。
-    let any_alpha = bits.chunks_exact(4).any(|px| px[3] != 0);
-    for (i, px) in bits.chunks_exact_mut(4).enumerate() {
+    let any_alpha = bits.as_chunks::<4>().0.iter().any(|px| px[3] != 0);
+    for (i, px) in bits.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         px.swap(0, 2);
         let masked = mask.as_ref().is_some_and(|(mb, stride)| {
             let (x, y) = (i % w as usize, i / w as usize);
@@ -307,8 +308,8 @@ unsafe fn hbitmap_inner(bmp: isize) -> Option<(Vec<u8>, u32, u32)> {
     if got == 0 {
         return None;
     }
-    let any_alpha = bits.chunks_exact(4).any(|px| px[3] != 0);
-    for px in bits.chunks_exact_mut(4) {
+    let any_alpha = bits.as_chunks::<4>().0.iter().any(|px| px[3] != 0);
+    for px in bits.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
         if !any_alpha {
             px[3] = 255;
@@ -342,7 +343,7 @@ mod tests {
         };
         assert!(w > 0 && h > 0);
         assert_eq!(rgba.len(), (w * h * 4) as usize);
-        let clear = rgba.chunks_exact(4).filter(|p| p[3] == 0).count();
+        let clear = rgba.as_chunks::<4>().0.iter().filter(|p| p[3] == 0).count();
         assert!(clear > 0, "图标没有任何透明像素：掩码没有参与 alpha");
     }
 }

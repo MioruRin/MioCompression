@@ -246,7 +246,14 @@ fn frame(app: &mut App, ctx: &egui::Context, p: &Pal) {
             if !app.task.run_is_verify {
 
                 if app.quick && !app.running() && app.taskwin.err.is_some() && ui.button("修改设置并重试").clicked(){app.taskwin.setup=true;app.taskwin.err=None;}
-                if !app.running(){ui.vertical_centered(|ui|{if ui.link(if app.desk.details{"收起文件详情"}else{"查看文件详情"}).clicked(){app.desk.details=!app.desk.details;}});}
+                if !app.running() {
+                    ui.vertical_centered(|ui| {
+                        let label = if app.desk.details { "收起文件详情" } else { "查看文件详情" };
+                        if ui.link(label).clicked() {
+                            app.desk.details = !app.desk.details;
+                        }
+                    });
+                }
                 ui.add_space(8.);
                 if app.running() || app.desk.details{list(app, ui, p);}
             }
@@ -821,16 +828,16 @@ fn list(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
                 ui.data_mut(|d| d.insert_temp(ui.id().with("task-rows-follow"), true));
             }
             let off = if running && follow { sp.max } else { sp.off };
-            // 行宽比视口窄 10：滚动条那条带子落在行外面，鼠标抓得到
+            let viewport = sp.content_rect();
             let mut child = ui.new_child(
                 egui::UiBuilder::new()
                     .max_rect(Rect::from_min_size(
                         Pos2::new(view.left(), view.top() - off),
-                        Vec2::new(view.width() - 10.0, content),
+                        Vec2::new(viewport.width(), content),
                     ))
                     .layout(egui::Layout::top_down(egui::Align::Min)),
             );
-            child.set_clip_rect(view);
+            child.set_clip_rect(viewport);
             // 筛完一行不剩（空表，或「只看失败」却没有失败行）
             if vis.is_empty() {
                 child.add_space(10.0);
@@ -918,9 +925,7 @@ fn row(ui: &mut egui::Ui, p: &Pal, r: &Row, t: f32) {
     }
 
     // 右：大小
-    let size = if r.size > 0 && !r.state.finished() {
-        widgets::human_bytes(r.size)
-    } else if r.size > 0 {
+    let size = if r.size > 0 {
         widgets::human_bytes(r.size)
     } else {
         String::new()

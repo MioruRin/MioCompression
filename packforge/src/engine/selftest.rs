@@ -32,7 +32,7 @@ fn make_sample(path: &Path, size: usize) -> std::io::Result<()> {
     let mut written = 0usize;
     let mut line = String::with_capacity(256);
     while written < size {
-        if (written / (1 << 20)) % 2 == 0 {
+        if (written / (1 << 20)).is_multiple_of(2) {
             line.clear();
             for _ in 0..20 {
                 line.push_str(words[(xorshift(&mut st) % words.len() as u64) as usize]);

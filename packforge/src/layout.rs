@@ -100,6 +100,15 @@ pub struct ScrollPos {
 }
 
 impl ScrollPos {
+    /// Keep both painting and hit testing outside the scrollbar drag strip.
+    pub fn content_rect(&self) -> Rect {
+        let mut rect = self.view;
+        if self.max > 0.5 {
+            rect.max.x = (self.bar_x - BAR_GRAB - 2.0).max(rect.left());
+        }
+        rect
+    }
+
     /// 换一个偏移（任务运行中要「始终跟到末尾」）
     pub fn at(mut self, off: f32) -> Self {
         self.off = off.clamp(0.0, self.max);
@@ -136,7 +145,7 @@ pub fn scroll_begin<I: std::hash::Hash>(
 pub fn scroll_end(ui: &mut Ui, sp: ScrollPos, pal: &Pal) {
     let off = scroll_wheel(ui, sp.view, sp.off, sp.max);
     ui.data_mut(|d| d.insert_temp(sp.key, off));
-    scroll_draw(ui, pal, sp.view, off, sp.max, sp.bar_x);
+    scroll_draw(ui, pal, &sp, off);
 }
 
 /// 滚轮：内容没超出就不吃，事件留给外层。
@@ -220,39 +229,39 @@ fn scroll_drag(ui: &mut Ui, view: Rect, off: f32, max: f32, key: egui::Id, bar_x
     (out, acted)
 }
 
-/// 画条：平时一根 3px 的淡滑块；鼠标移到右侧那条带上时，轨道显出来、滑块变亮。
-fn scroll_draw(ui: &Ui, pal: &Pal, view: Rect, off: f32, max: f32, bar_x: f32) {
-    if max <= 0.5 {
+fn scroll_draw(ui: &Ui, pal: &Pal, sp: &ScrollPos, off: f32) {
+    if sp.max <= 0.5 {
         return;
     }
-    let (thumb, _) = scroll_thumb(view, off, max, bar_x);
+    let (view, bar_x) = (sp.view, sp.bar_x);
+    let (thumb, _) = scroll_thumb(view, off, sp.max, bar_x);
     let strip = Rect::from_min_max(
         Pos2::new(bar_x - BAR_GRAB, view.top()),
         Pos2::new(bar_x + BAR_GRAB, view.bottom()),
     );
-    let hot = ui
-        .ctx()
-        .pointer_latest_pos()
-        .is_some_and(|q| strip.contains(q));
-    let p = ui.painter().with_clip_rect(view.intersect(ui.clip_rect()));
-    if hot {
-        let track = scroll_track(view);
-        p.rect_filled(
-            Rect::from_min_max(
-                Pos2::new(bar_x - 2.0, track.top()),
-                Pos2::new(bar_x + 2.0, track.bottom()),
-            ),
-            CornerRadius::same(theme::RADIUS),
-            theme::alpha(pal.text, 14),
-        );
-        p.rect_filled(
-            thumb.expand2(Vec2::new(0.5, 0.0)),
-            CornerRadius::same(theme::RADIUS),
-            theme::alpha(pal.text, 96),
-        );
+    let hot = ui.rect_contains_pointer(strip) || ui.ctx().is_being_dragged(sp.key.with("bar"));
+    let t = ui.ctx().animate_bool_responsive(sp.key.with("bar_hover"), hot);
+    let scroll = ui.spacing().scroll;
+    let width = egui::lerp(scroll.floating_width..=scroll.bar_width, t);
+    let idle = if ui.rect_contains_pointer(view) {
+        scroll.active_handle_opacity
     } else {
-        p.rect_filled(thumb, CornerRadius::same(theme::RADIUS), theme::alpha(pal.text, 46));
-    }
+        scroll.dormant_handle_opacity
+    };
+    let opacity = egui::lerp(idle..=scroll.interact_handle_opacity, t);
+    let p = ui.painter().with_clip_rect(view.intersect(ui.clip_rect()));
+    let track = scroll_track(view);
+    let radius = CornerRadius::same(3);
+    p.rect_filled(
+        Rect::from_center_size(Pos2::new(bar_x, track.center().y), Vec2::new(width, track.height())),
+        radius,
+        pal.text.gamma_multiply(scroll.interact_background_opacity * t),
+    );
+    p.rect_filled(
+        Rect::from_center_size(thumb.center(), Vec2::new(width, thumb.height())),
+        radius,
+        pal.text.gamma_multiply(opacity),
+    );
 }
 
 impl<'a, 'b> Sk<'a, 'b> {
@@ -372,11 +381,6 @@ impl<'a, 'b> Sk<'a, 'b> {
             .x
             / self.k
     }
-
-    /// 卡片内多行内容块的垂直居中：返回**首行中心**的 y（设计坐标）。
-    ///
-    /// 卡片高度与内容行数是两个独立常数，手写 y 一定会偏（曾经规则卡下方空出 48px）。
-    /// `line_h` 是一行的实际行高（不是字号），`gap` 是行间距。
 
     pub fn icon(&self, cx: f32, cy: f32, size: f32, ic: Ic, color: Color32, sw: f32, bg: Color32) {
         widgets::icon(
@@ -841,6 +845,7 @@ impl<'a, 'b> Sk<'a, 'b> {
         let content = n as f32 * row_h;
         let bar_x = scroll_bar_x(rect);
         let sp = scroll_begin(self.ui, rect, content, id, bar_x);
+        let rect = sp.content_rect();
         let off = sp.off;
 
         let first = (off / row_h).floor() as usize;

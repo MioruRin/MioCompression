@@ -226,7 +226,7 @@ pub fn compress_block(algo: Algo, level: i32, data: &[u8]) -> Result<Vec<u8>> {
         Algo::Brotli => {
             let mut out = Vec::new();
             let params = brotli::enc::BrotliEncoderParams {
-                quality: level.clamp(0, 11) as i32,
+                quality: level.clamp(0, 11),
                 lgwin: 24,
                 size_hint: data.len(),
                 ..Default::default()

@@ -454,7 +454,7 @@ unsafe extern "system" fn get_stream(
     s.prog.touch_row(row);
     s.pending.push((index, row));
     s.prog.set_phase(&format!("写入 {}", shorten(&it.name, 42)));
-    *out = Stream::new(file);
+    *out = Stream::into_raw_stream(file);
     S_OK
 }
 
@@ -864,7 +864,7 @@ mod tests {
 
         let out = dir.join("out.7z");
         let prog = Progress::new();
-        create_7z(&[root.clone()], &out, 5, 2, None, false, true, 16, &prog).unwrap();
+        create_7z(std::slice::from_ref(&root), &out, 5, 2, None, false, true, 16, &prog).unwrap();
         assert!(out.is_file());
 
         let items = crate::engine::native::list(&out).unwrap();
@@ -1030,7 +1030,7 @@ mod tests {
         fs::write(src.join("b.bin"), &data).unwrap();
 
         let solid = dir.join("solid.7z");
-        create_7z(&[src.clone()], &solid, 5, 2, None, false, true, 64, &Progress::new()).unwrap();
+        create_7z(std::slice::from_ref(&src), &solid, 5, 2, None, false, true, 64, &Progress::new()).unwrap();
         let plain = dir.join("plain.7z");
         create_7z(&[src], &plain, 5, 2, None, false, false, 64, &Progress::new()).unwrap();
 
@@ -1053,7 +1053,7 @@ mod tests {
         let big_path = dir.join("big.bin");
         fs::write(&big_path, &big).unwrap();
         let d1 = dir.join("d1.7z");
-        create_7z(&[big_path.clone()], &d1, 5, 2, None, false, true, 1, &Progress::new()).unwrap();
+        create_7z(std::slice::from_ref(&big_path), &d1, 5, 2, None, false, true, 1, &Progress::new()).unwrap();
         let d16 = dir.join("d16.7z");
         create_7z(&[big_path], &d16, 5, 2, None, false, true, 16, &Progress::new()).unwrap();
 

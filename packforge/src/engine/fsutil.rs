@@ -80,12 +80,9 @@ impl TempFile {
 
     /// 在目标文件旁边建一个临时文件路径：与目标同卷，改名不会跨盘。
     pub fn beside(dst: &Path) -> Self {
-        let name = dst
-            .file_name()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "out".into());
-        let mut p = dst.to_path_buf();
-        p.set_file_name(format!(".{name}.{}.part", std::process::id()));
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let p = dst.with_file_name(format!(".mio-{}-{}-{seq}.part", std::process::id(), unique_suffix()));
         Self { path: p, keep: false }
     }
 
@@ -95,12 +92,9 @@ impl TempFile {
 
     /// 把临时文件改名到最终位置（覆盖已有文件），返回落盘字节数。
     pub fn commit(mut self, dst: &Path) -> std::io::Result<u64> {
-        let size = fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
-        if fs::rename(&self.path, dst).is_err() {
-            // 目标是只读文件时改名会被拒：先挪走旧的再试一次
-            let _ = fs::remove_file(dst);
-            fs::rename(&self.path, dst)?;
-        }
+        let size = fs::metadata(&self.path)?.len();
+        // Never unlink the previous version when replacement fails.
+        fs::rename(&self.path, dst)?;
         self.keep = true;
         Ok(size)
     }
@@ -209,15 +203,57 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(par) = path.parent() {
         fs::create_dir_all(par)?;
     }
-    let tmp = path.with_extension("tmp");
-    {
-        let mut f = File::create(&tmp)?;
-        f.write_all(bytes)?;
-        f.flush()?;
-    }
-    if fs::rename(&tmp, path).is_err() {
-        let _ = fs::remove_file(path);
-        fs::rename(&tmp, path)?;
-    }
+    let tmp = TempFile::beside(path);
+    let mut f = File::create_new(tmp.path())?;
+    f.write_all(bytes)?;
+    f.flush()?;
+    drop(f);
+    tmp.commit(path)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod replacement_tests {
+    use super::*;
+
+    #[test]
+    fn failed_commit_keeps_original_and_sibling_files() {
+        let dst = TempFile::new("replace");
+        fs::write(dst.path(), b"old").unwrap();
+        let missing = TempFile::beside(dst.path());
+        let other = TempFile::beside(dst.path());
+        assert_ne!(missing.path(), other.path());
+        assert!(missing.commit(dst.path()).is_err());
+        assert_eq!(fs::read(dst.path()).unwrap(), b"old");
+        write_atomic(dst.path(), b"new").unwrap();
+        assert_eq!(fs::read(dst.path()).unwrap(), b"new");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_destination_survives_failed_replacement() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dst = TempFile::new("locked");
+        fs::write(dst.path(), b"old").unwrap();
+        let lock = File::options().read(true).share_mode(0).open(dst.path()).unwrap();
+        let tmp = TempFile::beside(dst.path());
+        let staged = tmp.path().to_owned();
+        fs::write(&staged, b"new").unwrap();
+        assert!(tmp.commit(dst.path()).is_err());
+        drop(lock);
+        assert_eq!(fs::read(dst.path()).unwrap(), b"old");
+        assert!(!staged.exists());
+    }
+
+    #[test]
+    fn directory_is_never_replaced_by_a_file() {
+        let dir = TempFile::new("dir");
+        fs::create_dir(dir.path()).unwrap();
+        let child = dir.path().join("keep");
+        fs::write(&child, b"keep").unwrap();
+        assert!(write_atomic(dir.path(), b"bad").is_err());
+        assert_eq!(fs::read(&child).unwrap(), b"keep");
+        fs::remove_file(child).unwrap();
+        fs::remove_dir(dir.path()).unwrap();
+    }
 }

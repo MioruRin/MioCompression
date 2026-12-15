@@ -567,7 +567,7 @@ mod tests {
             st ^= st >> 7;
             st ^= st << 17;
             // 一半伪随机（不可压缩）、一半重复（高度可压缩），两种 stored / deflate 路径都要走到
-            *b = if i / CHUNK % 2 == 0 { (st >> (i % 8 * 8)) as u8 } else { b"abc"[(i % 3) as usize] };
+            *b = if (i / CHUNK).is_multiple_of(2) { (st >> (i % 8 * 8)) as u8 } else { b"abc"[i % 3] };
         }
         let mut out = Vec::new();
         deflate_parallel(&pool, &data, 6, &Progress::new(), |_, part| {

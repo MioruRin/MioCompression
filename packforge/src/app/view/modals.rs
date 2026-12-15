@@ -16,28 +16,20 @@ pub(super) fn modal<R>(
 ) -> R {
     let screen = ctx.screen_rect();
     let dt = t0.map(|t| t.elapsed().as_secs_f32()).unwrap_or(1.0);
-    let a = (dt / 0.16).clamp(0.0, 1.0);
+    let t = if widgets::noanim() { 1.0 } else { (dt / 0.16).clamp(0.0, 1.0) };
+    let a = t * t * (3.0 - 2.0 * t);
     // 淡入是时间驱动的，得自己催帧，不然一帧之后就停在半透明上
     if a < 1.0 {
         ctx.request_repaint_after(std::time::Duration::from_millis(16));
     }
-    let lift = (1.0 - a) * 10.0;
+    let lift = (1.0 - a) * 5.0;
 
     let mut ui = overlay_ui(ctx, id, screen);
     ui.set_opacity(a);
     // 遮罩吞掉点击：底下的页面不该被误触
     let _veil = ui.allocate_rect(screen, Sense::click());
-    let painter = ui.painter().clone();
-    painter.rect_filled(screen, CornerRadius::ZERO, Color32::from_black_alpha(150));
-
     let card = Rect::from_center_size(screen.center() + Vec2::new(0.0, lift), size);
-    painter.rect_filled(card, CornerRadius::same(theme::RADIUS), p.card);
-    painter.rect_stroke(
-        card,
-        CornerRadius::same(theme::RADIUS),
-        Stroke::new(1.0, p.border),
-        egui::StrokeKind::Inside,
-    );
+    widgets::paint_dialog(&ui, p, card);
 
     let inner = card.shrink(20.0);
     let out = {

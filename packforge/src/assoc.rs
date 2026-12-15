@@ -14,7 +14,7 @@
 //! 设置 →「默认应用」的列表里。
 //!
 //! 4. **默认打开方式**（`FileExts\.ext\UserChoice`）—— 系统给这个键挂了校验哈希，
-//! 由用户在集成面板里明确勾选或「全部设为默认」时才写（算法见 `userchoice.rs`）。
+//!    由用户在集成面板里明确勾选或「全部设为默认」时才写（算法见 `userchoice.rs`）。
 
 use std::path::PathBuf;
 
@@ -299,7 +299,7 @@ fn remove_targets(classes: &RegKey, cu: &RegKey, ts: &[Target]) -> Result<()> {
             }
         }
         // `.ext` 的默认 ProgID 若是我们写的，一并清掉
-        if let Ok(k) = classes.open_subkey_with_flags(&format!(".{}", t.ext), KEY_READ | KEY_WRITE) {
+        if let Ok(k) = classes.open_subkey_with_flags(format!(".{}", t.ext), KEY_READ | KEY_WRITE) {
             let mine = k.get_value::<String, _>("").map(|v| v == pid).unwrap_or(false);
             if mine {
                 let _ = k.delete_value("");
@@ -310,7 +310,7 @@ fn remove_targets(classes: &RegKey, cu: &RegKey, ts: &[Target]) -> Result<()> {
                 "Software\\MioCompression\\Capabilities\\FileAssociations",
                 KEY_READ | KEY_WRITE,
             ) {
-                let _ = fa.delete_value(&format!(".{}", t.ext));
+                let _ = fa.delete_value(format!(".{}", t.ext));
             }
         }
         clear_default(&t.ext);
@@ -398,7 +398,7 @@ pub fn register_sel(sel: &[bool], paint_icons: bool) -> Result<usize> {
     appicon.set_value("", &app_icon().display().to_string())?;
     let (sup, _) = app.create_subkey("SupportedTypes")?;
     for t in ts.iter().filter(|t| !t.volume) {
-        sup.set_value(&format!(".{}", t.ext), &"")?;
+        sup.set_value(format!(".{}", t.ext), &"")?;
     }
 
     // 设置 → 默认应用 里的条目
@@ -409,7 +409,7 @@ pub fn register_sel(sel: &[bool], paint_icons: bool) -> Result<usize> {
     caps.set_value("ApplicationIcon", &app_icon().display().to_string())?;
     let (fa, _) = caps.create_subkey("FileAssociations")?;
     for t in ts.iter().filter(|t| !t.volume) {
-        fa.set_value(&format!(".{}", t.ext), &progid(&t.ext))?;
+        fa.set_value(format!(".{}", t.ext), &progid(&t.ext))?;
     }
     let (ra, _) = cu.create_subkey("Software\\RegisteredApplications")?;
     ra.set_value("MioCompression", &caps_path)?;
@@ -485,26 +485,6 @@ pub fn volume_exts(ext: &str) -> Vec<String> {
         "zip" => (1..=99u32).map(|i| format!("z{i:02}")).collect(),
         "7z" => (1..=99u32).map(|i| format!("{i:03}")).collect(),
         _ => Vec::new(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 卷号扩展名必须与引擎认的分卷命名一字不差：写成 `.01` 会让 `.z01` 注册不上
-    #[test]
-    fn volume_exts_match_engine_naming() {
-        let z = volume_exts("zip");
-        assert_eq!((z.len(), z[0].as_str(), z[98].as_str()), (99, "z01", "z99"));
-        let s = volume_exts("7z");
-        assert_eq!((s.len(), s[0].as_str(), s[98].as_str()), (99, "001", "099"));
-        assert!(volume_exts("rar").is_empty());
-        // 面板上的勾选框是按主格式给的，卷号跟在主格式后面
-        let ts = targets(&vec![true; KINDS.len()]);
-        assert!(ts.iter().any(|t| t.ext == "z01" && t.volume && t.icon == "zip"));
-        assert!(ts.iter().any(|t| t.ext == "002" && t.volume && t.icon == "7z"));
-        assert!(ts.iter().all(|t| t.ext != "01"));
     }
 }
 
@@ -599,5 +579,25 @@ pub fn open_default_apps() {
             std::ptr::null(),
             1, // SW_SHOWNORMAL
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 卷号扩展名必须与引擎认的分卷命名一字不差：写成 `.01` 会让 `.z01` 注册不上
+    #[test]
+    fn volume_exts_match_engine_naming() {
+        let z = volume_exts("zip");
+        assert_eq!((z.len(), z[0].as_str(), z[98].as_str()), (99, "z01", "z99"));
+        let s = volume_exts("7z");
+        assert_eq!((s.len(), s[0].as_str(), s[98].as_str()), (99, "001", "099"));
+        assert!(volume_exts("rar").is_empty());
+        // 面板上的勾选框是按主格式给的，卷号跟在主格式后面
+        let ts = targets(&vec![true; KINDS.len()]);
+        assert!(ts.iter().any(|t| t.ext == "z01" && t.volume && t.icon == "zip"));
+        assert!(ts.iter().any(|t| t.ext == "002" && t.volume && t.icon == "7z"));
+        assert!(ts.iter().all(|t| t.ext != "01"));
     }
 }

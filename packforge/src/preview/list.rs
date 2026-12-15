@@ -95,28 +95,35 @@ impl<'a> Emit<'a> {
 }
 
 pub fn zip_stream(path: &Path, tx: &Sender<LoadMsg>) {
-    let f = match std::fs::File::open(path) {
-        Ok(f) => f,
-        Err(e) => {
-            let _ = tx.send(LoadMsg::Failed(format!("打不开：{e}")));
-            return;
-        }
-    };
-    let mut ar = match zip::ZipArchive::new(f) {
-        Ok(a) => a,
-        Err(e) => {
-            let _ = tx.send(LoadMsg::Failed(format!("不是有效的 ZIP：{e}")));
-            return;
-        }
-    };
     let mut out = Emit::new(tx);
+    match visit_zip(path, None, |item| {
+        out.add(item);
+        out.alive()
+    }) {
+        Ok(()) => out.finish(),
+        Err(e) => { let _ = tx.send(LoadMsg::Failed(format!("读取 ZIP 失败：{e}"))); }
+    }
+}
+
+/// Search only the central directory, opening local headers for matching files.
+pub(super) fn visit_zip(
+    path: &Path,
+    query: Option<&str>,
+    mut visit: impl FnMut(Item) -> bool,
+) -> zip::result::ZipResult<()> {
+    let file = std::io::BufReader::new(std::fs::File::open(path)?);
+    let mut ar = zip::ZipArchive::new(file)?;
     for i in 0..ar.len() {
-        if !out.alive() {
-            return;
+        if let Some(q) = query {
+            let name = ar.name_for_index(i).unwrap_or_default();
+            let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
+            if !base.to_lowercase().contains(q) {
+                continue;
+            }
         }
         let Ok(e) = ar.by_index_raw(i) else { continue };
         let is_dir = e.is_dir();
-        out.add(Item {
+        let item = Item {
             index: i,
             name: norm(e.name()),
             is_dir,
@@ -132,9 +139,10 @@ pub fn zip_stream(path: &Path, tx: &Sender<LoadMsg>) {
                     d.second() as i64,
                 )
             }),
-        });
+        };
+        if !visit(item) { break; }
     }
-    out.finish();
+    Ok(())
 }
 
 pub fn rar_stream(path: &Path, tx: &Sender<LoadMsg>) {
@@ -418,7 +426,7 @@ pub fn zip_dir(path: &Path, dir: &str, offset: usize, tx: &Sender<DirMsg>) {
             return;
         }
     };
-    let mut ar = match zip::ZipArchive::new(f) {
+    let mut ar = match zip::ZipArchive::new(std::io::BufReader::new(f)) {
         Ok(a) => a,
         Err(e) => {
             let _ = tx.send(DirMsg::Failed(format!("不是有效的 ZIP：{e}")));
@@ -508,10 +516,10 @@ mod tests {
     use super::*;
 
     /// 超过一批的归档必须分多条 `Items` 送达，最后给准确的 Done。
-    /// 5000 的硬截断就是在这里被拿掉的。
+    /// 摘要只保留 CAP 项，但 CLI 和搜索必须能读到末尾。
     #[test]
     fn zip_stream_batches_and_totals() {
-        let n = BATCH + 500;
+        let n = CAP + 500;
         let path = std::env::temp_dir().join(format!(
             "mio-pv-stream-{}.zip",
             std::process::id()
@@ -551,7 +559,16 @@ mod tests {
             }
         }
         assert!(batches >= 2, "只收到 {batches} 批，流式分批没生效");
-        assert_eq!(items, n);
+        assert_eq!(items, CAP);
+        let mut count = 0;
+        visit_zip(&path, None, |_| { count += 1; true }).unwrap();
+        assert_eq!(count, n);
+        let mut matches = Vec::new();
+        visit_zip(&path, Some(&format!("f{}.bin",n-1)), |item| {
+            matches.push(item.index);
+            true
+        }).unwrap();
+        assert_eq!(matches, [n-1]);
         assert_eq!(files, n);
         assert!(done, "没有收到 Done");
         let _ = std::fs::remove_file(path);

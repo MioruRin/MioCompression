@@ -224,7 +224,7 @@ pub(super) unsafe fn open_with(
         .unwrap_or("")
         .to_ascii_lowercase();
     let mut order: Vec<&'static Handler> = formats().iter().collect();
-    order.sort_by_key(|h| u8::from(!h.ext.iter().any(|e| *e == ext)));
+    order.sort_by_key(|h| u8::from(!h.ext.contains(&ext)));
 
     let mut last = String::from("没有可用的处理器");
     for h in order {
@@ -235,7 +235,7 @@ pub(super) unsafe fn open_with(
                     .context(format!("打开失败：{}", path.display())))
             }
         };
-        let stream = StreamGuard(Stream::new(file));
+        let stream = StreamGuard(Stream::into_raw_stream(file));
         let mut obj: *mut c_void = std::ptr::null_mut();
         let hr = (api.create_object)(&h.clsid, &IID_IINARCHIVE, &mut obj);
         if hr != S_OK || obj.is_null() {

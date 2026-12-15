@@ -53,3 +53,9 @@ jobs:
 
       - name: 编译检查
         run: cargo check --locked
+
+      - name: Test COM lifetime
+        run: cargo test --locked
+
+      - name: Check COM interfaces
+        run: cargo clippy --locked --all-targets -- -D warnings

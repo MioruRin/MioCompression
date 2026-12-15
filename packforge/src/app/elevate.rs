@@ -11,7 +11,7 @@ impl App {
         Self::check_output(&self.resolve_out())
     }
     fn check_output(out:&std::path::Path)->bool{
-        if std::fs::create_dir_all(&out).is_err() {
+        if std::fs::create_dir_all(out).is_err() {
             return true;
         }
         let probe = out.join(format!(".mio-uac-{}.tmp", std::process::id()));

@@ -21,9 +21,6 @@ pub enum RowState {
 }
 
 impl RowState {
-    pub fn finished(self) -> bool {
-        matches!(self, Self::Done | Self::Skipped | Self::Failed)
-    }
     pub fn code(self) -> u8 {
         match self {
             Self::Queued => 0,

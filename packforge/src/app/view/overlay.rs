@@ -22,7 +22,7 @@ pub(super) fn toast(ctx: &egui::Context, p: &Pal, msg: &str, err: bool, t0: Inst
     let font = theme::ui(13.0);
     // 按窗口宽度限宽并换行：RAR 密码错误那种带长文件名的消息，
     // 原先按整串算宽度会撑出窗口，居中后左边被裁、文字还断开。
-    let max_w = (screen.width() - 32.0).min(560.0).max(120.0);
+    let max_w = (screen.width() - 32.0).clamp(120.0, 560.0);
     let text_w = max_w - 52.0;
     // 成功绿、失败红，统一实心底 + 白字。
     // galley 必须直接用 fg 排版：已排好版的 galley 再传 tint 给 painter.galley 不生效，

@@ -191,10 +191,10 @@ fn decode_units(hex: &str) -> Option<String> {
     let hex = hex.trim();
     let units: Vec<u16> = hex
         .as_bytes()
-        .chunks_exact(4)
+        .as_chunks::<4>().0.iter()
         .map(|c| u16::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok())
         .collect::<Option<_>>()?;
-    if units.is_empty() || hex.len() % 4 != 0 {
+    if units.is_empty() || !hex.len().is_multiple_of(4) {
         return None;
     }
     String::from_utf16(&units).ok()

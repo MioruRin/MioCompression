@@ -2,7 +2,7 @@
 
 [项目首页](README.md) · [配置与命令行](docs/CONFIG.md) · [变更记录](CHANGELOG.md)
 
-本指南对应 **MioCompression 0.3.3**。仓库有两个独立的 Rust 工程。`packforge` 生成桌面程序，`menu` 生成 Windows 11 资源管理器菜单 DLL。修改界面通常只需构建前者，验证安装和系统集成时需要两者。
+本指南对应 **MioCompression 0.3.4**。仓库有两个独立的 Rust 工程。`packforge` 生成桌面程序，`menu` 生成 Windows 11 资源管理器菜单 DLL。修改界面通常只需构建前者，验证安装和系统集成时需要两者。
 
 ## 在 Windows 上构建
 
@@ -168,7 +168,7 @@ Get-FileHash .\dist\MioCompression-Setup.exe, .\dist\MioCompression-Portable.zip
 2. 运行 [CI](.github/workflows/ci.yml) 对应的主程序编译检查、单元测试及菜单编译检查。另跑 `cargo clippy --locked --all-targets` 查看提示。
 3. 将便携包解到新的空目录，确认 `7z.dll`、`licenses`、`menu` 和 `res` 完整。运行 `.\MioCompression.exe --selftest | Out-Host` 与 `.\MioCompression.exe --jobtest | Out-Host` 并核对退出码。
 4. 在测试账户验证安装、升级、右键菜单、卸载和关联恢复。测试普通文件、长路径、加密归档、分卷及取消后的输出。
-5. 更新文档与截图。发布标签指向测试过的提交，附安装版、便携版和 `SHA256.txt`。上传后再比对哈希与最新版本入口。
+5. 更新文档与截图。发布标签指向测试过的提交，附安装版、便携版和 `SHA256SUMS.txt`。上传后再比对哈希与最新版本入口。
 
 ## 第三方组件
 

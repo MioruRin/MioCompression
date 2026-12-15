@@ -261,7 +261,7 @@ impl Report {
             "F{SEP}{}{SEP}{}{SEP}{}{}\n",
             fin.fail.as_ref().map(|f| f.code()).unwrap_or("0"),
             fin.dest.to_string_lossy(),
-            fin.fail.as_ref().map(|f| detail_of(f)).unwrap_or_default(),
+            fin.fail.as_ref().map(detail_of).unwrap_or_default(),
             tops
         );
         if let Some(p) = prog {

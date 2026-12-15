@@ -69,13 +69,12 @@ pub fn winzip_split_zip(path: &Path) -> Option<PathBuf> {
             return None;
         }
         ("zipx", "zx01")
-    } else if let Some(rest) = ext.strip_prefix('z') {
+    } else {
+        let rest = ext.strip_prefix('z')?;
         if !numbered(rest) {
             return None;
         }
         ("zip", "z01")
-    } else {
-        return None;
     };
     let last = if ext == last_ext {
         path.to_path_buf()
@@ -743,19 +742,20 @@ fn unpack_tar(
             ) {
                 ConflictAct::Skip => continue,
                 ConflictAct::Cancel => return Err(bail_cancel()),
-                ConflictAct::Overwrite => {
-                    // 同名的是个目录时先清掉，否则 unpack 会失败
-                    if out.is_dir() {
-                        let _ = fs::remove_dir_all(&out);
-                    }
-                }
+                ConflictAct::Overwrite => anyhow::ensure!(!out.is_dir(), "同名目录已保留：{}", out.display()),
             }
         }
         ensure_parent(&out)?;
         let size = ent.header().size().unwrap_or(0);
         let id = prog.push_row(rel.to_string_lossy().to_string(), size);
         prog.touch_row(id);
-        match ent.unpack(&out) {
+        let tmp = TempFile::beside(&out);
+        match ent.unpack(tmp.path()).and_then(|_| {
+            if prog.cancelled() {
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            tmp.commit(&out)
+        }) {
             Ok(_) => {
                 prog.add_done(size);
                 prog.set_row(id, RowState::Done, "");
@@ -795,6 +795,7 @@ fn unzip<R: Read + Seek>(
     // 比拿「压缩包自身字节数」当分母准得多。
     // 同一趟顺带检查加密：有加密条目而没给密码，**一个字节都不写**就报错，
     // 否则前一半文件解出来后才失败，重跑时全是同名冲突。
+    let mut buffer = vec![0; 1 << 20];
     let mut plain = 0u64;
     let mut any_encrypted = false;
     for i in 0..ar.len() {
@@ -858,27 +859,13 @@ fn unzip<R: Read + Seek>(
                     continue;
                 }
                 ConflictAct::Cancel => return Err(bail_cancel()),
-                ConflictAct::Overwrite => {
-                    if out.is_dir() {
-                        let _ = fs::remove_dir_all(&out);
-                    }
-                }
+                ConflictAct::Overwrite => anyhow::ensure!(!out.is_dir(), "同名目录已保留：{}", out.display()),
             }
         }
         ensure_parent(&out)?;
-        let mut w = match File::create(&out) {
-            Ok(w) => BufWriter::with_capacity(1 << 20, w),
-            Err(e) => {
-                prog.set_row(id, RowState::Failed, &format!("无法创建文件：{e}"));
-                return Err(anyhow::anyhow!(e))
-                    .with_context(|| format!("创建失败：{}", out.display()));
-            }
-        };
-        let n = match copy_prog(&mut f, &mut w, prog) {
+        let n = match write_entry(&mut f, &out, size, prog, &mut buffer) {
             Ok(n) => n,
             Err(e) => {
-                drop(w);
-                let _ = fs::remove_file(&out);
                 if prog.cancelled() {
                     prog.set_row(id, RowState::Failed, "已取消");
                     return Err(bail_cancel());
@@ -897,14 +884,29 @@ fn unzip<R: Read + Seek>(
 }
 
 /// 带进度与取消的流拷贝（写入端含 flush）
-fn copy_prog<R: Read, W: Write>(r: &mut R, w: &mut W, prog: &Progress) -> std::io::Result<u64> {
-    let mut buf = vec![0u8; 1 << 20];
+pub(super) fn write_entry(
+    r: &mut dyn Read, dst: &Path, expected: u64, prog: &Progress, buffer: &mut [u8],
+) -> std::io::Result<u64> {
+    let tmp = TempFile::beside(dst);
+    let mut file = File::create_new(tmp.path())?;
+    let n = copy_prog(r, &mut file, prog, buffer)?;
+    drop(file);
+    if n != expected {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "解压文件大小不符"));
+    }
+    if prog.cancelled() {
+        return Err(std::io::ErrorKind::Interrupted.into());
+    }
+    tmp.commit(dst)
+}
+
+fn copy_prog<R: Read + ?Sized, W: Write>(r: &mut R, w: &mut W, prog: &Progress, buf: &mut [u8]) -> std::io::Result<u64> {
     let mut n = 0u64;
     loop {
         if prog.cancelled() {
             return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled"));
         }
-        let k = r.read(&mut buf)?;
+        let k = r.read(buf)?;
         if k == 0 {
             break;
         }
@@ -955,6 +957,7 @@ pub fn extract_entries(
     let mut out = Outcome::default();
 
     // 同名处理：和整包解压一样，先问一次（或沿用「剩余同样处理」的决定）
+    let mut buffer = vec![0; 1 << 20];
     let place = |name: &str, size: u64| -> Result<Option<(PathBuf, u64)>> {
         let Some(rel) = safe_rel(name) else {
             return Ok(None);
@@ -974,11 +977,7 @@ pub fn extract_entries(
                     return Ok(None);
                 }
                 ConflictAct::Cancel => return Err(bail_cancel()),
-                ConflictAct::Overwrite => {
-                    if dst.is_dir() {
-                        let _ = fs::remove_dir_all(&dst);
-                    }
-                }
+                ConflictAct::Overwrite => anyhow::ensure!(!dst.is_dir(), "同名目录已保留：{}", dst.display()),
             }
         }
         Ok(Some((dst, size)))
@@ -1021,9 +1020,7 @@ pub fn extract_entries(
                 let Some((dst, _)) = place(&name, size)? else { continue };
                 let id = prog.push_row(name.clone(), size);
                 prog.touch_row(id);
-                let mut w = BufWriter::with_capacity(1 << 20, File::create(&dst)?);
-                let n = copy_prog(&mut e, &mut w, prog)?;
-                drop(w);
+                let n = write_entry(&mut e, &dst, size, prog, &mut buffer)?;
                 prog.set_row(id, RowState::Done, "");
                 out.files += 1;
                 out.bytes += n;
@@ -1039,7 +1036,8 @@ pub fn extract_entries(
                 }
             }
             let mut err: Option<anyhow::Error> = None;
-            rd.for_each_entries(|entry, r| {
+            let decoded = rd.for_each_entries(|entry, r| {
+                if err.is_some() { return Ok(false); }
                 let name = entry.name.replace('\\', "/");
                 if entry.is_directory() || !want.contains(&name) {
                     return Ok(true);
@@ -1053,38 +1051,18 @@ pub fn extract_entries(
                         return Ok(false);
                     }
                 };
-                let mut w = match File::create(&dst) {
-                    Ok(f) => f,
-                    Err(e) => {
-                        err = Some(anyhow::anyhow!(e).context(format!("创建失败：{}", dst.display())));
-                        return Ok(false);
-                    }
-                };
-                let mut buf = vec![0u8; 1 << 16];
-                loop {
-                    match r.read(&mut buf) {
-                        Ok(0) => break,
-                        Ok(k) => {
-                            if let Err(e) = w.write_all(&buf[..k]) {
-                                err = Some(anyhow::anyhow!(e));
-                                return Ok(false);
-                            }
-                            prog.add_done(k as u64);
-                        }
-                        Err(e) => {
-                            err = Some(anyhow::anyhow!(e));
-                            return Ok(false);
-                        }
-                    }
+                if let Err(e) = write_entry(r, &dst, size, prog, &mut buffer) {
+                    err = Some(anyhow::Error::new(e).context(format!("写入失败：{}", dst.display())));
+                    return Ok(false);
                 }
                 out.files += 1;
                 out.bytes += size;
                 Ok(true)
-            })
-            .map_err(|e| anyhow::anyhow!("解出 7z 失败：{e}"))?;
+            });
             if let Some(e) = err {
                 return Err(e);
             }
+            decoded.map_err(|e| anyhow::anyhow!("解出 7z 失败：{e}"))?;
         }
         Container::Rar => {
             if super::rar::is_multipart(path) && super::native::available() {
@@ -1113,17 +1091,18 @@ pub fn extract_entries(
                     continue;
                 }
                 let size = h.unpacked_size;
-                let (data, next) = entry
-                    .read()
+                let Some((dst, _)) = place(&name, size)? else {
+                    cursor = entry.skip()?;
+                    continue;
+                };
+                let tmp = TempFile::beside(&dst);
+                cursor = entry.extract_to(tmp.path())
                     .map_err(|e| anyhow::anyhow!("解出 RAR 失败：{e}"))?;
-                cursor = next;
-                let Some((dst, _)) = place(&name, size)? else { continue };
-                let mut w = BufWriter::with_capacity(1 << 20, File::create(&dst)?);
-                w.write_all(&data)?;
-                w.flush()?;
-                prog.add_done(data.len() as u64);
+                check(prog)?;
+                tmp.commit(&dst)?;
+                prog.add_done(size);
                 out.files += 1;
-                out.bytes += data.len() as u64;
+                out.bytes += size;
             }
         }
         Container::Native => {
@@ -1214,9 +1193,10 @@ pub fn extract(
             Some(algo) => {
                 let f = File::open(path)?;
                 let mut dec = wrap_decoder(algo, BufReader::with_capacity(1 << 20, f))?;
-                let tmp = TempFile::new("stream");
+                fs::create_dir_all(out_dir)?;
+                let tmp = TempFile::beside(&out_dir.join("stream"));
                 let mut w = BufWriter::with_capacity(1 << 20, File::create(tmp.path())?);
-                let res = copy_prog(&mut dec, &mut w, prog);
+                let res = copy_prog(&mut dec, &mut w, prog, &mut vec![0; 1 << 20]);
                 let flushed = res.and_then(|n| w.flush().map(|()| n));
                 drop(w);
                 let n = match flushed {
@@ -1401,7 +1381,7 @@ pub fn split_volumes(
     // `first` 的目录与名字（含 `.7z`），去掉 `.001` 后作为其余卷的前缀
     let s = first.to_string_lossy();
     let base = s.strip_suffix(".001").unwrap_or(&s).to_string();
-    let count = ((size + volume_bytes - 1) / volume_bytes).max(1);
+    let count = size.div_ceil(volume_bytes).max(1);
     prog.set_total_floor(prog.done() + size);
     prog.set_phase(&format!("切分 {count} 卷…"));
 
@@ -1609,11 +1589,11 @@ pub fn split_zip_volumes(
     if use64 {
         total += Z64_TAIL;
     }
-    let mut n_segments = (total + volume_bytes - 1) / volume_bytes;
+    let mut n_segments = total.div_ceil(volume_bytes);
     if n_segments > 0x1_0000 && !use64 {
         use64 = true;
         total += Z64_TAIL;
-        n_segments = (total + volume_bytes - 1) / volume_bytes;
+        n_segments = total.div_ceil(volume_bytes);
     }
     // 单卷时没必要加标记/改写磁盘号：直接就是普通 ZIP
     if n_segments == 1 {
@@ -1894,854 +1874,4 @@ fn add_zip_file<W: Write + Seek>(
 }
 
 #[cfg(test)]
-mod entry_tests {
-    use super::*;
-
-    /// 只解选中的条目时必须保留包内目录：两个 `03.jpg` 不能落到同一处。
-    #[test]
-    fn extract_selected_keeps_structure() {
-        let root = std::env::temp_dir().join(format!("mio-entry-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("out")).unwrap();
-        let zip_path = root.join("t.zip");
-        {
-            let mut zw = zip::ZipWriter::new(File::create(&zip_path).unwrap());
-            let opt = zip::write::SimpleFileOptions::default();
-            for (name, data) in [
-                ("a/03.jpg", b"AAA".as_slice()),
-                ("b/03.jpg", b"BBB".as_slice()),
-                ("skip.txt", b"CCC".as_slice()),
-            ] {
-                zw.start_file(name, opt).unwrap();
-                zw.write_all(data).unwrap();
-            }
-            zw.finish().unwrap();
-        }
-
-        let prog = Progress::new();
-        let conflicts = Conflicts::with_policy(ConflictAct::Skip);
-        let names = vec!["a/03.jpg".to_string(), "b/03.jpg".to_string()];
-        let out = extract_entries(
-            &zip_path,
-            &root.join("out"),
-            &names,
-            None,
-            &prog,
-            &conflicts,
-        )
-        .unwrap();
-
-        assert_eq!(out.files, 2);
-        assert_eq!(fs::read(root.join("out/a/03.jpg")).unwrap(), b"AAA");
-        assert_eq!(fs::read(root.join("out/b/03.jpg")).unwrap(), b"BBB");
-        assert!(!root.join("out/skip.txt").exists());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    /// 组合场景：加密 + 固实 + 分卷 + 头加密一次全开，验证解锁、解压和错误密码。
-    #[test]
-    fn extracts_encrypted_solid_split_7z_combination() {
-        if !crate::engine::native::available() {
-            eprintln!("跳过：没找到 7z.dll");
-            return;
-        }
-        let root = std::env::temp_dir().join(format!("mio-combo-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-
-        let mut x: u32 = 0x51ED_2701;
-        let mut data = |n: usize| -> Vec<u8> {
-            (0..n)
-                .map(|_| {
-                    x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    (x >> 24) as u8
-                })
-                .collect()
-        };
-        let a = root.join("a.bin");
-        let b = root.join("b.bin");
-        let da = data(700_000);
-        let db = data(700_000);
-        fs::write(&a, &da).unwrap();
-        fs::write(&b, &db).unwrap();
-
-        let single = root.join("combo.7z");
-        crate::engine::native::create_7z(
-            &[a, b],
-            &single,
-            5,
-            2,
-            Some("combo-pw"),
-            true,
-            true,
-            16,
-            &Progress::new(),
-        )
-        .unwrap();
-        let first = root.join("combo.7z.001");
-        split_volumes(&single, &first, 512 * 1024, &Progress::new()).unwrap();
-        assert!(root.join("combo.7z.002").is_file(), "没有切出第二卷");
-
-        // 头加密：不带密码连目录都看不到
-        match crate::preview::load(&first) {
-            crate::preview::Preview::Locked { wrong } => assert!(!wrong, "还没输密码就标成密码错误"),
-            _ => panic!("头加密分卷应锁定"),
-        }
-
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
-        let conflicts = Conflicts::with_policy(ConflictAct::Skip);
-        let mut top = PathBuf::new();
-
-        // 没有密码：直接拒绝
-        assert!(
-            extract(
-                &pool,
-                &first,
-                &root.join("no-pw"),
-                &Progress::new(),
-                None,
-                &conflicts,
-                &mut top,
-            )
-            .is_err(),
-            "没有密码却解压成功"
-        );
-
-        // 密码错误：同样拒绝，不能产出文件
-        assert!(
-            extract(
-                &pool,
-                &first,
-                &root.join("bad-pw"),
-                &Progress::new(),
-                Some("wrong-pw"),
-                &conflicts,
-                &mut top,
-            )
-            .is_err(),
-            "错误密码却解压成功"
-        );
-
-        // 正确密码：从 .001 解出两个文件，内容逐字节一致
-        let out = root.join("out");
-        fs::create_dir_all(&out).unwrap();
-        let mut top = PathBuf::new();
-        let res = extract(
-            &pool,
-            &first,
-            &out,
-            &Progress::new(),
-            Some("combo-pw"),
-            &conflicts,
-            &mut top,
-        )
-        .unwrap();
-        assert_eq!(res.files, 2);
-        fn find(dir: &Path, name: &str) -> Option<PathBuf> {
-            for e in fs::read_dir(dir).ok()?.flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    if let Some(f) = find(&p, name) {
-                        return Some(f);
-                    }
-                } else if p.file_name().map(|n| n == name).unwrap_or(false) {
-                    return Some(p);
-                }
-            }
-            None
-        }
-        assert_eq!(fs::read(find(&out, "a.bin").expect("没解出 a.bin")).unwrap(), da);
-        assert_eq!(fs::read(find(&out, "b.bin").expect("没解出 b.bin")).unwrap(), db);
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    /// `.7z.001` 分卷：先合并再走普通解压，内容和单文件一致；预览也能列目录。
-    #[test]
-    fn extracts_split_7z_from_first_volume() {
-        if !crate::engine::native::available() {
-            eprintln!("跳过：没找到 7z.dll");
-            return;
-        }
-        let root = std::env::temp_dir().join(format!("mio-vol-extract-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        let src = root.join("payload.bin");
-        let data = vec![5u8; 200_000];
-        fs::write(&src, &data).unwrap();
-
-        let single = root.join("vol.7z");
-        crate::engine::native::create_7z(
-            &[src],
-            &single,
-            0,
-            2,
-            None,
-            false,
-            true,
-            16,
-            &Progress::new(),
-        )
-        .unwrap();
-        let first = root.join("vol.7z.001");
-        split_volumes(&single, &first, 64 * 1024, &Progress::new()).unwrap();
-        assert!(root.join("vol.7z.002").is_file(), "没有切出第二卷");
-
-        // 预览：分卷也应能列出条目
-        match crate::preview::load(&first) {
-            crate::preview::Preview::List { files, .. } => assert!(files >= 1),
-            crate::preview::Preview::Failed(e) => panic!("预览分卷失败：{e}"),
-            crate::preview::Preview::Locked { .. } => panic!("分卷预览不该要求密码"),
-            crate::preview::Preview::Info { .. } => panic!("预览分卷没有目录"),
-        }
-
-        let out = root.join("out");
-        fs::create_dir_all(&out).unwrap();
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
-        let conflicts = Conflicts::with_policy(ConflictAct::Skip);
-        let mut top = PathBuf::new();
-        let res = extract(
-            &pool,
-            &first,
-            &out,
-            &Progress::new(),
-            None,
-            &conflicts,
-            &mut top,
-        )
-        .unwrap();
-        assert!(res.files >= 1);
-
-        fn find(dir: &Path) -> Option<PathBuf> {
-            for e in fs::read_dir(dir).ok()?.flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    if let Some(f) = find(&p) {
-                        return Some(f);
-                    }
-                } else if p.file_name().map(|n| n == "payload.bin").unwrap_or(false) {
-                    return Some(p);
-                }
-            }
-            None
-        }
-        let got = find(&out).expect("解压后没找到 payload.bin");
-        assert_eq!(fs::read(got).unwrap(), data);
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    /// 头加密包：无密码解压失败，带正确密码能完整展开。
-    #[test]
-    fn extracts_header_encrypted_7z_with_password() {
-        if !crate::engine::native::available() {
-            eprintln!("跳过：没找到 7z.dll");
-            return;
-        }
-        let root = std::env::temp_dir().join(format!("mio-hp-extract-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        let src = root.join("secret.bin");
-        let data = vec![3u8; 100_000];
-        fs::write(&src, &data).unwrap();
-        let arc = root.join("hp.7z");
-        crate::engine::native::create_7z(
-            &[src],
-            &arc,
-            0,
-            2,
-            Some("hp-pw"),
-            true,
-            true,
-            16,
-            &Progress::new(),
-        )
-        .unwrap();
-
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
-        let conflicts = Conflicts::with_policy(ConflictAct::Skip);
-        let mut top = PathBuf::new();
-
-        let out_no = root.join("out-no-pw");
-        fs::create_dir_all(&out_no).unwrap();
-        assert!(
-            extract(
-                &pool,
-                &arc,
-                &out_no,
-                &Progress::new(),
-                None,
-                &conflicts,
-                &mut top,
-            )
-            .is_err(),
-            "头加密包不带密码不该解开"
-        );
-
-        let out = root.join("out");
-        fs::create_dir_all(&out).unwrap();
-        let res = extract(
-            &pool,
-            &arc,
-            &out,
-            &Progress::new(),
-            Some("hp-pw"),
-            &conflicts,
-            &mut top,
-        )
-        .unwrap();
-        assert!(res.files >= 1);
-        fn find(dir: &Path) -> Option<PathBuf> {
-            for e in fs::read_dir(dir).ok()?.flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    if let Some(f) = find(&p) {
-                        return Some(f);
-                    }
-                } else if p.file_name().map(|n| n == "secret.bin").unwrap_or(false) {
-                    return Some(p);
-                }
-            }
-            None
-        }
-        let got = find(&out).expect("解压后没找到 secret.bin");
-        assert_eq!(fs::read(got).unwrap(), data);
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    /// 魔数：ISO / CAB / LZH 都该落到原生引擎分支。
-    #[test]
-    fn sniff_recognizes_native_containers() {
-        let root = std::env::temp_dir().join(format!("mio-sniff-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-
-        let cab = root.join("a.cab");
-        fs::write(&cab, b"MSCF\0\0\0\0").unwrap();
-        assert!(matches!(sniff(&cab).unwrap().container, Container::Native));
-
-        // ISO9660 的卷描述符在第 16 个扇区（0x8000），标识在 0x8001
-        let iso = root.join("a.iso");
-        let mut buf = vec![0u8; 0x8006];
-        buf[0x8001..0x8006].copy_from_slice(b"CD001");
-        fs::write(&iso, &buf).unwrap();
-        assert!(matches!(sniff(&iso).unwrap().container, Container::Native));
-
-        // LHA 头：大小、校验和之后是 5 字节方法名
-        let lzh = root.join("a.lzh");
-        let mut buf = vec![0u8; 32];
-        buf[2..7].copy_from_slice(b"-lh5-");
-        fs::write(&lzh, &buf).unwrap();
-        assert!(matches!(sniff(&lzh).unwrap().container, Container::Native));
-
-        for (name, magic) in [
-            ("a.cpio", b"070701".as_slice()),
-            ("a.rpm", [0xED, 0xAB, 0xEE, 0xDB].as_slice()),
-            ("a.wim", b"MSWIM\0\0\0".as_slice()),
-        ] {
-            let p = root.join(name);
-            let mut buf = magic.to_vec();
-            buf.resize(64, 0);
-            fs::write(&p, &buf).unwrap();
-            assert!(
-                matches!(sniff(&p).unwrap().container, Container::Native),
-                "{name} 应识别为原生归档"
-            );
-        }
-
-        // DEB：ar 全局头 + 第一个成员 debian-binary
-        let deb = root.join("a.deb");
-        let mut buf = b"!<arch>\n".to_vec();
-        buf.resize(8 + 16, b' ');
-        buf[8..22].copy_from_slice(b"debian-binary/");
-        fs::write(&deb, &buf).unwrap();
-        assert!(matches!(sniff(&deb).unwrap().container, Container::Native));
-
-        // 带 `PK\0\0` 跨卷前缀的 ZIP：只认 `PK\3\4` 会漏掉，双击就进了压缩页
-        let span = root.join("a.zip");
-        let mut buf = b"PK\x30\x30PK\x03\x04".to_vec();
-        buf.resize(64, 0);
-        fs::write(&span, &buf).unwrap();
-        assert!(matches!(sniff(&span).unwrap().container, Container::Native));
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    /// 合成最小 DEB（ar + debian-binary + control.tar + data.tar），
-    /// 跑通识别、目录预览和整包解压，补上真实安装包之外的可重复样本。
-    #[test]
-    fn extracts_synthetic_deb_end_to_end() {
-        if !crate::engine::native::available() {
-            eprintln!("跳过：没找到 7z.dll");
-            return;
-        }
-        let root = std::env::temp_dir().join(format!("mio-deb-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-
-        fn tar_bytes(name: &str, data: &[u8]) -> Vec<u8> {
-            let mut out = Vec::new();
-            {
-                let mut b = tar::Builder::new(&mut out);
-                let mut h = tar::Header::new_gnu();
-                h.set_path(name).unwrap();
-                h.set_size(data.len() as u64);
-                h.set_mode(0o644);
-                h.set_mtime(0);
-                h.set_cksum();
-                b.append(&h, data).unwrap();
-                b.finish().unwrap();
-            }
-            out
-        }
-        fn ar_add(out: &mut Vec<u8>, name: &str, data: &[u8]) {
-            let hdr = format!(
-                "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
-                name,
-                "0",
-                "0",
-                "0",
-                "100644",
-                data.len()
-            );
-            assert_eq!(hdr.len(), 60, "ar 头必须是 60 字节");
-            out.extend_from_slice(hdr.as_bytes());
-            out.extend_from_slice(data);
-            if data.len() % 2 == 1 {
-                out.push(b'\n');
-            }
-        }
-
-        let control = tar_bytes("./control", b"Package: demo\nVersion: 1.0\nArchitecture: all\n");
-        let data_tar = tar_bytes("./usr/share/demo/hello.txt", b"hello deb");
-        let mut deb_bytes = b"!<arch>\n".to_vec();
-        ar_add(&mut deb_bytes, "debian-binary", b"2.0\n");
-        ar_add(&mut deb_bytes, "control.tar", &control);
-        ar_add(&mut deb_bytes, "data.tar", &data_tar);
-        let deb = root.join("demo.deb");
-        fs::write(&deb, &deb_bytes).unwrap();
-
-        match crate::preview::load(&deb) {
-            crate::preview::Preview::List { items, .. } => {
-                assert!(items.iter().any(|i| i.name.ends_with("control.tar")));
-                assert!(items.iter().any(|i| i.name.ends_with("data.tar")));
-            }
-            _ => panic!("DEB 目录读取失败"),
-        }
-
-        let out = root.join("out");
-        fs::create_dir_all(&out).unwrap();
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
-        let conflicts = Conflicts::with_policy(ConflictAct::Skip);
-        let mut top = PathBuf::new();
-        let res = extract(
-            &pool,
-            &deb,
-            &out,
-            &Progress::new(),
-            None,
-            &conflicts,
-            &mut top,
-        )
-        .unwrap();
-        assert_eq!(res.files, 2, "DEB 应解出 control.tar 与 data.tar");
-        fn find(dir: &Path, name: &str) -> Option<PathBuf> {
-            for e in fs::read_dir(dir).ok()?.flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    if let Some(f) = find(&p, name) {
-                        return Some(f);
-                    }
-                } else if p.file_name().map(|n| n == name).unwrap_or(false) {
-                    return Some(p);
-                }
-            }
-            None
-        }
-        assert_eq!(fs::read(find(&out, "control.tar").unwrap()).unwrap(), control);
-        assert_eq!(fs::read(find(&out, "data.tar").unwrap()).unwrap(), data_tar);
-        let _ = fs::remove_dir_all(&root);
-    }
-    #[test]
-    fn volume_join_reuses_cached_merge() {
-        let root = std::env::temp_dir().join(format!("mio-vol-cache-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        let first = root.join("vol.7z.001");
-        fs::write(&first, b"AAA").unwrap();
-        fs::write(root.join("vol.7z.002"), b"BBB").unwrap();
-
-        let j1 = join_volumes(&first, None).unwrap().unwrap();
-        let p1 = j1.path().to_path_buf();
-        assert_eq!(fs::read(&p1).unwrap(), b"AAABBB");
-        drop(j1);
-
-        // 第二次命中缓存：路径不变，文件还在
-        let j2 = join_volumes(&first, None).unwrap().unwrap();
-        assert_eq!(p1, j2.path());
-        drop(j2);
-
-        // 改动第二卷：大小变了，必须重拼
-        fs::write(root.join("vol.7z.002"), b"CCCC").unwrap();
-        let j3 = join_volumes(&first, None).unwrap().unwrap();
-        assert_ne!(p1, j3.path());
-        assert_eq!(fs::read(j3.path()).unwrap(), b"AAACCCC");
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    /// 选中解压：CAB 里只取 a.txt，b.txt 不能跟着出来。
-    #[test]
-    fn extracts_selected_cab_entries() {
-        if !crate::engine::native::available() {
-            eprintln!("跳过：没找到 7z.dll");
-            return;
-        }
-        let makecab = Path::new("C:\\Windows\\System32\\makecab.exe");
-        if !makecab.is_file() {
-            eprintln!("跳过：系统没有 makecab.exe");
-            return;
-        }
-        let root = std::env::temp_dir().join(format!("mio-cab-sel-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        fs::write(root.join("a.txt"), b"AAA").unwrap();
-        fs::write(root.join("b.txt"), b"BBB").unwrap();
-        fs::write(
-            root.join("files.ddf"),
-            ".Set CabinetNameTemplate=out.cab\n\
-             .Set DiskDirectoryTemplate=.\n\
-             .Set CompressionType=MSZIP\n\
-             a.txt\nb.txt\n",
-        )
-        .unwrap();
-        let ok = std::process::Command::new(makecab)
-            .current_dir(&root)
-            .args(["/F", "files.ddf"])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if !ok {
-            let _ = fs::remove_dir_all(&root);
-            eprintln!("跳过：makecab 造双文件样本失败");
-            return;
-        }
-        let cab = root.join("out.cab");
-        let out = root.join("out");
-        fs::create_dir_all(&out).unwrap();
-        let conflicts = Conflicts::with_policy(ConflictAct::Skip);
-        let res = extract_entries(
-            &cab,
-            &out,
-            &["a.txt".to_string()],
-            None,
-            &Progress::new(),
-            &conflicts,
-        )
-        .unwrap();
-        assert_eq!(res.files, 1);
-        assert_eq!(fs::read(out.join("a.txt")).unwrap(), b"AAA");
-        assert!(!out.join("b.txt").exists(), "没选中的 b.txt 不该被解出");
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    /// 整包解压：CAB 用系统自带 makecab 造样本。
-    #[test]
-    fn extracts_cab_with_native_engine() {
-        if !crate::engine::native::available() {
-            eprintln!("跳过：没找到 7z.dll");
-            return;
-        }
-        let makecab = Path::new("C:\\Windows\\System32\\makecab.exe");
-        if !makecab.is_file() {
-            eprintln!("跳过：系统没有 makecab.exe");
-            return;
-        }
-        let root = std::env::temp_dir().join(format!("mio-cab-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        let body = b"hello from cab\n".repeat(100);
-        fs::write(root.join("hello.txt"), &body).unwrap();
-        let ok = std::process::Command::new(makecab)
-            .current_dir(&root)
-            .args(["hello.txt", "out.cab"])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if !ok {
-            let _ = fs::remove_dir_all(&root);
-            eprintln!("跳过：makecab 造样本失败");
-            return;
-        }
-        let cab = root.join("out.cab");
-        assert!(matches!(sniff(&cab).unwrap().container, Container::Native));
-        // 预览列目录和整包解压共用同一张条目表
-        let items = crate::engine::native::list(&cab).unwrap();
-        assert!(
-            items.iter().any(|e| e.path.eq_ignore_ascii_case("hello.txt")),
-            "CAB 条目里没有 hello.txt：{items:?}"
-        );
-
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
-        let conflicts = Conflicts::with_policy(ConflictAct::Skip);
-        let out = root.join("out");
-        fs::create_dir_all(&out).unwrap();
-        let mut top = PathBuf::new();
-        let res = extract(
-            &pool,
-            &cab,
-            &out,
-            &Progress::new(),
-            None,
-            &conflicts,
-            &mut top,
-        )
-        .unwrap();
-        assert!(res.files >= 1, "CAB 没有解出文件");
-        fn find(dir: &Path) -> Option<PathBuf> {
-            for e in fs::read_dir(dir).ok()?.flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    if let Some(f) = find(&p) {
-                        return Some(f);
-                    }
-                } else if p.file_name().map(|n| n == "hello.txt").unwrap_or(false) {
-                    return Some(p);
-                }
-            }
-            None
-        }
-        let got = find(&out).expect("解压后没找到 hello.txt");
-        assert_eq!(fs::read(got).unwrap(), body);
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    /// WinZip 分卷命名：`.z01…zip` 与 `.zx01…zipx` 都要认，普通 ZIP 不能误判。
-    #[test]
-    fn winzip_split_zip_detects_volume_names() {
-        let root = std::env::temp_dir().join(format!("mio-zsplit-name-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-
-        let z01 = root.join("pack.z01");
-        let z02 = root.join("pack.z02");
-        let zip = root.join("pack.zip");
-        let plain = root.join("plain.zip");
-        for p in [&z01, &z02, &zip, &plain] {
-            fs::write(p, b"x").unwrap();
-        }
-        assert_eq!(winzip_split_zip(&z01), Some(zip.clone()));
-        assert_eq!(winzip_split_zip(&zip), Some(zip.clone()));
-        // 中间卷也指向最后一卷：用户在资源管理器里随手点中任意一卷都能开
-        assert_eq!(winzip_split_zip(&z02), Some(zip));
-        // 只有普通 ZIP 时不能当成分卷
-        assert_eq!(winzip_split_zip(&plain), None);
-
-        let zx = root.join("pack.zipx");
-        let zx01 = root.join("pack.zx01");
-        fs::write(&zx, b"x").unwrap();
-        fs::write(&zx01, b"x").unwrap();
-        assert_eq!(winzip_split_zip(&zx01), Some(zx));
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    /// ZIP 分卷往返：先写单文件再切成 WinZip `.z01…zip`，
-    /// 拼回去必须与单文件逐字节一致，且 7z.dll 从首卷/末卷都能列出并解出。
-    #[test]
-    fn creates_and_extracts_winzip_split_zip() {
-        if !crate::engine::native::available() {
-            eprintln!("跳过：没找到 7z.dll");
-            return;
-        }
-        let root = std::env::temp_dir().join(format!("mio-zsplit-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-
-        let mut x: u32 = 0x51ED_2701;
-        let data: Vec<u8> = (0..200_000)
-            .map(|_| {
-                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                (x >> 24) as u8
-            })
-            .collect();
-        fs::write(root.join("blob.bin"), &data).unwrap();
-
-        // 用 zip crate 直接造单文件，专门隔离切分与读取两条路径
-        let single = root.join("onefile.zip");
-        {
-            let mut zw = zip::ZipWriter::new(File::create(&single).unwrap());
-            let opt = zip::write::SimpleFileOptions::default();
-            zw.start_file("blob.bin", opt).unwrap();
-            zw.write_all(&data).unwrap();
-            zw.finish().unwrap();
-        }
-
-        let last = root.join("split.zip");
-        split_zip_volumes(&single, &last, 64 * 1024, &Progress::new()).unwrap();
-        let z01 = root.join("split.z01");
-        assert!(z01.is_file(), "没有切出首卷 split.z01");
-        assert_eq!(
-            fs::metadata(&z01).unwrap().len(),
-            64 * 1024,
-            "除最后一卷外，每卷应恰好等于分卷大小"
-        );
-        // WinZip 分卷在首卷最前面放 4 字节标记，缺了它 WinZip / WinRAR 不认
-        assert_eq!(fs::read(&z01).unwrap()[..4], [0x50, 0x4B, 0x07, 0x08]);
-
-        // 卷名连续，且除末卷外体积一致
-        let mut i = 1;
-        while root.join(format!("split.z{i:02}")).is_file() {
-            assert_eq!(
-                fs::metadata(root.join(format!("split.z{i:02}"))).unwrap().len(),
-                64 * 1024
-            );
-            i += 1;
-        }
-        assert!(i > 1, "只切出一卷，测试样本不够大");
-
-        // 界面上整组卷要算一个归档：从任意一卷进来都是同一个主卷、同一个名字、
-        // 同一个卷数（解压清单只该剩一行）
-        for p in [&z01, &last] {
-            let v = volume_set(p).expect("分卷没被认成一组");
-            assert_eq!(v.main, last, "{} 没归到主卷", p.display());
-            assert_eq!(v.parts.len(), i as usize, "{} 的卷数不对", p.display());
-            assert_eq!(v.label(), "split.zip");
-            assert_eq!(v.kind(), format!("ZIP · 分卷 {i} 卷"));
-        }
-
-        // 首卷与末卷都要能列目录（7z.dll 自己按卷回调索要其余卷）
-        for p in [&z01, &last] {
-            match crate::preview::load(p) {
-                crate::preview::Preview::List { items, .. } => assert!(
-                    items.iter().any(|e| e.name.ends_with("blob.bin")),
-                    "{} 的目录里没有 blob.bin",
-                    p.display()
-                ),
-                crate::preview::Preview::Failed(e) => panic!("预览分卷 ZIP 失败：{e}"),
-                _ => panic!("分卷 ZIP 预览没有目录：{}", p.display()),
-            }
-        }
-
-        // 从首卷整包解压，内容必须与原文件一致
-        let out = root.join("out");
-        fs::create_dir_all(&out).unwrap();
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
-        let conflicts = Conflicts::with_policy(ConflictAct::Skip);
-        let mut top = PathBuf::new();
-        let res = extract(
-            &pool,
-            &z01,
-            &out,
-            &Progress::new(),
-            None,
-            &conflicts,
-            &mut top,
-        )
-        .unwrap();
-        assert!(res.files >= 1);
-        fn find(dir: &Path) -> Option<PathBuf> {
-            for e in fs::read_dir(dir).ok()?.flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    if let Some(f) = find(&p) {
-                        return Some(f);
-                    }
-                } else if p.file_name().map(|n| n == "blob.bin").unwrap_or(false) {
-                    return Some(p);
-                }
-            }
-            None
-        }
-        let got = find(&out).expect("分卷 ZIP 解压后没找到 blob.bin");
-        assert_eq!(fs::read(got).unwrap(), data);
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    /// 分卷 RAR：unrar 高层不支持跨卷，必须从任意一卷都能列目录并完整解出。
-    /// 造样本依赖 WinRAR，未安装时跳过（与 makecab 的 CAB 用例同一口径）。
-    #[test]
-    fn extracts_split_rar_from_any_volume() {
-        if !crate::engine::native::available() {
-            eprintln!("跳过：没找到 7z.dll");
-            return;
-        }
-        let Some(rar) = [
-            "C:\\Program Files\\WinRAR\\rar.exe",
-            "C:\\Program Files (x86)\\WinRAR\\rar.exe",
-        ]
-        .iter()
-        .map(Path::new)
-        .find(|p| p.is_file())
-        else {
-            eprintln!("跳过：没装 WinRAR");
-            return;
-        };
-        let root = std::env::temp_dir().join(format!("mio-rsplit-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-
-        let mut x: u32 = 0x9E37_79B9;
-        let data: Vec<u8> = (0..200_000)
-            .map(|_| {
-                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                (x >> 24) as u8
-            })
-            .collect();
-        fs::write(root.join("blob.bin"), &data).unwrap();
-        let ok = std::process::Command::new(rar)
-            .current_dir(&root)
-            .args(["a", "-v64k", "-m0", "-ep", "split.rar", "blob.bin"])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if !ok || !root.join("split.part1.rar").is_file() {
-            let _ = fs::remove_dir_all(&root);
-            eprintln!("跳过：WinRAR 造分卷样本失败");
-            return;
-        }
-
-        // 中间卷列目录：unrar 一旦触碰跨卷就会失败，这里必须走原生引擎
-        let mid = root.join("split.part2.rar");
-        assert!(mid.is_file(), "没有切出 split.part2.rar");
-        match crate::preview::load(&mid) {
-            crate::preview::Preview::List { items, .. } => assert!(
-                items.iter().any(|e| e.name.ends_with("blob.bin")),
-                "分卷 RAR 目录里没有 blob.bin"
-            ),
-            crate::preview::Preview::Failed(e) => panic!("预览分卷 RAR 失败：{e}"),
-            _ => panic!("分卷 RAR 预览没有目录"),
-        }
-
-        // 从中间卷整包解压，内容必须完整
-        let out = root.join("out");
-        fs::create_dir_all(&out).unwrap();
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
-        let conflicts = Conflicts::with_policy(ConflictAct::Skip);
-        let mut top = PathBuf::new();
-        let res = extract(
-            &pool,
-            &mid,
-            &out,
-            &Progress::new(),
-            None,
-            &conflicts,
-            &mut top,
-        )
-        .unwrap();
-        assert!(res.files >= 1);
-        fn find(dir: &Path) -> Option<PathBuf> {
-            for e in fs::read_dir(dir).ok()?.flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    if let Some(f) = find(&p) {
-                        return Some(f);
-                    }
-                } else if p.file_name().map(|n| n == "blob.bin").unwrap_or(false) {
-                    return Some(p);
-                }
-            }
-            None
-        }
-        let got = find(&out).expect("分卷 RAR 解压后没找到 blob.bin");
-        assert_eq!(fs::read(got).unwrap(), data);
-        let _ = fs::remove_dir_all(&root);
-    }
-}
+mod entry_tests;

@@ -19,7 +19,7 @@ use super::Entry;
 use crate::engine::archive::{layout_of, target_for, top_dir};
 use crate::engine::conflicts::{ConflictAct, ConflictReq, Conflicts};
 use crate::engine::error::Fail;
-use crate::engine::fsutil::{ensure_parent, exists_any, long_path, safe_rel, shorten};
+use crate::engine::fsutil::{ensure_parent, exists_any, long_path, safe_rel, shorten, TempFile};
 use crate::engine::progress::{Progress, RowState};
 use crate::engine::Outcome;
 
@@ -40,6 +40,7 @@ struct Sink<'a> {
     prog: &'a Progress,
     conflicts: &'a Conflicts,
     row: Option<(u64, PathBuf, u64)>,
+    pending: Option<TempFile>,
     files: usize,
     bytes: u64,
     last: u64,
@@ -494,6 +495,7 @@ pub fn test_archive(src: &Path, password: Option<&str>, prog: &Progress) -> Resu
             prog,
             conflicts: &conflicts,
             row: None,
+            pending: None,
             files: 0,
             bytes: 0,
             last: 0,
@@ -568,6 +570,7 @@ unsafe fn run_extract(
         prog,
         conflicts,
         row: None,
+        pending: None,
         files: 0,
         bytes: 0,
         last: 0,
@@ -780,7 +783,8 @@ unsafe extern "system" fn get_stream(
         s.failed = Some(-2);
         return S_OK;
     }
-    let file = match File::create(&dest) {
+    let tmp = TempFile::beside(&dest);
+    let file = match File::create_new(tmp.path()) {
         Ok(f) => f,
         Err(_) => {
             s.failed = Some(-2);
@@ -789,6 +793,7 @@ unsafe extern "system" fn get_stream(
     };
     s.prog
         .set_phase(&format!("展开 {}", shorten(&rel.to_string_lossy(), 42)));
+    s.pending = Some(tmp);
     let st = Box::new(OutStream {
         vtbl: &OUT_VTBL,
         refs: 1,
@@ -803,6 +808,17 @@ unsafe extern "system" fn get_stream(
 unsafe extern "system" fn set_operation_result(this: *mut c_void, result: i32) -> Hresult {
     let s = sink(this);
     if let Some((row, dest, size)) = s.row.take() {
+        let pending = s.pending.take();
+        let result = if result != 0 || s.test {
+            result
+        } else if s.prog.cancelled() {
+            s.aborted = true;
+            return E_ABORT;
+        } else if pending.is_some_and(|tmp| tmp.commit(&dest).is_ok()) {
+            0
+        } else {
+            -2
+        };
         if result == 0 {
             s.files += 1;
             s.bytes += size;
@@ -810,10 +826,6 @@ unsafe extern "system" fn set_operation_result(this: *mut c_void, result: i32) -
                 s.prog.set_row(row, RowState::Done, "");
             }
         } else {
-            // 失败时清掉半截文件，避免留下损坏产物；测试模式没有产物可删
-            if !s.test {
-                let _ = fs::remove_file(&dest);
-            }
             s.failed = Some(result);
             if row != u64::MAX {
                 s.prog.set_row(row, RowState::Failed, "解出失败");
@@ -961,7 +973,7 @@ unsafe extern "system" fn volume_stream(
     };
     match File::open(&path) {
         Ok(f) => {
-            *out = Stream::new(f);
+            *out = Stream::into_raw_stream(f);
             S_OK
         }
         Err(_) => S_FALSE,

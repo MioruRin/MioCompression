@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
-    let p = sk.pal.clone();
+    let p = *sk.pal;
     sk.head("密码库", "仅在勾选记住密码后保存。密码库仅做混淆，共用电脑请勿保存敏感密码。");
 
     let bw = sk.btn_w("添加密码", true, Btn::Primary);

@@ -246,6 +246,17 @@ pub fn load_stream(path: PathBuf, password: Option<String>, tx: Sender<LoadMsg>)
     }
 }
 
+/// Return false for non-ZIP formats so the caller can use the normal reader.
+pub fn visit_zip_if_supported(path: &Path, query: Option<&str>, visit: impl FnMut(Item) -> bool) -> bool {
+    let Ok(joined) = archive::join_volumes(path, None) else { return false };
+    let path = joined.as_ref().map(|j| j.path()).unwrap_or(path);
+    if !matches!(archive::sniff(path), Ok(d) if matches!(d.container, Container::Zip)) {
+        return false;
+    }
+    list::visit_zip(path, query, visit).is_ok()
+}
+
+
 /// 按目录分页读取的一条结果。
 pub enum DirMsg {
     Page {

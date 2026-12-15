@@ -12,7 +12,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::fs::{self, File};
-use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -67,29 +66,6 @@ fn cancel_err() -> sevenz_rust2::Error {
     )
 }
 
-/// 流式把一个条目写盘。取消时清掉半截文件再返回错误。
-fn write_out(r: &mut dyn Read, out: &Path, prog: &Progress) -> std::io::Result<u64> {
-    let mut w = BufWriter::with_capacity(1 << 20, File::create(out)?);
-    let mut buf = vec![0u8; 1 << 20];
-    let mut n = 0u64;
-    loop {
-        if prog.cancelled() {
-            drop(w);
-            let _ = fs::remove_file(out);
-            return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled"));
-        }
-        let k = r.read(&mut buf)?;
-        if k == 0 {
-            break;
-        }
-        w.write_all(&buf[..k])?;
-        n += k as u64;
-        prog.add_done(k as u64);
-    }
-    w.flush()?;
-    Ok(n)
-}
-
 /// 解压 7z 到 out_dir，返回写入的文件数与字节数。
 ///
 /// `password` 为空表示无密码；带密码的归档若未提供或密码错误，返回类型化的密码错误。
@@ -129,13 +105,14 @@ pub fn extract(
     prog.set_phase("展开 7z…");
 
     let mut reader = sevenz_rust2::ArchiveReader::from_archive(arc, File::open(path)?, pw);
-    reader.set_thread_count(super::sys::recommended_threads().max(1).min(64) as u32);
+    reader.set_thread_count(super::sys::recommended_threads().clamp(1, 64) as u32);
 
     let cancelled = Cell::new(false);
     let last = RefCell::new(PathBuf::new());
     let mut files = 0usize;
     let mut bytes = 0u64;
 
+    let mut buffer = vec![0; 1 << 20];
     let r = reader.for_each_entries_with_decision(|entry, r| -> SzResult<EntryDecision> {
         let name = entry.name.replace('\\', "/");
         // 绝对路径 / 含 `..` 的条目：读完后丢弃，防止写到目标目录之外
@@ -176,9 +153,8 @@ pub fn extract(
                     return Err(cancel_err());
                 }
                 ConflictAct::Overwrite => {
-                    // 同名的是个目录时先清掉，否则创建文件会失败
                     if out.is_dir() {
-                        let _ = fs::remove_dir_all(&out);
+                        return Err(std::io::Error::other("同名目录已保留").into());
                     }
                 }
             }
@@ -186,7 +162,7 @@ pub fn extract(
         ensure_parent(&out)?;
         prog.set_phase(&format!("展开 {}…", shorten(&rel.to_string_lossy(), 42)));
 
-        match write_out(r, &out, prog) {
+        match super::archive::write_entry(r, &out, size, prog, &mut buffer) {
             Ok(n) => {
                 bytes += n;
                 files += 1;
@@ -213,7 +189,7 @@ pub fn extract(
         }
     });
     if cancelled.get() {
-        // write_out 已在取消时删掉半截文件；读条目前就取消的没有文件要清
+        // write_entry 已在取消时删掉半截文件；读条目前就取消的没有文件要清
         return Err(bail_cancel());
     }
     res?;

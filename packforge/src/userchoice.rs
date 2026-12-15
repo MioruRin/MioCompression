@@ -39,7 +39,7 @@ fn md5(data: &[u8]) -> [u8; 16] {
     msg.extend_from_slice(&bitlen.to_le_bytes());
 
     let mut h: [u32; 4] = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476];
-    for chunk in msg.chunks_exact(64) {
+    for chunk in msg.as_chunks::<64>().0 {
         let mut m = [0u32; 16];
         for (i, w) in m.iter_mut().enumerate() {
             *w = u32::from_le_bytes([

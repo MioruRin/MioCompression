@@ -75,7 +75,7 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
     if let Some(v)=env("MIO_PALETTE"){app.ui.prefs.pink=v=="pink";}
     // MIO_THEME=light|dark：强制主题
     if let Some(v) = env("MIO_THEME") {
-        app.ui.dark = v.to_ascii_lowercase() != "light";
+        app.ui.dark = !v.eq_ignore_ascii_case("light");
     }
     // MIO_NAV=1 收起、MIO_NAV=0 强制展开
     match env("MIO_NAV").as_deref() {
@@ -141,7 +141,8 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
         app.add_inputs(paths);
         if app.ui.page==Page::Extract && app.list().len()==1 && env_os("MIO_PREVIEW_WAIT"){
             let src=app.list()[0].clone();
-            app.files.preview=Some((src.clone(),crate::preview::load(&src)));
+            app.desk.directory_cache = None;
+            app.files.preview =Some((src.clone(),crate::preview::load(&src)));
         }
         // 快捷模式的默认位置 = 来源所在目录；上面加输入发生在建 App 之后，这里补算
         if app.quick && app.taskwin.qout.trim().is_empty() {
@@ -226,99 +227,96 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
     }
     // 视觉检查用：伪造一次任务，把独立任务窗口的各种状态摆出来看
     // MIO_TASK=run 进行中 / =fail 失败 / =done 完成
-    match env("MIO_TASK").as_deref() {
-        Some(state @ ("run" | "fail" | "done" | "verify")) => {
-            let pr = engine::Progress::new();
-            pr.set_total(48_000_000_000);
-            pr.add_done(31_400_000_000);
-            pr.set_files(37, 62);
-            pr.set_phase("并行编码 6180 块 · 16 线程");
-            let sample = [
-                ("textures/pbr/rock_01.png", 8_400_000u64, 0u8),
-                ("textures/pbr/rock_02.png", 7_900_000, 0),
-                ("audio/ambience/forest.ogg", 24_100_000, 0),
-                ("models/characters/hero_rig.fbx", 61_200_000, 0),
-                ("shaders/lib/common.hlsl", 128_000, 0),
-                ("assets/ui/icon_atlas.png", 4_600_000, 0),
-                ("broken/locked_dump.bin", 2_200_000, 2),
-                ("legacy/old_map.unity3d", 940_000_000, 0),
-            ];
-            for (name, size, _) in sample {
-                let id = pr.push_row(name, size);
-                pr.set_row(id, engine::RowState::Done, "");
-            }
-            if state == "fail" {
-                // 失败行：带原因，让红色横幅 + 行内说明都能看到
-                let id = pr.push_row("save/player_profile.sav", 3_100_000);
-                pr.set_row(id, engine::RowState::Failed, "拒绝访问：文件被游戏占用");
-            }
-            // 当前处理中的文件：只有进行中才有，结束后这一行已是「完成」
-            if state == "run" {
-                let cur = pr.push_row("audio/ambience/ocean_loop.wav", 96_000_000);
-                pr.touch_row(cur);
-                pr.add_done(43_200_000);
-            }
-            if state == "run" {
-                app.ui.demo_busy = true;
-                app.taskwin.err = None;
-            } else {
-                app.ui.demo_busy = false;
-                // 造一个真实存在的输出文件，让「打开归档」按钮能出现在截图里。
-                // 只写 _scratch（run.py 已把 LOCALAPPDATA 指过去），不碰真实桌面。
-                let dir = std::env::var("LOCALAPPDATA")
-                    .map(std::path::PathBuf::from)
-                    .unwrap_or_else(|_| std::env::temp_dir())
-                    .join("mio-shot");
-                let _ = std::fs::create_dir_all(&dir);
-                app.opt.out_dir = dir.display().to_string();
-                let sample = dir.join(app.out_file_name());
-                if !sample.exists() {
-                    // 最小的空 ZIP（EOCD）
-                    let _ = std::fs::write(
-                        &sample,
-                        [
-                            0x50, 0x4b, 0x05, 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                            0, 0, 0,
-                        ],
-                    );
-                }
-                app.task.last = Some(engine::Summary {
-                    in_bytes: 48_000_000_000,
-                    out_bytes: 21_600_000_000,
-                    files: 62,
-                    seconds: 78.4,
-                    dest: app.resolve_out(),
-                    tops: Vec::new(),
-                    hashes: if state == "verify" {
-                        Some(vec![
-                            (
-                                "SHA-256".to_string(),
-                                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-                                    .to_string(),
-                            ),
-                            (
-                                "BLAKE3".to_string(),
-                                "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
-                                    .to_string(),
-                            ),
-                        ])
-                    } else {
-                        None
-                    },
-                });
-                app.task.run_is_verify = state == "verify";
-                app.task.last_ok = state != "fail";
-                if state == "fail" {
-                    app.taskwin.err = Some((
-                        "解出失败：save/player_profile.sav（拒绝访问：文件被游戏占用）".into(),
-                        true,
-                    ));
-                }
-            }
-            app.task.prog = Some(pr);
-            app.taskwin.open = true;
+    if let Some(state @ ("run" | "fail" | "done" | "verify")) = env("MIO_TASK").as_deref() {
+        let pr = engine::Progress::new();
+        pr.set_total(48_000_000_000);
+        pr.add_done(31_400_000_000);
+        pr.set_files(37, 62);
+        pr.set_phase("并行编码 6180 块 · 16 线程");
+        let sample = [
+            ("textures/pbr/rock_01.png", 8_400_000u64, 0u8),
+            ("textures/pbr/rock_02.png", 7_900_000, 0),
+            ("audio/ambience/forest.ogg", 24_100_000, 0),
+            ("models/characters/hero_rig.fbx", 61_200_000, 0),
+            ("shaders/lib/common.hlsl", 128_000, 0),
+            ("assets/ui/icon_atlas.png", 4_600_000, 0),
+            ("broken/locked_dump.bin", 2_200_000, 2),
+            ("legacy/old_map.unity3d", 940_000_000, 0),
+        ];
+        for (name, size, _) in sample {
+            let id = pr.push_row(name, size);
+            pr.set_row(id, engine::RowState::Done, "");
         }
-        _ => {}
+        if state == "fail" {
+            // 失败行：带原因，让红色横幅 + 行内说明都能看到
+            let id = pr.push_row("save/player_profile.sav", 3_100_000);
+            pr.set_row(id, engine::RowState::Failed, "拒绝访问：文件被游戏占用");
+        }
+        // 当前处理中的文件：只有进行中才有，结束后这一行已是「完成」
+        if state == "run" {
+            let cur = pr.push_row("audio/ambience/ocean_loop.wav", 96_000_000);
+            pr.touch_row(cur);
+            pr.add_done(43_200_000);
+        }
+        if state == "run" {
+            app.ui.demo_busy = true;
+            app.taskwin.err = None;
+        } else {
+            app.ui.demo_busy = false;
+            // 造一个真实存在的输出文件，让「打开归档」按钮能出现在截图里。
+            // 只写 _scratch（run.py 已把 LOCALAPPDATA 指过去），不碰真实桌面。
+            let dir = std::env::var("LOCALAPPDATA")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|_| std::env::temp_dir())
+                .join("mio-shot");
+            let _ = std::fs::create_dir_all(&dir);
+            app.opt.out_dir = dir.display().to_string();
+            let sample = dir.join(app.out_file_name());
+            if !sample.exists() {
+                // 最小的空 ZIP（EOCD）
+                let _ = std::fs::write(
+                    &sample,
+                    [
+                        0x50, 0x4b, 0x05, 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                        0, 0, 0,
+                    ],
+                );
+            }
+            app.task.last = Some(engine::Summary {
+                in_bytes: 48_000_000_000,
+                out_bytes: 21_600_000_000,
+                files: 62,
+                seconds: 78.4,
+                dest: app.resolve_out(),
+                tops: Vec::new(),
+                hashes: if state == "verify" {
+                    Some(vec![
+                        (
+                            "SHA-256".to_string(),
+                            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+                                .to_string(),
+                        ),
+                        (
+                            "BLAKE3".to_string(),
+                            "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
+                                .to_string(),
+                        ),
+                    ])
+                } else {
+                    None
+                },
+            });
+            app.task.run_is_verify = state == "verify";
+            app.task.last_ok = state != "fail";
+            if state == "fail" {
+                app.taskwin.err = Some((
+                    "解出失败：save/player_profile.sav（拒绝访问：文件被游戏占用）".into(),
+                    true,
+                ));
+            }
+        }
+        app.task.prog = Some(pr);
+        app.taskwin.open = true;
     }
     // 视觉检查用：直接展开一条同名冲突弹窗
     if env("MIO_CONFLICT").is_some() {

@@ -260,7 +260,7 @@ static STREAM_VTBL: StreamVtbl = StreamVtbl {
 impl Stream {
     /// 把文件包成 IInStream，返回裸指针交给 7z.dll。
     /// 调用方在 `close` 之后必须再调一次 `release`。
-    pub fn new(file: File) -> *mut c_void {
+    pub fn into_raw_stream(file: File) -> *mut c_void {
         let s = Box::new(Stream {
             vtbl: &STREAM_VTBL,
             file,

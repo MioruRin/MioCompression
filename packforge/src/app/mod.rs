@@ -55,6 +55,8 @@ pub(crate) enum Page {
     About,
 }
 
+type AssociationSnapshot = (assoc::State, usize, Vec<bool>, Vec<bool>, Instant);
+
 /// 密码库「新增/编辑」弹窗的状态
 pub(crate) struct PwEdit {
     /// None = 新增，Some(i) = 编辑第 i 条
@@ -258,7 +260,7 @@ pub(crate) struct Ui {
     pub toast_task: bool,
     pub toast: Option<(String, Instant, bool)>,
     /// 文件关联状态缓存，避免每帧都去读注册表
-    pub assoc_cache: Option<(assoc::State, usize, Vec<bool>, Vec<bool>, Instant)>,
+    pub assoc_cache: Option<AssociationSnapshot>,
     /// 刚点过「设为默认」的格式：等下一次注册表快照回来核对，
     /// 被系统悄悄改回去时给出明确提示，而不是让勾选框自己跳回去
     pub assoc_expect: Vec<(String, Instant)>,

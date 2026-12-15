@@ -22,12 +22,12 @@ BASE = f"https://cdn.jsdelivr.net/npm/lucide-static@{VER}/font/"
 
 # Ic 变体对应的 Lucide 名称，顺序与 src/widgets.rs 中的 match 一致
 WANT = [
-    "plus", "folder", "file-plus", "file", "trash-2", "play", "square",
+    "plus", "folder", "file-plus", "file", "trash-2", "pencil", "play", "square",
     "archive", "archive-restore", "cpu", "info", "sun", "moon", "x", "check",
     "zap", "chevron-down", "settings", "triangle-alert", "layers", "key-round",
     "menu", "chevron-left", "chevron-right", "minus", "square", "copy",
     "house", "monitor", "download", "file-text", "image", "file-video",
-    "file-music", "hard-drive", "folder-plus", "arrow-up", "file-archive",
+    "file-music", "hard-drive", "folder-plus", "folder-output", "arrow-up", "file-archive",
     "files", "palette",
     # 预览窗口：视图切换与两侧面板
     "list", "layout-grid", "panel-left", "panel-right",

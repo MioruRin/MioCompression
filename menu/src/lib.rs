@@ -336,6 +336,12 @@ struct Factory {
     mode: Mode,
 }
 
+impl Drop for Factory {
+    fn drop(&mut self) {
+        OBJECTS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 impl IClassFactory_Impl for Factory_Impl {
     fn CreateInstance(
         &self,
@@ -343,18 +349,17 @@ impl IClassFactory_Impl for Factory_Impl {
         riid: *const GUID,
         ppv: *mut *mut c_void,
     ) -> Result<()> {
+        if riid.is_null() || ppv.is_null() {
+            return Err(E_INVALIDARG.into());
+        }
+        unsafe { *ppv = std::ptr::null_mut() };
         if outer.is_some() {
             return Err(CLASS_E_NOAGGREGATION.into());
         }
         OBJECTS.fetch_add(1, Ordering::SeqCst);
         let cmd: IExplorerCommand = MenuCommand { mode: self.mode }.into();
-        match unsafe { cmd.query(riid, ppv) }.ok() {
-            Ok(()) => Ok(()),
-            Err(e) => {
-                OBJECTS.fetch_sub(1, Ordering::SeqCst);
-                Err(e)
-            }
-        }
+        // MenuCommand::drop owns the decrement even when QueryInterface fails.
+        unsafe { cmd.query(riid, ppv) }.ok()
     }
 
     fn LockServer(&self, lock: windows::Win32::Foundation::BOOL) -> Result<()> {
@@ -367,8 +372,10 @@ impl IClassFactory_Impl for Factory_Impl {
     }
 }
 
+/// # Safety
+/// The caller supplies readable CLSID/IID pointers and a writable COM output slot.
 #[no_mangle]
-pub extern "system" fn DllGetClassObject(
+pub unsafe extern "system" fn DllGetClassObject(
     rclsid: *const GUID,
     riid: *const GUID,
     ppv: *mut *mut c_void,
@@ -376,9 +383,11 @@ pub extern "system" fn DllGetClassObject(
     if rclsid.is_null() || riid.is_null() || ppv.is_null() {
         return E_INVALIDARG;
     }
+    unsafe { *ppv = std::ptr::null_mut() };
     let Some(mode) = Mode::from_clsid(unsafe { &*rclsid }) else {
         return CLASS_E_CLASSNOTAVAILABLE;
     };
+    OBJECTS.fetch_add(1, Ordering::SeqCst);
     let factory: IClassFactory = Factory { mode }.into();
     unsafe { factory.query(riid, ppv) }
         .ok()
@@ -391,5 +400,32 @@ pub extern "system" fn DllCanUnloadNow() -> HRESULT {
         S_OK
     } else {
         S_FALSE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn class_factory_contract() {
+        let mut slot = std::ptr::null_mut();
+        unsafe {
+            assert_eq!(DllGetClassObject(std::ptr::null(), &IClassFactory::IID, &mut slot), E_INVALIDARG);
+            assert_eq!(DllGetClassObject(&GUID::zeroed(), &IClassFactory::IID, &mut slot), CLASS_E_CLASSNOTAVAILABLE);
+            assert!(slot.is_null());
+            assert_eq!(DllCanUnloadNow(), S_OK);
+            assert_eq!(DllGetClassObject(&CLSID_ROOT, &IClassFactory::IID, &mut slot), S_OK);
+            assert!(!slot.is_null());
+            let factory = IClassFactory::from_raw(slot);
+            assert_eq!(DllCanUnloadNow(), S_FALSE);
+            assert!(factory.CreateInstance::<_, IClassFactory>(None).is_err());
+            assert_eq!(DllCanUnloadNow(), S_FALSE);
+            let command: IExplorerCommand = factory.CreateInstance(None).unwrap();
+            drop(factory);
+            assert_eq!(DllCanUnloadNow(), S_FALSE);
+            drop(command);
+            assert_eq!(DllCanUnloadNow(), S_OK);
+        }
     }
 }

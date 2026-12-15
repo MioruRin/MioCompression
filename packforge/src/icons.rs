@@ -316,7 +316,7 @@ fn crc32(data: &[u8]) -> u32 {
 // ---------------------------------------------------------------------------
 
 fn bmp_entry(size: u32, rgba: &[u8]) -> Vec<u8> {
-    let mask_row = ((size + 31) / 32 * 4) as usize;
+    let mask_row = (size.div_ceil(32) * 4) as usize;
     let mut b = Vec::with_capacity((size * size * 4) as usize + size as usize * mask_row + 40);
     // BITMAPINFOHEADER：高度为双倍（XOR + AND 掩码）
     b.extend_from_slice(&40u32.to_le_bytes());

@@ -171,6 +171,13 @@ pub fn handle() -> bool {
     if let Some(i) = items.iter().position(|(k, _)| k == "--list") {
         if let Some(src) = items[i].1.clone() {
             let pw = items.iter().find(|(k, _)| k == "-p").and_then(|(_, v)| v.clone());
+            // The GUI summary is capped. Stream ZIP records directly for CLI consumers.
+            if crate::preview::visit_zip_if_supported(Path::new(&src), None, |it| {
+                println!("{} {:>12}  {}", if it.is_dir { "d" } else { "-" }, it.size, it.name);
+                true
+            }) {
+                return true;
+            }
             match crate::preview::load_pw(Path::new(&src), pw.as_deref()) {
                 crate::preview::Preview::List { items, .. } => {
                     for it in &items {

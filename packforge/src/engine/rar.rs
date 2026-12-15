@@ -147,17 +147,19 @@ pub fn extract(
             }
             ensure_parent(&dest)?;
             prog.set_phase(&format!("展开 {}", shorten(&rel.to_string_lossy(), 42)));
-            open = match head.extract_to(&dest) {
+            let tmp = super::fsutil::TempFile::beside(&dest);
+            open = match head.extract_to(tmp.path()) {
                 Ok(o) => o,
                 Err(e) => {
                     // 失败时清掉半截文件，避免留下损坏产物
-                    let _ = fs::remove_file(&dest);
                     prog.set_row(row, RowState::Failed, &format!("{e}"));
                     // 密码错误时类型化，界面才能就地弹密码框
                     return Err(hint(e, pw.is_some()))
                         .with_context(|| format!("解出失败：{}", name.to_string_lossy()));
                 }
             };
+            if prog.cancelled() { return Err(bail_cancel()); }
+            tmp.commit(&dest)?;
             files += 1;
             bytes += size;
             prog.add_done(size);
