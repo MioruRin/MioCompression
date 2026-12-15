@@ -69,17 +69,64 @@ fn remember_geom(app: &mut App, ctx: &egui::Context) {
     }
 }
 
+/// 每帧只取一次进度，让列表、选项栏和底部操作区同步进场。
+#[derive(Clone, Copy)]
+pub(super) struct PageTransition(f32);
+
+impl PageTransition {
+    fn begin(app: &mut App, ctx: &egui::Context) -> Self {
+        // 导航在绘制时处理点击，必须在它之后检测换页，避免新页先闪现一帧。
+        if app.ui.shown_page != app.ui.page {
+            app.ui.shown_page = app.ui.page;
+            app.ui.page_t0 = Instant::now();
+            app.ui.page_h = 0.0;
+        }
+        let t = app.page_anim();
+        if t < 1.0 {
+            ctx.request_repaint();
+        }
+        Self(t)
+    }
+
+    fn content(self, ui: &mut egui::Ui) -> egui::Ui {
+        // 整体平移布局和点击区域，保持可用高度和滚动范围不变。
+        let rect = ui.available_rect_before_wrap().translate(Vec2::new(0., (1. - self.0) * 6.));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        child.multiply_opacity(self.0);
+        child
+    }
+}
+
+#[test]
+fn page_transition_moves_content_without_resizing_the_panel() {
+    let ctx = egui::Context::default();
+    let _ = ctx.run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let bounds = ui.available_rect_before_wrap();
+            for (progress, offset) in [(0., 6.), (0.5, 3.), (1., 0.)] {
+                let child = PageTransition(progress).content(ui);
+                assert_eq!(child.opacity(), progress);
+                assert_eq!(child.max_rect(), bounds.translate(Vec2::new(0., offset)));
+                assert_eq!(ui.available_rect_before_wrap(), bounds);
+                assert_eq!(ui.opacity(), 1.);
+            }
+        });
+    });
+}
+
 pub fn shell(app: &mut App, ctx: &egui::Context) {
     // 主窗口的位置与大小每帧记下来（变了才写），下次启动按这里恢复
     remember_geom(app, ctx);
     let pal = app.pal();
     titlebar(app, ctx, &pal);
     desk::nav(app, ctx, &pal);
-    if !desk::workspace(app,ctx,&pal) {
+    let transition = PageTransition::begin(app, ctx);
+    if !desk::workspace(app, ctx, &pal, transition) {
 
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(pal.bg))
         .show(ctx, |ui| {
+            let ui = &mut transition.content(ui);
             let avail = ui.available_width();
             let k = ((avail - 48.0) / DW).clamp(0.55, 1.0);
             let w = DW * k;
@@ -95,22 +142,14 @@ pub fn shell(app: &mut App, ctx: &egui::Context) {
             let bar_x = (view.left() + pad + w + 10.0).min(view.right() - 8.0);
             let sp = scroll_begin(ui, view, content, ("page", app.page_key()), bar_x);
             // 内容上下滚出视口的部分交给裁剪，不画到标签栏 / 状态行上去
-            ui.set_clip_rect(view);
+            ui.set_clip_rect(ui.clip_rect().intersect(view));
 
-            let t = app.page_anim();
-            // 0.18s 的淡入靠时间算，必须自己催帧：鼠标不动时
-            // 没有输入事件，帧就停在半透明那一格，直到下次动鼠标才跳完
-            if t < 1.0 {
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(16));
-            }
-            ui.set_opacity(t);
             let mut sk = Sk::new(
                 ui,
                 &pal,
                 Pos2::new(
                     view.left() + pad,
-                    view.top() + PAD_TOP - sp.off + (1.0 - t) * 6.0,
+                    view.top() + PAD_TOP - sp.off,
                 ),
                 k,
             );

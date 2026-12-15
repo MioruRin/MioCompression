@@ -394,7 +394,7 @@ fn history(app: &mut App, ui: &mut Ui, p: &Pal) {
         app.add_inputs(paths);
     }
 }
-pub(super) fn workspace(app: &mut App, ctx: &egui::Context, p: &Pal) -> bool {
+pub(super) fn workspace(app: &mut App, ctx: &egui::Context, p: &Pal, transition: PageTransition) -> bool {
     if matches!(
         app.ui.page,
         Page::History | Page::Settings | Page::Integrate | Page::Engine | Page::About
@@ -402,6 +402,7 @@ pub(super) fn workspace(app: &mut App, ctx: &egui::Context, p: &Pal) -> bool {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(p.bg).inner_margin(24))
             .show(ctx, |ui| {
+                let ui = &mut transition.content(ui);
                 let page = app.page_key();
                 ScrollArea::vertical().id_salt(page).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 8.;
@@ -442,6 +443,7 @@ pub(super) fn workspace(app: &mut App, ctx: &egui::Context, p: &Pal) -> bool {
             bottom: 22,
         }))
         .show(ctx, |ui| {
+            let ui = &mut transition.content(ui);
             let why = app.start_blocker();
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.), Sense::hover());
             let action = Rect::from_min_max(
@@ -538,6 +540,7 @@ pub(super) fn workspace(app: &mut App, ctx: &egui::Context, p: &Pal) -> bool {
                 bottom: 12,
             }))
             .show(ctx, |ui| {
+                let ui = &mut transition.content(ui);
                 ScrollArea::vertical()
                     .id_salt("options-scroll")
                     .show(ui, |ui| {
@@ -553,6 +556,7 @@ pub(super) fn workspace(app: &mut App, ctx: &egui::Context, p: &Pal) -> bool {
             bottom: 12,
         }))
         .show(ctx, |ui| {
+            let ui = &mut transition.content(ui);
             Frame::new().fill(p.bg).inner_margin(0).show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
                 if compact {

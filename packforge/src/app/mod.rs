@@ -1157,13 +1157,6 @@ impl eframe::App for App {
         // 系统对话框：排在绘制之前，避免在画到一半时开模态窗口
         self.run_pick(ctx);
 
-        // 页面切换：识别到换页就重启动画，新内容淡入并轻微上浮
-        if self.ui.shown_page != self.ui.page {
-            self.ui.shown_page = self.ui.page;
-            self.ui.page_t0 = Instant::now();
-            self.ui.page_h = 0.0;
-
-        }
         if self.quick || self.task_root {
             // 快捷模式：根窗口就是任务窗口，主界面整层不画
             // （视觉检查的 task_root 同理，只为能截图）
