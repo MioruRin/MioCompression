@@ -4,7 +4,7 @@
 
 #define AppName "MioCompression"
 #ifndef AppVersion
-#define AppVersion "0.3.6"
+#define AppVersion "0.3.7"
 #endif
 #define ProjectRoot ".."
 #define AppExe ProjectRoot + "\packforge\target\release\MioCompression.exe"

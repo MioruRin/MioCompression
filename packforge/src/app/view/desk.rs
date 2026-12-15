@@ -1298,25 +1298,29 @@ fn formats(app: &mut App, ui: &mut Ui, p: &Pal) {
             preset(app, 0);
         }
     }
-    ui.label("压缩偏好");
-    let mut custom = true;
+    let fixed = matches!(f, Format::Zip | Format::SevenZ);
+    let active = (0..3).find(|&i| {
+        let (algo, level) = profile(f, i);
+        level == app.opt.level && (fixed || algo == app.opt.algo)
+    });
+    ui.horizontal(|ui| {
+        ui.label("压缩偏好");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // 保留提示的布局空间，避免拖动滑杆经过预设值时控件移位。
+            let hint = T::new("自定义参数").size(13.).color(p.text2);
+            ui.add_visible(active.is_none(), egui::Label::new(hint).truncate());
+        });
+    });
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.;
         let w = ui.available_width() / 3.;
         for (i, label) in ["快速", "平衡", "极限"].iter().enumerate() {
-            let (a, l) = profile(f, i);
-            let on = l == app.opt.level
-                && (matches!(f, Format::Zip | Format::SevenZ) || a == app.opt.algo);
-            custom &= !on;
+            let on = active == Some(i);
             if tab(ui, p, &format!("0{}   {}", i + 1, label), on, w) {
                 preset(app, i);
             }
         }
     });
-    let fixed = matches!(f, Format::Zip | Format::SevenZ);
-    if custom {
-        caption(ui, p, "自定义参数");
-    }
     if fixed {
         let mut en = app.desk.encrypt
             || !app.pw.comp_pw.is_empty()
