@@ -44,7 +44,25 @@ struct ConflictInner {
 pub type ConflictHook = Arc<dyn Fn(ConflictReq) -> Option<(ConflictAct, bool)> + Send + Sync>;
 
 #[derive(Default,Debug,Copy,Clone,PartialEq,Eq)]
-pub enum Route { #[default] Smart, Folders, Direct, Sources }
+pub enum Route {
+    /// 保留命令行和内部调用原有的自动整理行为。
+    Smart,
+    #[default]
+    Direct,
+    Folders,
+    Sources,
+    SourceFolders,
+}
+
+impl Route {
+    pub fn per_source(self) -> bool {
+        matches!(self, Self::Sources | Self::SourceFolders)
+    }
+
+    pub fn creates_folder(self) -> bool {
+        matches!(self, Self::Folders | Self::SourceFolders)
+    }
+}
 
 pub struct Conflicts {
     pub route:Route,

@@ -4,6 +4,7 @@
 //! 出问题时能用记事本一眼看出哪一行写坏了。
 //! 读失败、写失败都不该影响主流程：偏好丢了最多是恢复默认外观。
 
+use crate::engine::conflicts::{ConflictAct, Route};
 use std::fs;
 use std::path::PathBuf;
 
@@ -12,6 +13,11 @@ pub const SCHEMA_VERSION: u32 = 1;
 
 #[derive(Clone, PartialEq)]
 pub struct Prefs {
+    pub route: Route,
+    pub conflict: Option<ConflictAct>,
+    pub encrypt: bool,
+    pub advanced: bool,
+    pub last_options: std::collections::BTreeMap<String, String>,
     pub dark: bool,
     pub pink: bool,
     /// 浅色/深色跟随系统（`dark` 仍然记住上次手动选的，关掉开关就回到它）
@@ -72,6 +78,11 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Self {
+            route: Route::Direct,
+            conflict: None,
+            encrypt: false,
+            advanced: false,
+            last_options: Default::default(),
             dark: false,
             pink: false,
             follow_dark: false,
@@ -149,6 +160,22 @@ impl Prefs {
                         return Self::default();
                     }
                 }
+                "route" => me.route = match v {
+                    "source_folders" => Route::SourceFolders,
+                    "folders" => Route::Folders,
+                    "sources" => Route::Sources,
+                    _ => Route::Direct,
+                },
+                "conflict" => me.conflict = match v {
+                    "skip" => Some(ConflictAct::Skip),
+                    "overwrite" => Some(ConflictAct::Overwrite),
+                    _ => None,
+                },
+                "encrypt" => me.encrypt = on,
+                "advanced" => me.advanced = on,
+                "last_zip" | "last_7z" | "last_tar" | "last_raw" | "last_csa" => {
+                    me.last_options.insert(k[5..].to_owned(), v.to_owned());
+                }
                 "dark" => me.dark = on,
                 "palette" => me.pink = v=="pink",
                 "follow_dark" => me.follow_dark = on,
@@ -202,8 +229,62 @@ impl Prefs {
         me
     }
 
-    pub fn save(&self) {
-        let Some(p) = Self::path() else { return };
+    // 右键快捷窗口与主窗口共享配置，只合并本窗口实际修改过的项目。
+    fn merge_into(&self, old: &Self, mut disk: Self) -> Self {
+        macro_rules! changed {
+            ($($key:ident),*) => {
+                $(if self.$key != old.$key {
+                    disk.$key.clone_from(&self.$key);
+                })*
+            }
+        }
+        changed!(dark, pink, follow_dark, nav_collapsed, open_after, update_check,
+            route, conflict, advanced, save_pw, apply_backup, task_geom, pv_side,
+            pv_panel, pv_view, pv_geom, main_geom);
+        if self.same_dir != old.same_dir || self.out_dir != old.out_dir {
+            disk.same_dir = self.same_dir;
+            disk.out_dir.clone_from(&self.out_dir);
+        }
+        // 当前格式和对应的参数必须一起更新，否则可能把 7z 分卷值写给 ZIP。
+        macro_rules! group {
+            ($($key:ident),*) => {
+                if $(self.$key != old.$key)||* {
+                    $(disk.$key.clone_from(&self.$key);)*
+                }
+            }
+        }
+        group!(format, algo, level, block_mb, vol_mb, head_encrypt, encrypt,
+            solid, dict_mb, threads, verify);
+        for (now, before, target) in [
+            (&self.profiles, &old.profiles, &mut disk.profiles),
+            (&self.last_options, &old.last_options, &mut disk.last_options),
+        ] {
+            for (key, value) in now {
+                if before.get(key) != Some(value) {
+                    target.insert(key.clone(), value.clone());
+                }
+            }
+        }
+        disk
+    }
+
+    pub fn save_changes(&self, old: &Self) -> std::io::Result<()> {
+        if self == old { return Ok(()); }
+        let Some(p) = Self::path() else { return Ok(()) };
+        let lock = fs::OpenOptions::new().create(true).truncate(false).write(true)
+            .open(p.with_extension("lock"))?;
+        lock.lock()?;
+        let merged = match fs::read_to_string(&p) {
+            Ok(text) => self.merge_into(old, Self::parse_text(&text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => self.clone(),
+            Err(e) => return Err(e),
+        };
+        let tmp = p.with_extension("tmp");
+        fs::write(&tmp, merged.encode())?;
+        fs::rename(tmp, p)
+    }
+
+    fn encode(&self) -> String {
         let text = format!(
             "# MioCompression 界面偏好与工作状态\n\
              # 删掉本文件即恢复默认\n\
@@ -270,16 +351,63 @@ impl Prefs {
         let mut text=text;
         text.push_str(if self.pink{"palette=pink\n"}else{"palette=warm\n"});
         for (format,values) in &self.profiles {text.push_str(&format!("\npreset_{format}={values}\n"));}
-        let tmp = p.with_extension("tmp");
-        if fs::write(&tmp, text).is_ok() {
-            let _ = fs::rename(&tmp, &p);
+        let route = match self.route {
+            Route::SourceFolders => "source_folders",
+            Route::Direct | Route::Smart => "direct",
+            Route::Sources => "sources",
+            Route::Folders => "folders",
+        };
+        let conflict = match self.conflict {
+            Some(ConflictAct::Skip) => "skip",
+            Some(ConflictAct::Overwrite) => "overwrite",
+            _ => "ask",
+        };
+        text.push_str(&format!("route={route}\nconflict={conflict}\nencrypt={}\nadvanced={}\n",
+            self.encrypt as u8, self.advanced as u8));
+        for (key, value) in &self.last_options {
+            text.push_str(&format!("last_{key}={value}\n"));
         }
+        text
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_survive_separate_processes() {
+        // 仅对子进程重定向 APPDATA，避免污染用户配置或并行测试。
+        match std::env::var("MIO_PREFS_TEST_PHASE").as_deref() {
+            Ok("write") => {
+                let old = Prefs::load();
+                let mut next = old.clone();
+                next.route = Route::Folders;
+                next.save_changes(&old).unwrap();
+                next.advanced = true;
+                next.save_changes(&Prefs::load()).unwrap();
+            }
+            Ok("read") => {
+                let p = Prefs::load();
+                assert_eq!(p.route, Route::Folders);
+                assert!(p.advanced);
+            }
+            _ => {
+                let dir = std::env::temp_dir().join(format!("mio-prefs-{}", std::process::id()));
+                fs::create_dir(&dir).unwrap();
+                for phase in ["write", "read"] {
+                    let status = std::process::Command::new(std::env::current_exe().unwrap())
+                        .args(["--exact", "prefs::tests::settings_survive_separate_processes"])
+                        .env("APPDATA", &dir)
+                        .env("MIO_PREFS_TEST_PHASE", phase)
+                        .status().unwrap();
+                    assert!(status.success());
+                }
+                assert!(dir.join("MioCompression/ui.cfg").is_file());
+                fs::remove_dir_all(dir).unwrap();
+            }
+        }
+    }
 
     #[test]
     fn old_file_without_version_still_loads() {
@@ -305,6 +433,36 @@ mod tests {
         assert!(!p.save_pw && !p.dark);
         assert_eq!(p.profiles.get("zip").unwrap(),"4,5,8,4,1,0,1,16");
         assert_eq!(p.profiles.len(),2);
+    }
+
+    #[test]
+    fn stale_window_preserves_other_windows_settings() {
+        let old = Prefs::default();
+        let mut disk = old.clone();
+        disk.route = Route::Folders;
+        disk.conflict = Some(ConflictAct::Skip);
+        disk.format = "7z".into();
+        disk.vol_mb = 8000;
+        let mut window = old.clone();
+        window.dark = true;
+        let merged = window.merge_into(&old, disk.clone());
+        disk.dark = true;
+        assert!(merged == disk);
+    }
+
+    #[test]
+    fn workspace_options_round_trip() {
+        for route in [Route::SourceFolders, Route::Direct, Route::Folders, Route::Sources] {
+            for conflict in [None, Some(ConflictAct::Skip), Some(ConflictAct::Overwrite)] {
+                let mut p = Prefs { route, conflict, encrypt: true, advanced: true, ..Prefs::default() };
+                p.last_options.insert("zip".into(), "4,3,4,4,1,200,1,16".into());
+                p.profiles.insert("zip".into(), "4,5,8,4,1,0,1,16".into());
+                assert!(Prefs::parse_text(&p.encode()) == p);
+            }
+        }
+        assert_eq!(Prefs::parse_text("route=smart").route, Route::Direct);
+        let p = Prefs::parse_text("route=unknown\nconflict=invalid");
+        assert_eq!((p.route, p.conflict), (Route::Direct, None));
     }
 
     #[test]

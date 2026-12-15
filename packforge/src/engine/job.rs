@@ -581,26 +581,27 @@ fn run_job(
                     )));
                     continue;
                 }
-                // 目标目录由 archive::extract 依归档内部结构决定：
-                // 已含统一顶级目录则就地展开，否则新建同名子目录。
-                // 完成后要打开的目录也由它一并回填，和落盘位置用同一个判定。
-                use super::conflicts::Route;
-                let base = match conflicts.route {
-                    Route::Sources => input.parent().unwrap_or(&opts.out_dir).to_path_buf(),
-                    Route::Folders => {
-                        let stem=archive::base_stem(input);
-                        let dir=if stem.trim_matches([' ','.']).is_empty(){"output"}else{&stem};
-                        let mut candidate=opts.out_dir.join(dir);
-                        for i in 2.. {
-                            match std::fs::create_dir(&candidate) {
-                                Ok(())=>break,
-                                Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>candidate=opts.out_dir.join(format!("{dir} ({i})")),
-                                Err(e)=>return Err(e.into()),
+                let root = if conflicts.route.per_source() {
+                    input.parent().unwrap_or(&opts.out_dir)
+                } else {
+                    &opts.out_dir
+                };
+                let base = if conflicts.route.creates_folder() {
+                    let stem = archive::base_stem(input);
+                    let dir = if stem.trim_matches([' ', '.']).is_empty() { "output" } else { &stem };
+                    let mut candidate = root.join(dir);
+                    for i in 2.. {
+                        match std::fs::create_dir(&candidate) {
+                            Ok(()) => break,
+                            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                                candidate = root.join(format!("{dir} ({i})"));
                             }
+                            Err(e) => return Err(e.into()),
                         }
-                        candidate
                     }
-                    _=>opts.out_dir.clone()
+                    candidate
+                } else {
+                    root.to_path_buf()
                 };
                 let mut top = PathBuf::new();
                 let r = archive::extract(
@@ -616,12 +617,12 @@ fn run_job(
                     Ok(r) => r,
                     Err(e) => {
                         // 这个包仍然算「处理过」，打开目录才找得到位置
-                        if conflicts.route==Route::Folders{let _=std::fs::remove_dir(&base);}
+                        if conflicts.route.creates_folder(){let _=std::fs::remove_dir(&base);}
                         tops.push(top);
                         return Err(e);
                     }
                 };
-                tops.push(if conflicts.route==Route::Smart{top}else{base});
+                tops.push(if conflicts.route == super::conflicts::Route::Smart{top}else{base});
                 out_bytes += r.bytes;
                 files += r.files;
                 prog.set_files(i + 1, opts.inputs.len());
@@ -709,6 +710,8 @@ mod name_tests {
         assert!(target.join("archive/in/a.txt").is_file());
         run(Route::Folders,ConflictAct::Skip);
         assert!(target.join("archive (2)/in/a.txt").is_file());
+        run(Route::SourceFolders,ConflictAct::Skip);
+        assert!(out.join("archive/in/a.txt").is_file());
         run(Route::Sources,ConflictAct::Skip);
         assert!(out.join("in/a.txt").is_file());
         run(Route::Direct,ConflictAct::Skip);

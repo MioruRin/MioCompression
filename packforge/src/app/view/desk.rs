@@ -10,8 +10,10 @@ use widgets::human_bytes as bytes;
 pub(crate) struct Desk {
     pub single: Option<(PathBuf, String)>,
     pub encrypt: bool,
-    pub route: Route,
+    pub create_folder: bool,
+    per_source: bool,
     pub conflict: Option<ConflictAct>,
+    remember_overwrite: bool,
     pub details: bool,
     pub dropped: Vec<PathBuf>,
     pub history: Vec<Record>,
@@ -42,6 +44,30 @@ pub(crate) struct Record {
     pub partial: bool,
 }
 impl Desk {
+    pub fn from_prefs(p: &crate::prefs::Prefs) -> Self {
+        Self {
+            create_folder: p.route.creates_folder(),
+            per_source: p.route.per_source(),
+            conflict: p.conflict,
+            remember_overwrite: p.conflict == Some(ConflictAct::Overwrite),
+            encrypt: p.encrypt && matches!(p.format.as_str(), "zip" | "7z"),
+            ..Self::default()
+        }
+    }
+
+    pub fn route(&self, batch: bool) -> Route {
+        match (self.create_folder, batch && self.per_source) {
+            (false, false) => Route::Direct,
+            (true, false) => Route::Folders,
+            (false, true) => Route::Sources,
+            (true, true) => Route::SourceFolders,
+        }
+    }
+
+    pub fn saved_conflict(&self) -> Option<ConflictAct> {
+        self.conflict.filter(|act| *act != ConflictAct::Overwrite || self.remember_overwrite)
+    }
+
     pub fn finish(&mut self, status: String) {
         if let Some(mut rec) = self.current.take() {
             rec.result = status;
@@ -50,6 +76,41 @@ impl Desk {
         }
     }
 }
+#[test]
+fn batch_location_is_independent_of_folder_choice() {
+    let mut desk = Desk::from_prefs(&crate::prefs::Prefs {
+        route: Route::Sources, ..Default::default()
+    });
+    assert_eq!(desk.route(false), Route::Direct);
+    assert_eq!(desk.route(true), Route::Sources);
+    desk.create_folder = true;
+    assert_eq!(desk.route(false), Route::Folders);
+    assert_eq!(desk.route(true), Route::SourceFolders);
+}
+
+#[test]
+fn overwrite_requires_explicit_opt_in() {
+    let mut desk = Desk {
+        conflict: Some(ConflictAct::Overwrite),
+        ..Desk::default()
+    };
+    assert_eq!(desk.saved_conflict(), None);
+    desk.remember_overwrite = true;
+    let prefs = crate::prefs::Prefs {
+        conflict: desk.saved_conflict(),
+        route: Route::Direct,
+        encrypt: true,
+        ..Default::default()
+    };
+    let restored = Desk::from_prefs(&prefs);
+    assert_eq!(restored.saved_conflict(), Some(ConflictAct::Overwrite));
+    assert_eq!(restored.route(false), Route::Direct);
+    assert!(restored.encrypt);
+    desk.conflict = Some(ConflictAct::Skip);
+    desk.remember_overwrite = false;
+    assert_eq!(desk.saved_conflict(), Some(ConflictAct::Skip));
+}
+
 fn caption(ui: &mut Ui, p: &Pal, s: impl Into<String>) {
     ui.label(T::new(s.into()).size(13.).color(p.text2));
 }
@@ -1146,6 +1207,44 @@ fn preset(app: &mut App, n: usize) {
     }
     app.opt.level = l;
 }
+fn parameters(o: &crate::app::Opt) -> String {
+    format!("{},{},{},{},{},{},{},{}", o.algo.id(), o.level, o.threads,
+        o.block_mb, o.verify as u8, o.vol_mb, o.solid as u8, o.dict_mb)
+}
+
+fn apply_parameters(app: &mut App, data: &str) -> bool {
+    let Ok(values) = data.split(',').map(str::parse::<u32>).collect::<Result<Vec<_>, _>>() else {
+        return false;
+    };
+    let [id, l, t, b, v, vol, s, d] = values[..] else { return false };
+    let Some(a) = u8::try_from(id).ok().and_then(Algo::from_id) else { return false };
+    let o = &mut app.opt;
+    let f = o.format;
+    o.algo = a;
+    o.level = l.min(i32::MAX as u32) as i32;
+    o.threads = (t as usize).clamp(1, app.sys.hw.logical.max(1));
+    o.block_mb = b.clamp(1, 16);
+    o.verify = v == 1;
+    o.vol_mb = vol.min(f.vol_max_mb());
+    o.solid = s == 1;
+    o.dict_mb = d.clamp(1, 1536);
+    app.vol_custom = false;
+    app.set_format(f);
+    true
+}
+
+fn switch_format(app: &mut App, f: Format) {
+    // 当前格式随主配置保存，离开时另存一份，避免覆盖手动预设。
+    app.ui.prefs.last_options.insert(app.opt.format.code().into(), parameters(&app.opt));
+    app.set_format(f);
+    if let Some(data) = app.ui.prefs.last_options.get(f.code()).cloned() {
+        if apply_parameters(app, &data) {
+            return;
+        }
+    }
+    preset(app, 1);
+}
+
 fn formats(app: &mut App, ui: &mut Ui, p: &Pal) {
     let mut f = app.opt.format;
     ui.label("输出格式");
@@ -1168,8 +1267,7 @@ fn formats(app: &mut App, ui: &mut Ui, p: &Pal) {
         {
             app.desk.pending = Some(f);
         } else {
-            app.set_format(f);
-            preset(app, 1);
+            switch_format(app, f);
         }
     }
     let f = app.opt.format;
@@ -1178,8 +1276,7 @@ fn formats(app: &mut App, ui: &mut Ui, p: &Pal) {
     }
     if f == Format::Raw && (app.list().len() > 1 || app.list().first().is_some_and(|v| v.is_dir()))
         && ui.link("多项或文件夹建议使用 ZIP，点击切换").clicked() {
-            app.set_format(Format::Zip);
-            preset(app, 1);
+            switch_format(app, Format::Zip);
         }
     if !app.list().is_empty()
         && app.list().iter().take(40).all(|v| {
@@ -1261,9 +1358,12 @@ fn formats(app: &mut App, ui: &mut Ui, p: &Pal) {
             }
         }
     }
-    egui::CollapsingHeader::new("高级设置")
-        .default_open(cfg!(feature = "shot") && std::env::var_os("MIO_ADVANCED").is_some())
+    let header = egui::CollapsingHeader::new("高级设置")
+        .default_open(app.ui.prefs.advanced || cfg!(feature = "shot") && std::env::var_os("MIO_ADVANCED").is_some())
         .show(ui, |ui| advanced(app, ui, p));
+    if header.fully_open() || header.fully_closed() {
+        app.ui.prefs.advanced = header.fully_open();
+    }
 }
 fn clear_pw(app: &mut App) {
     app.pw.comp_pw.clear();
@@ -1425,47 +1525,12 @@ fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
             .on_hover_text("保存当前格式的参数，不包含密码和路径")
             .clicked()
         {
-            let o = &app.opt;
-            app.ui.prefs.profiles.insert(
-                key.into(),
-                format!(
-                    "{},{},{},{},{},{},{},{}",
-                    o.algo.id(),
-                    o.level,
-                    o.threads,
-                    o.block_mb,
-                    o.verify as u8,
-                    o.vol_mb,
-                    o.solid as u8,
-                    o.dict_mb
-                ),
-            );
+            app.ui.prefs.profiles.insert(key.into(), parameters(&app.opt));
             app.toast(format!("已保存 {} 预设", f.label()), false);
         }
-        if let Some(data) = app.ui.prefs.profiles.get(key) {
-            if ui.button("套用预设").clicked() {
-                let values = data
-                    .split(',')
-                    .map(str::parse::<u32>)
-                    .collect::<Result<Vec<_>, _>>();
-                if let Ok([id, l, t, b, v, vol, s, d]) = values.as_deref().map_err(|_| ()) {
-                    if let Some(a) = u8::try_from(*id).ok().and_then(Algo::from_id) {
-                        app.set_algo(a);
-                        let (lo, hi) = f.level_range(a);
-                        let o = &mut app.opt;
-                        o.level = (*l as i32).clamp(lo, hi);
-                        o.threads = (*t as usize).clamp(1, app.sys.hw.logical.max(1));
-                        o.block_mb = (*b).clamp(1, 16);
-                        o.verify = *v == 1;
-                        o.vol_mb = (*vol).min(f.vol_max_mb());
-                        o.solid = *s == 1;
-                        o.dict_mb = (*d).clamp(1, 1536);
-                        app.vol_custom = false;
-                        app.set_format(f);
-                    }
-                } else {
-                    app.toast("预设无效，请重新保存", true);
-                }
+        if let Some(data) = app.ui.prefs.profiles.get(key).cloned() {
+            if ui.button("套用预设").clicked() && !apply_parameters(app, &data) {
+                app.toast("预设无效，请重新保存", true);
             }
         }
     });
@@ -1503,23 +1568,24 @@ fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
             ui,
             p,
             "route",
-            &mut app.desk.route,
+            &mut app.desk.create_folder,
             &[
-                (Route::Smart, "自动整理目录"),
-                (Route::Folders, "各自创建同名文件夹"),
-                (Route::Direct, "直接解压到指定目录"),
-                (Route::Sources, "分别解压到各自源目录"),
+                (false, "按原目录结构解压"),
+                (true, "创建同名文件夹解压"),
             ],
         );
-        if app.desk.route == Route::Smart {
-            caption(ui, p, "保留已有顶层目录，散文件较多时新建文件夹。");
-        }
-        if app.desk.route == Route::Folders {
-            caption(ui, p, "目录重名时自动追加编号。");
-        }
+        caption(ui, p, if app.desk.create_folder {
+            "每个压缩包单独放入同名文件夹，重名时追加编号。"
+        } else {
+            "保留包内目录结构，不额外创建包名文件夹。"
+        });
     }
-    if !ext || app.desk.route != Route::Sources {
-        ui.label("保存到");
+    ui.label("保存到");
+    let batch = ext && app.list().len() > 1;
+    if batch {
+        toggle(ui, p, &mut app.desk.per_source, "使用各压缩包所在目录");
+    }
+    if !batch || !app.desk.per_source {
         let mut value = if app.quick {
             app.taskwin.qout.clone()
         } else if app.opt.same_dir {
@@ -1574,7 +1640,14 @@ fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
             ],
         );
         if app.desk.conflict == Some(ConflictAct::Overwrite) {
-            ui.colored_label(p.warn, "本次任务将直接覆盖同名文件。");
+            widgets::check(ui, p, &mut app.desk.remember_overwrite, "以后也直接覆盖同名文件");
+            ui.colored_label(p.warn, if app.desk.remember_overwrite {
+                "后续解压将直接覆盖同名文件，不再询问。"
+            } else {
+                "仅本次任务直接覆盖同名文件。"
+            });
+        } else {
+            app.desk.remember_overwrite = false;
         }
         ui.separator();
         ui.horizontal(|ui| {
@@ -1644,8 +1717,7 @@ pub(crate) fn dialogs(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 }
                 if widgets::button(ui, p, "清空并切换", None, true, true, 34.).clicked() {
                     clear_pw(app);
-                    app.set_format(next);
-                    preset(app, 1);
+                    switch_format(app, next);
                     app.desk.pending = None;
                 }
             });

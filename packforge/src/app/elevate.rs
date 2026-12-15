@@ -5,7 +5,7 @@ use super::*;
 impl App {
     /// 探测输出目录是否可写。失败返回 true 表示需要管理员权限。
     pub(super) fn out_needs_admin(&self) -> bool {
-        if self.ui.page==Page::Extract && self.desk.route==engine::conflicts::Route::Sources{
+        if self.ui.page==Page::Extract && self.desk.route(self.list().len() > 1).per_source(){
             return self.list().iter().filter_map(|x|x.parent()).any(Self::check_output);
         }
         Self::check_output(&self.resolve_out())
@@ -74,7 +74,7 @@ impl App {
             password,
             skip: self.ui.page==Page::Extract && self.desk.conflict==Some(ConflictAct::Skip),
             overwrite:self.ui.page==Page::Extract && self.desk.conflict==Some(ConflictAct::Overwrite),
-            route:self.desk.route,
+            route: self.desk.route(self.list().len() > 1),
         };
         if let Err(e) = spec.write(&job_path) {
             self.toast(format!("无法创建提权作业文件：{e}"), true);
@@ -83,7 +83,7 @@ impl App {
         // 子进程回的是同一个 mode，但本进程这一侧要靠它决定标题/日志，
         // 所以先记下来：窗口一变成进度页，就没有「当前页」可看了。
         self.task.elev_extract = !compress;
-        if !compress{self.desk.conflict=None;}
+        if !compress { self.desk.conflict = self.desk.saved_conflict(); }
         self.desk.output=spec.out_name.as_ref().map(|n|spec.out_dir.join(n));
         self.desk.current=Some(view::desk::Record{inputs:spec.inputs.clone(),dest:spec.out_dir.clone(),mode:spec.mode,partial:false,result:String::new(),name:spec.out_name.clone().unwrap_or_else(||format!("{} 个归档",spec.inputs.len()))});
         let args = vec![

@@ -190,7 +190,7 @@ impl JobSpec {
                 Some(("vrf", v)) => spec.verify = v != "0",
                 Some(("name", v)) => spec.out_name = Some(v.to_string()),
                 Some(("in", v)) => spec.inputs.push(PathBuf::from(v)),
-                Some(("route",v))=>{use super::conflicts::Route;spec.route=match v{"Direct"=>Route::Direct,"Folders"=>Route::Folders,"Sources"=>Route::Sources,_=>Route::Smart};},
+                Some(("route",v))=>{use super::conflicts::Route;spec.route=match v{"Direct"=>Route::Direct,"Folders"=>Route::Folders,"Sources"=>Route::Sources,"SourceFolders"=>Route::SourceFolders,"Smart"=>Route::Smart,_=>Route::Direct};},
                 Some(("overwrite","1"))=>spec.overwrite=true,
                 Some(("out", v)) => spec.out_dir = PathBuf::from(v),
                 Some(("pw", v)) => spec.password = Some(v.to_string()),

@@ -159,8 +159,9 @@ impl App {
             name:opts.out_name.clone().unwrap_or_else(||if opts.inputs.len()>1{format!("{} 个归档",opts.inputs.len())}else{src.as_ref().and_then(|p|p.file_name()).unwrap_or_default().to_string_lossy().into_owned()})
         });
         let job = if mode==Mode::Extract && opts.entries.is_none(){
-            let gate=Conflicts::routed(self.desk.route);
-            gate.set_policy(self.desk.conflict.take());
+            let gate=Conflicts::routed(self.desk.route(opts.inputs.len() > 1));
+            gate.set_policy(self.desk.conflict);
+            self.desk.conflict = self.desk.saved_conflict();
             engine::start_with(opts,gate)
         }else{engine::start(opts)};
         self.task.run_is_extract = mode == Mode::Extract;

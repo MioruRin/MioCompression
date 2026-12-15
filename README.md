@@ -11,13 +11,13 @@
 
 ## 下载与安装
 
-**[v0.3.4 · 文件保护与归档浏览优化](https://github.com/MioruRin/MioCompression/releases/tag/v0.3.4)** 适用于 Windows 10 / 11 x64，处理器需支持 x86-64-v3 指令集基线（包括 AVX2、BMI2 和 FMA）。
+**[v0.3.5 · 记住常用设置，精简解压方式](https://github.com/MioruRin/MioCompression/releases/tag/v0.3.5)** 适用于 Windows 10 / 11 x64，处理器需支持 x86-64-v3 指令集基线（包括 AVX2、BMI2 和 FMA）。
 
 | 下载 | 使用方法 |
 | --- | --- |
-| [安装版 EXE](https://github.com/MioruRin/MioCompression/releases/download/v0.3.4/MioCompression-Setup.exe) | 日常使用推荐。按当前用户安装，默认目录为 `%LOCALAPPDATA%\Programs\MioCompression`。 |
-| [便携版 ZIP](https://github.com/MioruRin/MioCompression/releases/download/v0.3.4/MioCompression-Portable.zip) | 完整解压后运行 `MioCompression.exe`。保留同目录的 `7z.dll`、`menu` 和 `res`，移动时一起移动。 |
-| [SHA256SUMS.txt](https://github.com/MioruRin/MioCompression/releases/download/v0.3.4/SHA256SUMS.txt) | 用 PowerShell 的 `Get-FileHash` 计算下载文件的 SHA-256，与同名记录核对。 |
+| [安装版 EXE](https://github.com/MioruRin/MioCompression/releases/download/v0.3.5/MioCompression-Setup.exe) | 日常使用推荐。按当前用户安装，默认目录为 `%LOCALAPPDATA%\Programs\MioCompression`。 |
+| [便携版 ZIP](https://github.com/MioruRin/MioCompression/releases/download/v0.3.5/MioCompression-Portable.zip) | 完整解压后运行 `MioCompression.exe`。保留同目录的 `7z.dll`、`menu` 和 `res`，移动时一起移动。 |
+| [SHA256SUMS.txt](https://github.com/MioruRin/MioCompression/releases/download/v0.3.5/SHA256SUMS.txt) | 用 PowerShell 的 `Get-FileHash` 计算下载文件的 SHA-256，与同名记录核对。 |
 
 两种版本都能在「设置 → 系统集成」管理文件关联与右键菜单。便携版也会把偏好和密码库保存在当前 Windows 用户的应用数据目录。
 
@@ -45,10 +45,12 @@
 
 | 解压方式 | 文件会放在哪里 |
 | --- | --- |
-| 自动整理目录 | 保留归档已有的单一顶层目录，散落的文件放入新建文件夹。 |
-| 各自创建同名文件夹 | 每个包独占一个文件夹。目录重名时追加编号。 |
-| 直接解压到指定目录 | 把包内目录结构展开到同一个目标位置。 |
-| 分别解压到各自源目录 | 每个包在自己的源目录下展开。 |
+| 按原目录结构解压（默认） | 包内顶层内容直接放入目标目录，保留原有子目录。 |
+| 创建同名文件夹解压 | 每个包先创建一个与包同名的文件夹，再按包内结构展开。重名时追加编号。 |
+
+批量解压时，在「保存到」下勾选「使用各压缩包所在目录」，即可把结果分别放在各压缩包旁边。两种解压方式都支持这个选项，处理单个压缩包时该选项不生效。
+
+程序会记住解压方式和同名处理规则。「覆盖已有文件」默认只对本次有效，勾选「以后也直接覆盖同名文件」后才会持续生效。切换压缩格式时会恢复该格式上次使用的参数，手动保存的预设保持独立。文件加密开关会保留，密码需重新输入。
 
 ![樱粉深色工作区中的归档目录、解压方式与密码选项](docs/images/extract-dark.png)
 

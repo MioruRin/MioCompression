@@ -243,10 +243,10 @@ impl App {
             password: (!pw.is_empty()).then(|| self.pw.password.clone()),
             entries: None,
         };
-        let route = std::mem::replace(&mut self.desk.route, engine::conflicts::Route::Direct);
+        let create_folder = std::mem::take(&mut self.desk.create_folder);
         let policy = self.desk.conflict.take();
         self.begin_job(opts, Mode::Extract);
-        self.desk.route = route;
+        self.desk.create_folder = create_folder;
         self.desk.conflict = policy;
     }
 

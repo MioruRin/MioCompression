@@ -279,8 +279,6 @@ pub(crate) struct Ui {
     /// 上次已落盘的快照：和当前状态不同才写文件，避免每帧都写磁盘
     pub saved: Prefs,
     pub last_write: Instant,
-    /// 有改动还没写盘（拖动滑块时用来节流）
-    pub save_pending: bool,
 
     /// 排队中的系统对话框请求：下一帧开头执行，避免绘制中途弹窗
     pub pickq: Option<PendingPick>,
@@ -415,7 +413,7 @@ impl App {
 
         let quick = arg_page.is_some() || hooks::quick().is_some();
         let mut app = Self {
-            desk: Default::default(),
+            desk: view::desk::Desk::from_prefs(&prefs),
             quick,
             task_root: hooks::task_root(),
             pv_root: hooks::pv_root(),
@@ -533,7 +531,6 @@ impl App {
                     .main_geom
                     .map(|g| [g[0] as f32, g[1] as f32, g[2] as f32, g[3] as f32]),
                 last_write: Instant::now(),
-                save_pending: false,
                 confirm_close: false,
                 prefs,
                 pickq: None,
@@ -745,6 +742,11 @@ impl App {
             pink:self.ui.prefs.pink,
             follow_dark: self.ui.prefs.follow_dark,
             nav_collapsed: self.ui.nav_collapsed,
+            route: self.desk.route(true),
+            conflict: self.desk.saved_conflict(),
+            encrypt: self.desk.encrypt,
+            advanced: self.ui.prefs.advanced,
+            last_options: self.ui.prefs.last_options.clone(),
             open_after: self.opt.open_after,
             update_check: self.ui.prefs.update_check,
             format: format_code(self.opt.format).to_string(),
@@ -774,19 +776,16 @@ impl App {
     /// 状态有变化就落盘（节流 0.6s，拖动滑块不会狂写磁盘）。
     pub(super) fn persist(&mut self) {
         let snap = self.snapshot();
-        if snap != self.ui.saved {
-            self.ui.saved = snap;
-            self.ui.save_pending = true;
-        }
-        if self.ui.save_pending && self.ui.last_write.elapsed().as_millis() >= 600 {
-            self.ui.saved.save();
+        if snap != self.ui.saved && self.ui.last_write.elapsed().as_millis() >= 600 {
+            if snap.save_changes(&self.ui.saved).is_ok() {
+                self.ui.saved = snap;
+            }
             self.ui.last_write = Instant::now();
-            self.ui.save_pending = false;
         }
     }
 
     pub(super) fn resolve_out(&self) -> PathBuf {
-        if self.ui.page==Page::Extract && self.desk.route==engine::conflicts::Route::Sources{
+        if self.ui.page==Page::Extract && self.desk.route(self.list().len() > 1).per_source(){
             if let Some(p)=self.list().first().and_then(|x|x.parent()){return p.to_path_buf();}
         }
         if self.quick {
@@ -1204,7 +1203,7 @@ impl eframe::App for App {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         }
-        self.snapshot().save();
+        let _ = self.snapshot().save_changes(&self.ui.saved);
     }
 }
 
