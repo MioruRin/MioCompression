@@ -82,6 +82,8 @@ CASES = [
     ("vault", {"MIO_PAGE": "vault", "MIO_DEMO_VAULT": "1"}, False),
     ("engine", {"MIO_PAGE": "engine"}, False),
     ("appearance", {"MIO_PAGE": "appearance"}, False),
+    ("appearance-custom", {"MIO_PAGE": "appearance", "MIO_PALETTE": "mint", "MIO_CUSTOM": "1"}, False),
+    ("appearance-narrow", {"MIO_PAGE": "appearance", "MIO_PALETTE": "pink", "MIO_CUSTOM": "1", "MIO_W": "760", "MIO_H": "680"}, False),
     ("integrate", {"MIO_PAGE": "integrate"}, False),
     ("about", {"MIO_PAGE": "about"}, False),
     ("pv-list", {"MIO_PREVIEW": ZIPIN, "MIO_PVSHOT": "1", "MIO_PV_WAIT": "1"}, False),

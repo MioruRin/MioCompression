@@ -18,17 +18,34 @@ impl App {
                 return theme::blend(from, to, e);
             }
         }
-        theme::palette(self.ui.dark, self.ui.prefs.pink)
+        self.target_pal()
     }
 
     /// 目标色板（不考虑过渡）
-    fn target_pal(&self) -> Pal {
-        theme::palette(self.ui.dark, self.ui.prefs.pink)
+    pub(super) fn target_pal(&self) -> Pal {
+        let scope = if self.quick {
+            "quick"
+        } else if self.task_root {
+            "tasks"
+        } else if self.pv_root && self.pv.open {
+            "archive"
+        } else {
+            match self.ui.page {
+                Page::Compress => "compress",
+                Page::Extract => "extract",
+                Page::Vault => "vault",
+                Page::History => "tasks",
+                _ => "settings",
+            }
+        };
+        self.scoped_pal(scope)
+    }
+    pub(super) fn scoped_pal(&self, scope: &str) -> Pal {
+        self.ui.prefs.colors.resolve(self.ui.dark, scope)
     }
 
     /// 从当前色板过渡到当前偏好。点预选色、开关「跟随系统」都走这里。
-    pub(super) fn retarget(&mut self, ctx: &egui::Context, secs: f32) {
-        let from = self.pal();
+    pub(super) fn retarget(&mut self, ctx: &egui::Context, from: Pal, secs: f32) {
         let to = self.target_pal();
         self.ui.theme_fade = Some((from, to, Instant::now()));
         self.ui.fade_secs = secs;
@@ -74,22 +91,27 @@ impl App {
         let Some(hwnd) = self.sys.hwnd else {
             return;
         };
-        if self.ui.chrome_applied == Some(self.ui.dark) {
+        let pal = self.target_pal();
+        let archive = self.scoped_pal("archive");
+        let task = self.scoped_pal("tasks");
+        let key = (pal.dark, pal.bg, archive.bg, task.bg);
+        if self.ui.chrome_applied == Some(key) {
             return;
         }
         if self.ui.chrome_applied.is_none() {
-            if !winfx::prepare(hwnd, self.ui.dark) {
+            if !winfx::prepare(hwnd, &pal) {
                 return;
             }
         } else {
-            winfx::set_dark_title(hwnd, self.ui.dark);
-            for child in [self.pv.hwnd, self.taskwin.hwnd].into_iter().flatten() {
+            winfx::set_dark_title(hwnd, &pal);
+            for (child, colors) in [(self.pv.hwnd, archive), (self.taskwin.hwnd, task)] {
+                let Some(child) = child else { continue };
                 if child != hwnd {
-                    winfx::set_dark_title(child, self.ui.dark);
+                    winfx::set_dark_title(child, &colors);
                 }
             }
         }
-        self.ui.chrome_applied = Some(self.ui.dark);
+        self.ui.chrome_applied = Some(key);
         // 面板填充色变了，样式得重刷一遍
         self.ui.applied_pal = None;
     }
@@ -138,14 +160,14 @@ pub(super) fn window_button(
         .animate_bool_with_time(resp.id, resp.hovered(), 0.08);
     if t > 0.0 {
         let fill = if is_close {
-            theme::kind::VIDEO.gamma_multiply(t)
+            p.close_hover().gamma_multiply(t)
         } else {
             p.hover.gamma_multiply(t)
         };
         ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
     }
     let fg = if is_close && t > 0.6 {
-        Color32::WHITE
+        p.on_status()
     } else {
         // 用正文色而不是次级灰：浅色主题下 10px 的细线灰字几乎看不见
         p.text

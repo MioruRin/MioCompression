@@ -33,25 +33,20 @@ pub(super) fn row(
         ui.label(title)
             .on_hover_text("每个分卷的容量上限，留空或填 0 不分卷。解压时需保留全部分卷。");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let field = ui.add_sized(
-                [86., theme::CONTROL_H],
+            let field = widgets::sized_edit(
+                ui,
+                p,
+                86.,
                 TextEdit::singleline(text)
                     .id_salt(("volume_mb", format.code()))
                     .hint_text("不分卷")
-                    .margin(egui::Margin::symmetric(8, 6))
-                    .horizontal_align(egui::Align::Min)
-                    .desired_width(70.),
+                    .horizontal_align(egui::Align::Min),
             );
             let max = format.vol_max_mb();
             if let Some(n) = parse(text, format) {
                 *value = n;
             } else {
-                ui.painter().rect_stroke(
-                    field.rect,
-                    theme::RADIUS,
-                    Stroke::new(1., p.err),
-                    egui::StrokeKind::Inside,
-                );
+                widgets::field_error(ui, p, field.interact_rect);
                 if !narrow && ui.available_width() >= 60. {
                     ui.add(
                         egui::Label::new(T::new(format!("0–{max}")).color(p.err).size(12.))

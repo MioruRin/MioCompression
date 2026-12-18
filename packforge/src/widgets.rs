@@ -226,7 +226,7 @@ pub fn dialog_frame(ctx: &Context, p: &Pal) -> egui::Frame {
 }
 
 pub fn dialog_backdrop(p: &Pal) -> Color32 {
-    Color32::from_black_alpha(if p.dark { 140 } else { 92 })
+    p.modal_scrim()
 }
 
 pub fn paint_dialog(ui: &Ui, p: &Pal, card: Rect) {
@@ -374,11 +374,11 @@ pub fn paint_button(
         match kind {
             BtnKind::Primary => {
                 let fill = if press {
-                    theme::mix(p.accent, Color32::BLACK, 0.10)
+                    p.accent_pressed()
                 } else {
-                    theme::mix(p.accent, p.accent_hover, hover)
+                    theme::mix(p.primary, p.primary_ink, hover * 0.055)
                 };
-                (fill, fill, p.on_accent)
+                (fill, fill, p.primary_ink)
             }
             BtnKind::Secondary => {
                 let fill = theme::mix(p.card_alt, p.hover_strong, hover);
@@ -395,12 +395,8 @@ pub fn paint_button(
                 )
             }
             BtnKind::Danger => {
-                let fill = if press {
-                    theme::mix(p.err, Color32::BLACK, 0.14)
-                } else {
-                    theme::mix(p.err, Color32::WHITE, hover * 0.14)
-                };
-                (fill, fill, p.on_accent)
+                let fill = p.danger_fill(press, hover);
+                (fill, fill, p.on_status())
             }
         }
     };
@@ -703,16 +699,22 @@ pub fn segment_surface(ui: &Ui, p: &Pal, resp: &Response, on: bool, h: f32) {
     let cell = resp.rect;
     let tile = cell.shrink(3.);
     if on {
-        ui.painter()
-            .rect_filled(tile, 0, if p.dark { p.sel } else { p.card });
-        ui.painter().hline(
-            tile.x_range(),
-            tile.bottom() - 1.,
-            Stroke::new(2., p.accent),
+        ui.painter().rect_filled(
+            tile,
+            0,
+            theme::mix(p.card, p.mark, if p.dark { 0.15 } else { 0.10 }),
+        );
+        ui.painter().rect_filled(
+            Rect::from_min_size(
+                tile.min + egui::vec2(0., 5.),
+                egui::vec2(2.5, tile.height() - 10.),
+            ),
+            0,
+            p.mark,
         );
     } else if h > 0. {
         ui.painter()
-            .rect_filled(tile, 0, theme::mix(p.card_alt, p.hover_strong, h));
+            .rect_filled(tile, 0, theme::mix(p.card, p.text, 0.055 * h));
     }
     if resp.has_focus() {
         ui.painter()
@@ -736,7 +738,7 @@ pub fn segmented_ex(
     let (inner, _) = ui.allocate_exact_size(Vec2::new(w, 34.), Sense::hover());
     let preference = matches!(key, "level" | "tool-format");
     if preference {
-        ui.painter().rect_filled(inner, theme::RADIUS, p.card_alt);
+        ui.painter().rect_filled(inner, theme::RADIUS, p.card);
     }
     let cell_w = inner.width() / options.len() as f32;
     let mut out = None;
@@ -943,7 +945,7 @@ pub fn progress_bar_ex(ui: &mut Ui, p: &Pal, ratio: f32, height: f32, running: b
         painter.with_clip_rect(bar).rect_filled(
             highlight,
             CornerRadius::same(theme::RADIUS),
-            Color32::from_white_alpha(34),
+            p.progress_highlight(),
         );
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(16));
@@ -1058,7 +1060,7 @@ pub fn quiet_action(ui: &mut Ui, p: &Pal, label: &str, danger: bool) -> Response
         label,
         font,
         if danger {
-            theme::mix(p.text3, p.err, h)
+            p.err
         } else {
             theme::mix(p.text3, p.text, h)
         },
@@ -1724,18 +1726,15 @@ pub fn integer_field<N: egui::emath::Numeric>(
                 current.to_string()
             }
         });
-    let bg = ui.painter().add(egui::Shape::Noop);
-    let resp = ui.add_sized(
-        [width, theme::CONTROL_H],
+    let resp = sized_edit(
+        ui,
+        p,
+        width,
         egui::TextEdit::singleline(&mut draft)
-            .frame(false)
             .id(id)
             .hint_text(zero_hint)
-            .margin(egui::Margin::symmetric(6, 6))
-            .desired_width(width - 12.)
             .clip_text(true),
     );
-    field_surface(ui, p, bg, &resp);
     let lo = range.start().to_f64() as i64;
     let hi = range.end().to_f64() as i64;
     let number = if draft.is_empty() && !zero_hint.is_empty() {
@@ -1748,12 +1747,7 @@ pub fn integer_field<N: egui::emath::Numeric>(
             *value = N::from_f64(n as f64);
         }
     } else if resp.has_focus() {
-        ui.painter().rect_stroke(
-            resp.rect,
-            theme::RADIUS,
-            Stroke::new(1., p.err),
-            StrokeKind::Inside,
-        );
+        field_error(ui, p, resp.interact_rect);
     }
     if resp.has_focus() {
         ui.data_mut(|d| d.insert_temp(id, draft));
@@ -1769,25 +1763,49 @@ fn field_surface(ui: &Ui, p: &Pal, bg: egui::layers::ShapeIdx, resp: &Response) 
     if !rect.is_positive() {
         return;
     }
-    let fill = if resp.hovered() {
-        theme::mix(p.card, p.hover_strong, 0.25)
+    ui.painter()
+        .set(bg, egui::Shape::rect_filled(rect, theme::RADIUS, p.card));
+    field_line(ui, p, rect, resp.has_focus(), p.field);
+}
+
+pub fn field_error(ui: &Ui, p: &Pal, r: Rect) {
+    ui.painter()
+        .hline(r.x_range(), r.bottom() - 1., Stroke::new(2., p.err));
+}
+
+pub fn field_line(ui: &Ui, p: &Pal, r: Rect, focused: bool, idle: Color32) {
+    let stroke = if focused {
+        Stroke::new(2., p.accent)
     } else {
-        p.card
+        Stroke::new(1., idle)
     };
     ui.painter()
-        .set(bg, egui::Shape::rect_filled(rect, theme::RADIUS, fill));
-    ui.painter().hline(
-        rect.x_range(),
-        rect.bottom() - 0.5,
-        Stroke::new(1., if resp.hovered() { p.text3 } else { p.border }),
+        .hline(r.x_range(), r.bottom() - stroke.width * 0.5, stroke);
+}
+
+pub fn fixed_edit(
+    ui: &mut Ui,
+    p: &Pal,
+    r: Rect,
+    inner: Rect,
+    edit: egui::TextEdit<'_>,
+) -> Response {
+    ui.painter().rect_filled(r, theme::RADIUS, p.card);
+    let resp = ui.put(inner, edit.frame(false));
+    field_line(ui, p, r, resp.has_focus(), p.field);
+    resp
+}
+
+pub fn sized_edit(ui: &mut Ui, p: &Pal, width: f32, edit: egui::TextEdit<'_>) -> Response {
+    let bg = ui.painter().add(egui::Shape::Noop);
+    let resp = ui.add_sized(
+        [width, theme::CONTROL_H],
+        edit.frame(false)
+            .margin(theme::FIELD_PAD)
+            .desired_width(width - theme::FIELD_PAD.sum().x),
     );
-    if resp.has_focus() {
-        ui.painter().hline(
-            rect.x_range(),
-            rect.bottom() - 1.,
-            Stroke::new(2., p.accent),
-        );
-    }
+    field_surface(ui, p, bg, &resp);
+    resp
 }
 
 pub fn line_edit(ui: &mut Ui, p: &Pal, edit: egui::TextEdit<'_>) -> Response {
@@ -1861,15 +1879,8 @@ pub fn show_dropdown(
         ui.memory_mut(|m| m.toggle_popup(id));
     }
     let open = ui.memory(|m| m.is_popup_open(id));
-    let hot = resp.hovered() || resp.has_focus();
-    let fill = if open {
-        p.sel
-    } else if hot {
-        p.hover_strong
-    } else {
-        p.card_alt
-    };
-    ui.painter().rect_filled(r, theme::RADIUS, fill);
+    ui.painter().rect_filled(r, theme::RADIUS, p.card);
+    field_line(ui, p, r, open || resp.has_focus(), p.field);
     value_text(
         ui,
         p,
@@ -1879,10 +1890,6 @@ pub fn show_dropdown(
         p.text,
     );
     menu_arrow(ui, r, p.text2, open);
-    if resp.has_focus() && !open {
-        ui.painter()
-            .hline(r.x_range(), r.bottom() - 1., Stroke::new(1., p.accent));
-    }
     if open && !ui.is_rect_visible(r) {
         ui.memory_mut(|m| m.close_popup());
     } else if open {
@@ -1951,15 +1958,19 @@ pub fn section_frame(p: &Pal) -> egui::Frame {
 
 pub fn paint_switch(painter: &egui::Painter, center: Pos2, p: &theme::Pal, t: f32) {
     let track = Rect::from_center_size(center, Vec2::new(28., 14.));
-    painter.rect_filled(track, theme::RADIUS, theme::mix(p.card_alt, p.accent, t));
+    painter.rect_filled(track, theme::RADIUS, theme::mix(p.card_alt, p.mark, t));
     painter.rect_stroke(
         track,
         theme::RADIUS,
-        Stroke::new(1., theme::mix(p.border, p.accent, t)),
+        Stroke::new(1., theme::mix(p.border, p.mark, t)),
         StrokeKind::Inside,
     );
     let knob = Rect::from_center_size(center + Vec2::new(14. * t - 7., 0.), Vec2::splat(10.));
-    painter.rect_filled(knob, theme::RADIUS, theme::mix(p.text2, p.on_accent, t));
+    painter.rect_filled(
+        knob,
+        theme::RADIUS,
+        theme::mix(p.text2, theme::contrast_ink(p.mark), t),
+    );
 }
 
 #[cfg(test)]
@@ -2135,7 +2146,12 @@ fn checkbox_label_toggles_and_disabled_row_is_inert() {
         let _ = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 ui.add_enabled_ui(enabled, |ui| {
-                    let r = check(ui, &theme::palette(false, false), &mut checked, "ZIP");
+                    let r = check(
+                        ui,
+                        &theme::palette(false, theme::Preset::Warm),
+                        &mut checked,
+                        "ZIP",
+                    );
                     pos = r.rect.left_center() + Vec2::new(35., 0.);
                     assert_eq!(r.changed(), frame == 2);
                 });
@@ -2143,4 +2159,65 @@ fn checkbox_label_toggles_and_disabled_row_is_inert() {
         });
     }
     assert!(checked);
+}
+
+#[test]
+fn input_hover_preserves_fill_and_line() {
+    for dark in [false, true] {
+        for pink in [
+            theme::Preset::Warm,
+            theme::Preset::Pink,
+            theme::Preset::Mint,
+        ] {
+            let p = theme::palette(dark, pink);
+            let ctx = egui::Context::default();
+            let frame = |events, focus| {
+                let mut r = Rect::NOTHING;
+                let mut hovered = false;
+                let out = ctx.run(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            let mut text = String::new();
+                            let resp = line_edit(
+                                ui,
+                                &p,
+                                egui::TextEdit::singleline(&mut text).margin(theme::FIELD_PAD),
+                            );
+                            r = resp.interact_rect;
+                            hovered = resp.hovered();
+                            if focus {
+                                resp.request_focus();
+                            }
+                        });
+                    },
+                );
+                let mut fill = None;
+                let mut line = None;
+                for clipped in out.shapes {
+                    match clipped.shape {
+                        egui::Shape::Rect(rect) if rect.rect == r => fill = Some(rect.fill),
+                        egui::Shape::LineSegment { points, stroke }
+                            if points[0].x == r.left() && points[1].x == r.right() =>
+                        {
+                            line = Some(stroke)
+                        }
+                        _ => {}
+                    }
+                }
+                (r, hovered, fill, line)
+            };
+            let (r, _, fill, line) = frame(vec![], false);
+            assert_eq!(fill, Some(p.card));
+            assert_eq!(line, Some(Stroke::new(1., p.field)));
+            assert_eq!(
+                frame(vec![egui::Event::PointerMoved(r.center())], true),
+                (r, true, fill, line)
+            );
+            assert_eq!(frame(vec![], false).3, Some(Stroke::new(2., p.accent)));
+        }
+    }
 }

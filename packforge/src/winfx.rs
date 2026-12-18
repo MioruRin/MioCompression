@@ -198,7 +198,7 @@ pub fn hwnd_from_raw(handle: RawWindowHandle) -> Option<Hwnd> {
 }
 
 /// 初始化自绘窗口。只有首次绑定时才重算边框，切换主题只更新 DWM 颜色。
-pub fn prepare(hwnd: Hwnd, dark: bool) -> bool {
+pub fn prepare(hwnd: Hwnd, pal: &crate::theme::Pal) -> bool {
     unsafe {
         if SetWindowSubclass(hwnd, nc_proc, FRAME_ID, 0) == 0 {
             return false;
@@ -225,13 +225,13 @@ pub fn prepare(hwnd: Hwnd, dark: bool) -> bool {
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
         );
     }
-    set_dark_title(hwnd, dark);
+    set_dark_title(hwnd, pal);
     true
 }
 
-pub fn bind_child(title: &str, parent: Option<Hwnd>, dark: bool) -> Option<Hwnd> {
+pub fn bind_child(title: &str, parent: Option<Hwnd>, pal: &crate::theme::Pal) -> Option<Hwnd> {
     let h = find_window(title)?;
-    if Some(h) == parent || !prepare(h, dark) {
+    if Some(h) == parent || !prepare(h, pal) {
         return None;
     }
     if let Some(owner) = parent {
@@ -253,8 +253,8 @@ pub fn set_text(hwnd: Hwnd, text: &str) {
 }
 
 /// 深色标题栏/边框（即使我们用自绘标题栏，任务栏预览和边框也吃这个设置）
-pub fn set_dark_title(hwnd: Hwnd, dark: bool) {
-    let v: i32 = dark as i32;
+pub fn set_dark_title(hwnd: Hwnd, pal: &crate::theme::Pal) {
+    let v: i32 = pal.dark as i32;
     unsafe {
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -263,14 +263,15 @@ pub fn set_dark_title(hwnd: Hwnd, dark: bool) {
             4,
         );
     }
-    set_border(hwnd, dark);
+    set_border(hwnd, pal);
 }
 
 /// 边框色设成窗口自身底色，等于「看不见边框」；失焦时也不会跳出系统浅灰。
 ///
 /// COLORREF 是 0x00BBGGRR，不是 RGB 顺序。
-fn set_border(hwnd: Hwnd, dark: bool) {
-    let c: u32 = if dark { 0x0017_110F } else { 0x00FA_F6F4 };
+fn set_border(hwnd: Hwnd, pal: &crate::theme::Pal) {
+    let color = pal.bg;
+    let c = u32::from_le_bytes([color.r(), color.g(), color.b(), 0]);
     unsafe {
         let _ = DwmSetWindowAttribute(
             hwnd,

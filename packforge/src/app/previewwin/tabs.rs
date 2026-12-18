@@ -86,7 +86,7 @@ pub(super) fn bar(app: &mut App, ui: &mut egui::Ui) {
             }
         }
     }
-    let pal = app.pal();
+    let pal = app.scoped_pal("archive");
     ui.horizontal(|ui| {
         let mut activate = None;
         let mut remove = None;

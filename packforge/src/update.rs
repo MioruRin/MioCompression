@@ -290,11 +290,8 @@ mod tests {
         assert!(tag_of("https://github.com/a/b/releases/tag/").is_none());
     }
 
-    /// 真连一次 GitHub。带 `#[ignore]`：离线构建与 CI 不会碰网络，
-    /// 但改了接口或怀疑「检查更新为什么总失败」时，
-    /// `cargo test --bins live_api -- --ignored` 一条命令就能分清是网络还是解析。
+    /// 默认联网检查 GitHub 发布页。仅离线运行时可显式传入 --skip live_api_reachable。
     #[test]
-    #[ignore]
     fn live_api_reachable() {
         match latest_release() {
             Ok((tag, url)) => {

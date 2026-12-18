@@ -113,13 +113,16 @@ pub fn show(app: &mut App, ctx: &egui::Context, p: &Pal) {
         let ready = ctx.data(|d| d.get_temp::<bool>(key).unwrap_or(false));
         if !ready {
             theme::install_fonts(ctx);
-            theme::apply_style(ctx, p);
+
             ctx.data_mut(|d| d.insert_temp(key, true));
         }
         if ctx.input(|i| i.viewport().close_requested()) {
             close_window(app);
         }
+        let old = ctx.style();
+        theme::apply_style(ctx, p);
         render(app, ctx, p);
+        ctx.set_style(old);
     });
 }
 
@@ -130,7 +133,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, p: &Pal) {
 pub fn render(app: &mut App, ctx: &egui::Context, p: &Pal) {
     app.taskwin.placed = true;
     remember_geom(app, ctx);
-    chrome(app, ctx, p);
+    chrome(app, ctx);
     frame(app, ctx, p);
     // 任务卡住等拍板的两个弹窗：归属这个窗口，不画到主窗口去
     super::view::task_modals(app, ctx, p);
@@ -166,12 +169,12 @@ fn close_window(app: &mut App) {
 
 /// 无边框窗口的补正：圆角、深色标题栏、去掉系统按钮。
 /// HWND 只能靠标题找，找到一次就记住。
-fn chrome(app: &mut App, ctx: &egui::Context, p: &Pal) {
+fn chrome(app: &mut App, ctx: &egui::Context) {
     if app.taskwin.hwnd.is_none() {
         app.taskwin.hwnd = if app.quick || app.task_root {
             app.sys.hwnd
         } else {
-            winfx::bind_child(TITLE, app.sys.hwnd, p.dark)
+            winfx::bind_child(TITLE, app.sys.hwnd, &app.scoped_pal("tasks"))
         };
     }
     super::edge_resize(ctx);
@@ -373,7 +376,11 @@ fn failed_archives(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
 /// 底栏左侧的文字与颜色（准备页）：不能开始的原因直接写在这里，
 /// 输出路径已在表单中显示。
 fn setup_foot(app: &App) -> (String, Color32) {
-    let p = app.pal();
+    let p = if app.quick {
+        app.pal()
+    } else {
+        app.scoped_pal("tasks")
+    };
     if let Some(why) = app.start_blocker() {
         return (why.to_string(), p.warn);
     }
@@ -759,7 +766,7 @@ fn head(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
             painter.with_clip_rect(bar).rect_filled(
                 Rect::from_min_max(Pos2::new(x, bar.top()), Pos2::new(x + band, bar.bottom())),
                 radius,
-                Color32::from_white_alpha(36),
+                p.progress_highlight(),
             );
         }
     }

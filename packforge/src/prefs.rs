@@ -19,7 +19,7 @@ pub struct Prefs {
     pub advanced: bool,
     pub last_options: std::collections::BTreeMap<String, String>,
     pub dark: bool,
-    pub pink: bool,
+    pub colors: crate::theme::Colors,
     /// 浅色/深色跟随系统（`dark` 仍然记住上次手动选的，关掉开关就回到它）
     pub follow_dark: bool,
     /// 左侧导航是否收起成窄图标栏
@@ -84,7 +84,7 @@ impl Default for Prefs {
             advanced: false,
             last_options: Default::default(),
             dark: false,
-            pink: false,
+            colors: Default::default(),
             follow_dark: false,
             nav_collapsed: false,
             open_after: true,
@@ -183,7 +183,9 @@ impl Prefs {
                     me.last_options.insert(k[5..].to_owned(), v.to_owned());
                 }
                 "dark" => me.dark = on,
-                "palette" => me.pink = v == "pink",
+                "palette" => me.colors.preset = crate::theme::Preset::parse(v),
+                "custom_colors" => me.colors.enabled = on,
+                _ if k.starts_with("colors_") => me.colors.load(&k[7..], v),
                 "follow_dark" => me.follow_dark = on,
                 // 只存 6 位；大小写、# 前缀、非法值都在这里洗掉
                 "nav_collapsed" => me.nav_collapsed = on,
@@ -248,7 +250,7 @@ impl Prefs {
         }
         changed!(
             dark,
-            pink,
+            colors,
             follow_dark,
             nav_collapsed,
             open_after,
@@ -393,11 +395,17 @@ impl Prefs {
         );
         // 先写临时文件再改名：中途崩溃也不会留下半截配置
         let mut text = text;
-        text.push_str(if self.pink {
-            "palette=pink\n"
-        } else {
-            "palette=warm\n"
-        });
+        text.push_str(&format!(
+            "palette={}\ncustom_colors={}\n",
+            self.colors.preset.key(),
+            u8::from(self.colors.enabled)
+        ));
+        for (k, colors) in &self.colors.overrides {
+            text.push_str(&format!(
+                "colors_{k}={}\n",
+                colors.map(crate::theme::hex).join(",")
+            ));
+        }
         for (format, values) in &self.profiles {
             text.push_str(&format!("\npreset_{format}={values}\n"));
         }
@@ -479,9 +487,26 @@ mod tests {
     #[test]
     fn obsolete_accent_does_not_replace_palette() {
         let p = Prefs::parse_text("accent=00FF00\nfollow_accent=1\npalette=pink\nfollow_dark=1\n");
-        assert!(p.pink && p.follow_dark);
-        let colors = crate::theme::palette(false, p.pink);
-        assert_eq!(colors.accent, egui::Color32::from_rgb(0xB8, 0x43, 0x60));
+        assert!(p.colors.preset == crate::theme::Preset::Pink && p.follow_dark);
+        let colors = crate::theme::palette(false, p.colors.preset);
+        assert_eq!(colors.mark, egui::Color32::from_rgb(0xA7, 0x57, 0x72));
+    }
+
+    #[test]
+    fn palette_overrides_follow_page_and_mode() {
+        use crate::theme::{hex, Preset};
+        let src="palette=mint\ncustom_colors=1\ncolors_light_global=FAF9F6,F2F1ED,B3E7D9,398C79\ncolors_light_compress=EFEFEE,FFFFFF,123456,654321\ncolors_dark_extract=not-a-color\n";
+        let prefs = Prefs::parse_text(src);
+        let c = Prefs::parse_text(&prefs.encode()).colors;
+        assert_eq!(c.preset, Preset::Mint);
+        assert_eq!(c.overrides.len(), 2);
+        assert_eq!(hex(c.resolve(false, "compress").primary), "123456");
+        assert_eq!(hex(c.resolve(false, "archive").primary), "B3E7D9");
+        assert_eq!(hex(c.resolve(true, "compress").primary), "95D5C3");
+        assert_eq!(
+            c.resolve(false, "compress").err,
+            crate::theme::pal(false).err
+        );
     }
 
     #[test]

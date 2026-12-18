@@ -133,7 +133,9 @@ impl Extensions {
             (ui.ctx().screen_rect().bottom() - ui.next_widget_position().y - 60.).clamp(150., 360.);
         let popup = widgets::show_dropdown(ui, p, "archive-extension", 152., &title, room, |ui| {
             ui.spacing_mut().item_spacing.y = theme::GAP_2;
-            ui.add(
+            widgets::line_edit(
+                ui,
+                p,
                 egui::TextEdit::singleline(&mut self.search)
                     .hint_text("搜索扩展名")
                     .margin(theme::FIELD_PAD)

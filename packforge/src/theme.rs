@@ -23,10 +23,11 @@ use egui::{Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Text
 
 // ───────── colour palette ─────────
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Pal {
     pub dark: bool,
     pub bg: Color32,
+    pub sidebar: Color32,
     pub surface: Color32,
     pub card: Color32,
     pub card_alt: Color32,
@@ -35,6 +36,10 @@ pub struct Pal {
     pub text: Color32,
     pub text2: Color32,
     pub text3: Color32,
+    pub primary: Color32,
+    pub primary_ink: Color32,
+    pub field: Color32,
+    pub mark: Color32,
     pub accent: Color32,
     pub accent_hover: Color32,
     pub accent_dim: Color32,
@@ -67,6 +72,7 @@ pub fn blend(a: &Pal, b: &Pal, t: f32) -> Pal {
     Pal {
         dark: if t < 0.5 { a.dark } else { b.dark },
         bg: m(a.bg, b.bg),
+        sidebar: m(a.sidebar, b.sidebar),
         surface: m(a.surface, b.surface),
         card: m(a.card, b.card),
         card_alt: m(a.card_alt, b.card_alt),
@@ -75,6 +81,10 @@ pub fn blend(a: &Pal, b: &Pal, t: f32) -> Pal {
         text: m(a.text, b.text),
         text2: m(a.text2, b.text2),
         text3: m(a.text3, b.text3),
+        primary: m(a.primary, b.primary),
+        primary_ink: m(a.primary_ink, b.primary_ink),
+        field: m(a.field, b.field),
+        mark: m(a.mark, b.mark),
         accent: m(a.accent, b.accent),
         accent_hover: m(a.accent_hover, b.accent_hover),
         accent_dim: m(a.accent_dim, b.accent_dim),
@@ -94,18 +104,23 @@ pub fn pal(dark: bool) -> Pal {
         Pal {
             dark,
             bg: Color32::from_rgb(0x1A, 0x1B, 0x19),
+            sidebar: Color32::from_rgb(0x23, 0x24, 0x22),
             surface: Color32::from_rgb(0x23, 0x24, 0x22),
             card: Color32::from_rgb(0x2A, 0x2B, 0x28),
             card_alt: Color32::from_rgb(0x32, 0x33, 0x2E),
+            field: Color32::from_rgb(0x50, 0x51, 0x49),
             border: Color32::from_rgb(0x50, 0x51, 0x49),
             divider: Color32::from_rgb(0x36, 0x37, 0x33),
             text: Color32::from_rgb(0xF1, 0xF0, 0xE9),
             text2: Color32::from_rgb(0xD0, 0xD0, 0xC7),
             text3: Color32::from_rgb(0xA6, 0xA8, 0x9E),
+            primary: Color32::from_rgb(0xE4, 0xB9, 0x93),
+            mark: Color32::from_rgb(0xE4, 0xB9, 0x93),
             accent: Color32::from_rgb(0xE4, 0xB9, 0x93),
             accent_hover: Color32::from_rgb(0xF0, 0xD1, 0xAF),
             accent_dim: Color32::from_rgb(0x45, 0x3A, 0x30),
             sel: Color32::from_rgb(0x3D, 0x35, 0x2D),
+            primary_ink: Color32::from_rgb(0x19, 0x1A, 0x18),
             on_accent: Color32::from_rgb(0x19, 0x1A, 0x18),
             hover: Color32::from_white_alpha(10),
             hover_strong: Color32::from_rgb(0x3B, 0x3C, 0x36),
@@ -118,18 +133,23 @@ pub fn pal(dark: bool) -> Pal {
         Pal {
             dark,
             bg: Color32::from_rgb(0xF9, 0xF8, 0xF5),
+            sidebar: Color32::from_rgb(0xEC, 0xEA, 0xE4),
             surface: Color32::from_rgb(0xEC, 0xEA, 0xE4),
             card: Color32::from_rgb(0xFF, 0xFE, 0xFA),
             card_alt: Color32::from_rgb(0xE5, 0xE5, 0xDD),
+            field: Color32::from_rgb(0xC9, 0xCB, 0xC1),
             border: Color32::from_rgb(0xC9, 0xCB, 0xC1),
             divider: Color32::from_rgb(0xDE, 0xDE, 0xD5),
             text: Color32::from_rgb(0x26, 0x28, 0x22),
             text2: Color32::from_rgb(0x51, 0x54, 0x4B),
             text3: Color32::from_rgb(0x68, 0x6C, 0x62),
+            primary: Color32::from_rgb(0x28, 0x2B, 0x22),
+            mark: Color32::from_rgb(0x28, 0x2B, 0x22),
             accent: Color32::from_rgb(0x28, 0x2B, 0x22),
             accent_hover: Color32::from_rgb(0x68, 0x52, 0x3B),
             accent_dim: Color32::from_rgb(0xE0, 0xE3, 0xD7),
             sel: Color32::from_rgb(0xE5, 0xE7, 0xDC),
+            primary_ink: Color32::from_rgb(0xFF, 0xFF, 0xFF),
             on_accent: Color32::from_rgb(0xFF, 0xFF, 0xFF),
             hover: Color32::from_black_alpha(7),
             hover_strong: Color32::from_rgb(0xDF, 0xDF, 0xD6),
@@ -141,30 +161,228 @@ pub fn pal(dark: bool) -> Pal {
     }
 }
 
-pub fn palette(dark: bool, pink: bool) -> Pal {
-    let mut p = pal(dark);
-    if pink {
-        let color = |day: u32, night: u32| {
-            let [_, r, g, b] = if dark { night } else { day }.to_be_bytes();
-            Color32::from_rgb(r, g, b)
-        };
-        p.bg = color(0xFFF7F5, 0x231C20);
-        p.surface = color(0xF8E6E5, 0x2B2026);
-        p.card = color(0xFFFCFB, 0x32272D);
-        p.card_alt = color(0xFAEDEC, 0x3F2E35);
-        p.border = color(0xE3C6C7, 0x60424C);
-        p.divider = color(0xEAD2D1, 0x513942);
-        p.text = color(0x342529, 0xFFEFEB);
-        p.text2 = color(0x67484E, 0xE5C3C5);
-        p.text3 = color(0x815E65, 0xD7AEB3);
-        p.accent = color(0xB84360, 0xFFA7B1);
-        p.accent_hover = color(0x9F334F, 0xFFBCC4);
-        p.accent_dim = color(0xF7D0D3, 0x56333E);
-        p.sel = color(0xFBD9DA, 0x67404C);
-        p.on_accent = color(0xFFFFFF, 0x351A22);
-        p.hover_strong = color(0xF6DCDD, 0x563842);
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Preset {
+    #[default]
+    Warm,
+    Pink,
+    Mint,
+}
+impl Preset {
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "pink" => Self::Pink,
+            "mint" => Self::Mint,
+            _ => Self::Warm,
+        }
     }
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Warm => "warm",
+            Self::Pink => "pink",
+            Self::Mint => "mint",
+        }
+    }
+}
+
+pub const SCOPES: [(&str, &str); 8] = [
+    ("global", "全局默认"),
+    ("compress", "压缩"),
+    ("extract", "解压"),
+    ("archive", "归档管理"),
+    ("tasks", "任务中心"),
+    ("quick", "快捷模式"),
+    ("vault", "密码库"),
+    ("settings", "设置"),
+];
+
+#[derive(Clone, PartialEq, Default)]
+pub struct Colors {
+    pub preset: Preset,
+    pub enabled: bool,
+    pub overrides: std::collections::BTreeMap<String, [Color32; 4]>,
+}
+pub fn hex(c: Color32) -> String {
+    format!("{:02X}{:02X}{:02X}", c.r(), c.g(), c.b())
+}
+pub fn parse_hex(v: &str) -> Option<Color32> {
+    let v = v.trim().trim_start_matches('#');
+    if v.len() != 6 || !v.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(rgb(u32::from_str_radix(v, 16).ok()?))
+}
+fn rgb(v: u32) -> Color32 {
+    let [_, r, g, b] = v.to_be_bytes();
+    Color32::from_rgb(r, g, b)
+}
+pub fn scope_key(dark: bool, scope: &str) -> String {
+    format!("{}_{}", if dark { "dark" } else { "light" }, scope)
+}
+impl Colors {
+    pub fn load(&mut self, key: &str, v: &str) {
+        if !SCOPES
+            .iter()
+            .any(|(s, _)| [false, true].iter().any(|d| scope_key(*d, s) == key))
+        {
+            return;
+        }
+        if let Some(cols) = v
+            .split(',')
+            .map(parse_hex)
+            .collect::<Option<Vec<_>>>()
+            .and_then(|v| v.try_into().ok())
+        {
+            self.overrides.insert(key.to_owned(), cols);
+        }
+    }
+    pub fn resolve(&self, dark: bool, scope: &str) -> Pal {
+        let mut p = palette(dark, self.preset);
+        if !self.enabled {
+            return p;
+        }
+        if let Some(&[bg, surface, primary, mark]) = self
+            .overrides
+            .get(&scope_key(dark, scope))
+            .or_else(|| self.overrides.get(&scope_key(dark, "global")))
+        {
+            let original = p;
+            p.sidebar = surface;
+            if p.bg != bg || p.surface != surface {
+                // Keep opposite-brightness sidebars independent of the main form.
+                p.surface = if contrast_ink(bg) == contrast_ink(surface) {
+                    surface
+                } else {
+                    mix(bg, surface, 0.08)
+                };
+            }
+            if p.bg != bg {
+                p.bg = bg;
+                let ink = contrast_ink(bg);
+                let base = pal(ink.r() > 128);
+                p.text = ink;
+                p.text2 = readable(mix(bg, ink, 0.8), bg, 4.5);
+                p.text3 = readable(mix(bg, ink, 0.7), bg, 4.5);
+                p.card = base.card;
+                p.card_alt = mix(bg, ink, 0.13);
+                p.hover_strong = mix(bg, ink, 0.19);
+                p.sel = mix(bg, ink, 0.09);
+                p.divider = mix(bg, ink, 0.15);
+                p.border = mix(bg, ink, 0.36);
+                p.hover = base.hover;
+            }
+            p.primary = primary;
+            p.mark = mark;
+            if primary != original.primary {
+                p.primary_ink = readable(mix(primary, contrast_ink(primary), 0.80), primary, 4.5);
+            }
+            if bg != original.bg || mark != original.mark {
+                p.accents();
+            }
+        }
+        p
+    }
+}
+fn lum(c: Color32) -> f32 {
+    let linear = |x: u8| {
+        let x = x as f32 / 255.;
+        if x <= 0.04045 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b())
+}
+pub fn contrast_ink(c: Color32) -> Color32 {
+    if lum(c) > 0.179 {
+        rgb(0x101212)
+    } else {
+        rgb(0xFAFAF9)
+    }
+}
+fn readable(mut c: Color32, bg: Color32, target: f32) -> Color32 {
+    let ink = contrast_ink(bg);
+    for _ in 0..24 {
+        let (a, b) = (lum(c), lum(bg));
+        if (a.max(b) + 0.05) / (a.min(b) + 0.05) >= target {
+            break;
+        }
+        c = mix(c, ink, 0.12);
+    }
+    c
+}
+impl Pal {
+    pub fn sidebar_palette(mut self) -> Self {
+        if contrast_ink(self.sidebar) != contrast_ink(self.bg) {
+            let base = pal(contrast_ink(self.sidebar).r() > 128);
+            self.card = base.card;
+            self.text = base.text;
+            self.text2 = mix(self.sidebar, self.text, 0.85);
+            self.hover = base.hover;
+            self.accent = readable(self.mark, self.card, 4.5);
+        }
+        self.surface = self.sidebar;
+        self
+    }
+    fn accents(&mut self) {
+        self.accent = readable(self.mark, self.bg, 4.5);
+        self.accent_hover = mix(self.accent, self.text, 0.2);
+        self.on_accent = contrast_ink(self.accent);
+        self.accent_dim = mix(self.bg, self.accent, 0.16);
+        self.field = mix(self.card, readable(self.mark, self.card, 3.), 0.63);
+    }
+}
+pub fn palette(dark: bool, preset: Preset) -> Pal {
+    let mut p = pal(dark);
+    if preset == Preset::Warm {
+        p.field = mix(p.border, p.accent, 0.22);
+        return p;
+    }
+    let color = |day, night| rgb(if dark { night } else { day });
+    p.bg = color(0xFAF9F6, 0x1B1C1D);
+    p.surface = color(0xF2F1ED, 0x222425);
+    p.sidebar = p.surface;
+    p.card = color(0xFFFEFB, 0x2B2D2E);
+    p.card_alt = color(0xE1E3DF, 0x373A3B);
+    p.border = color(0xA9ADA8, 0x656A69);
+    p.sel = color(0xECECE8, 0x2B2E2F);
+    p.hover_strong = color(0xD6D8D4, 0x383B3B);
+    p.text = color(0x272C2A, 0xEDEFEA);
+    let pink = preset == Preset::Pink;
+    p.mark = if pink {
+        color(0xA75772, 0xEFA9C0)
+    } else {
+        color(0x398C79, 0x89D8C2)
+    };
+    p.primary = if pink {
+        color(0xF5C6D6, 0xE8ABBF)
+    } else {
+        color(0xB3E7D9, 0x95D5C3)
+    };
+    p.accents();
+    p.primary_ink = if pink { rgb(0x51293B) } else { rgb(0x173F36) };
+    p.field = if pink {
+        color(0xC29AA9, 0x996F7F)
+    } else {
+        color(0x87B5A9, 0x59877D)
+    };
     p
+}
+
+#[test]
+fn pink_light_controls_stand_out_on_settings_panel() {
+    let p = palette(false, Preset::Pink);
+    let panel = mix(p.bg, p.surface, 0.58);
+    let brightness = |c: Color32| {
+        0.2126 * f32::from(c.r()) + 0.7152 * f32::from(c.g()) + 0.0722 * f32::from(c.b())
+    };
+    // 以灰度差约束层次，避免仅靠粉色饱和度区分交互状态。
+    assert!(brightness(panel) - brightness(p.card_alt) >= 16.);
+    assert!(brightness(p.card_alt) - brightness(p.hover_strong) >= 10.);
+    assert!(brightness(p.card) - brightness(p.sel) >= 16.);
+    assert!(brightness(p.sel) - brightness(p.hover_strong) >= 6.);
+    assert!(brightness(p.card) - brightness(p.border) >= 80.);
 }
 
 /// 空态拖放区的虚线：从「边框灰」往主题色偏一点，跟着主题走。
@@ -172,12 +390,49 @@ pub fn dash(p: &Pal) -> Color32 {
     mix(p.border, p.accent, 0.12)
 }
 
-// ───────── file-type semantic colours ─────────
+impl Pal {
+    pub fn close_hover(&self) -> Color32 {
+        Color32::from_rgb(0xE8, 0x3B, 0x2A)
+    }
+    pub fn on_status(&self) -> Color32 {
+        Color32::WHITE
+    }
+    pub fn toast_icon(&self, err: bool) -> Color32 {
+        alpha(self.on_status(), if err { 40 } else { 34 })
+    }
+    pub fn modal_scrim(&self) -> Color32 {
+        Color32::from_black_alpha(if self.dark { 140 } else { 92 })
+    }
+    pub fn drop_scrim(&self, t: f32) -> Color32 {
+        Color32::from_rgba_unmultiplied(15, 17, 23, (176.0 * t) as u8)
+    }
+    pub fn progress_highlight(&self) -> Color32 {
+        Color32::from_white_alpha(34)
+    }
+    pub fn accent_pressed(&self) -> Color32 {
+        mix(self.primary, self.primary_ink, 0.1)
+    }
+    pub fn danger_fill(&self, press: bool, hover: f32) -> Color32 {
+        if press {
+            mix(self.err, Color32::BLACK, 0.14)
+        } else {
+            mix(self.err, Color32::WHITE, hover * 0.14)
+        }
+    }
+}
 
-pub mod kind {
-    use super::Color32;
-    /// 「正在解压」的进度条走这个偏红的橙色，和压缩时的强调蓝区分开
-    pub const VIDEO: Color32 = Color32::from_rgb(0xE8, 0x3B, 0x2A);
+#[test]
+fn status_colors_ignore_palette_choice() {
+    for dark in [false, true] {
+        let a = palette(dark, Preset::Warm);
+        for preset in [Preset::Mint, Preset::Pink] {
+            let b = palette(dark, preset);
+            assert_eq!(
+                (a.ok, a.warn, a.err, a.close_hover(), a.on_status()),
+                (b.ok, b.warn, b.err, b.close_hover(), b.on_status())
+            );
+        }
+    }
 }
 
 // ───────── fonts ─────────
@@ -368,4 +623,37 @@ pub fn apply_style(ctx: &Context, p: &Pal) {
 
     style.visuals = v;
     ctx.set_style(style);
+}
+
+#[test]
+fn custom_button_does_not_recolor_fields_or_status() {
+    for dark in [false, true] {
+        let mut colors = Colors {
+            enabled: true,
+            preset: Preset::Mint,
+            ..Default::default()
+        };
+        let base = colors.resolve(dark, "global");
+        for primary in [Color32::BLACK, Color32::WHITE, rgb(0xCC8899)] {
+            colors.overrides.insert(
+                scope_key(dark, "global"),
+                [base.bg, base.sidebar, primary, base.mark],
+            );
+            let p = colors.resolve(dark, "compress");
+            assert_eq!(
+                (p.field, p.mark, p.text, p.ok, p.warn, p.err),
+                (base.field, base.mark, base.text, base.ok, base.warn, base.err)
+            );
+            let (a, b) = (lum(p.primary), lum(p.primary_ink));
+            assert!((a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5);
+        }
+        let inverse = pal(!dark).surface;
+        colors.overrides.insert(
+            scope_key(dark, "global"),
+            [base.bg, inverse, base.primary, base.mark],
+        );
+        let p = colors.resolve(dark, "compress");
+        assert_eq!(p.sidebar_palette().surface, inverse);
+        assert_ne!(p.sidebar_palette().text, p.text);
+    }
 }

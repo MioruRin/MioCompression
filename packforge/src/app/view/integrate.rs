@@ -96,16 +96,24 @@ pub(super) fn integrate(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         .color(p.text2),
     );
     ui.add_enabled_ui(loaded && !assoc_busy, |ui| {
-        let cols = ((ui.available_width() / 84.) as usize).clamp(1, 6);
-        ui.spacing_mut().item_spacing.y = 3.;
+        let wide = ui.available_width() >= 530.;
+        let indent = if wide { 128. } else { 0. };
+        let cols = (((ui.available_width() - indent) / 80.) as usize).clamp(1, 6);
+        ui.spacing_mut().item_spacing.y = 4.;
         for (g, title) in ["常用格式", "压缩格式", "镜像与软件包"].iter().enumerate()
         {
             ui.add_space(10.);
-            ui.label(
-                egui::RichText::new(*title)
-                    .font(theme::ui(12.))
-                    .color(p.text3),
-            );
+            if wide {
+                ui.painter().text(
+                    ui.next_widget_position() + egui::vec2(0., 15.),
+                    egui::Align2::LEFT_CENTER,
+                    *title,
+                    theme::semibold(13.),
+                    p.text,
+                );
+            } else {
+                ui.strong(*title);
+            }
             let entries: Vec<_> = kinds
                 .iter()
                 .enumerate()
@@ -113,6 +121,9 @@ pub(super) fn integrate(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
                 .collect();
             for row in entries.chunks(cols) {
                 ui.horizontal(|ui| {
+                    if wide {
+                        ui.add_space(indent - ui.spacing().item_spacing.x);
+                    }
                     let gap = ui.spacing().item_spacing.x;
                     let width = ((ui.available_width() + gap) / cols as f32 - gap).min(120.);
                     for &(i, k) in row {
@@ -139,52 +150,31 @@ pub(super) fn integrate(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
                     }
                 });
             }
+            if g < 2 {
+                ui.add_space(6.);
+                ui.separator();
+            }
         }
-        ui.add_space(16.);
-        if !tab {
-            widgets::check(ui, p, &mut app.ui.paint_icons, "同时更新图标");
-        }
-        ui.add_space(theme::GAP_2);
+        ui.add_space(10.);
+        ui.separator();
+        ui.add_space(10.);
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = theme::GAP_2;
+            ui.spacing_mut().item_spacing.x = 16.;
             if tab {
-                set_all_default = widgets::button_ex(
-                    ui,
-                    p,
-                    "全部设为默认",
-                    None,
-                    widgets::BtnKind::Secondary,
-                    true,
-                    32.,
-                )
-                .clicked();
+                set_all_default = widgets::quiet_action(ui, p, "全部设为默认", false).clicked();
                 clear_all_default = widgets::quiet_action(ui, p, "全部还原", false).clicked();
-                open_settings = widgets::button_ex(
-                    ui,
-                    p,
-                    "Windows 默认应用",
-                    None,
-                    widgets::BtnKind::Secondary,
-                    true,
-                    32.,
-                )
-                .clicked();
+                open_settings = widgets::quiet_action(ui, p, "Windows 默认应用", false).clicked();
             } else {
-                do_register = widgets::button_ex(
-                    ui,
-                    p,
-                    if reg.iter().any(|b| *b) {
-                        "修复已选关联"
-                    } else {
-                        "关联所有格式"
-                    },
-                    None,
-                    widgets::BtnKind::Secondary,
-                    true,
-                    32.,
-                )
-                .clicked();
-                do_unregister = widgets::quiet_action(ui, p, "移除全部关联", true).clicked();
+                widgets::check(ui, p, &mut app.ui.paint_icons, "同时更新图标");
+                let label = if reg.iter().any(|b| *b) {
+                    "修复已选关联"
+                } else {
+                    "关联所有格式"
+                };
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    do_unregister = widgets::quiet_action(ui, p, "移除全部关联", true).clicked();
+                    do_register = widgets::quiet_action(ui, p, label, false).clicked();
+                });
             }
         });
     });
@@ -225,20 +215,21 @@ pub(super) fn integrate(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     ui.add_space(theme::GAP_3);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = theme::GAP_2;
-        menu_install = widgets::button_ex(
-            ui,
-            p,
-            if menu_ok {
-                "修复菜单"
-            } else {
-                "安装菜单"
-            },
-            None,
-            widgets::BtnKind::Secondary,
-            menu_ready,
-            32.,
-        )
-        .clicked();
+        menu_install = ui
+            .add_enabled_ui(menu_ready, |ui| {
+                widgets::quiet_action(
+                    ui,
+                    p,
+                    if menu_ok {
+                        "修复菜单"
+                    } else {
+                        "安装菜单"
+                    },
+                    false,
+                )
+            })
+            .inner
+            .clicked();
         if menu_ok {
             menu_uninstall = widgets::quiet_action(ui, p, "卸载", true).clicked();
         }

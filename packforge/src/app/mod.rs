@@ -252,7 +252,7 @@ pub(crate) struct Ui {
     pub dark: bool,
     /// 上次下发给 egui 的 (深浅, 强调色)：色板变了就重刷内建控件的样式。
     /// 只记深浅是不够的——换主题色后超链接 / 文本选中会停在旧蓝上。
-    pub applied_pal: Option<(bool, [u8; 3])>,
+    pub applied_pal: Option<Pal>,
     pub page: Page,
 
     /// 系统深浅 / 强调色缓存（1s 节流，只在需要时读注册表）
@@ -275,7 +275,7 @@ pub(crate) struct Ui {
     pub theme_fade: Option<(Pal, Pal, Instant)>,
     pub fade_secs: f32,
     /// 上次下发给窗口的深色标记，主题变化时重新下发
-    pub chrome_applied: Option<bool>,
+    pub chrome_applied: Option<(bool, egui::Color32, egui::Color32, egui::Color32)>,
 
     /// 界面偏好（主题、侧栏收起），退出/切换时落盘
     pub prefs: Prefs,
@@ -750,7 +750,7 @@ impl App {
             } else {
                 self.ui.dark
             },
-            pink: self.ui.prefs.pink,
+            colors: self.ui.prefs.colors.clone(),
             follow_dark: self.ui.prefs.follow_dark,
             nav_collapsed: self.ui.nav_collapsed,
             route: self.desk.route(true),
@@ -1159,9 +1159,7 @@ impl eframe::App for App {
             .map(|(_, _, start)| start.elapsed().as_secs_f32() < self.ui.fade_secs + 0.01)
             .unwrap_or(false);
         let p = self.pal();
-        // 守卫要比「深浅 + 强调色」两项：只比深浅的话，换主题色后
-        // egui 内建控件（超链接、文本选中、按下态）会停在旧蓝上
-        let key = (self.ui.dark, [p.accent.r(), p.accent.g(), p.accent.b()]);
+        let key = p;
         if fading || self.ui.applied_pal != Some(key) {
             theme::apply_style(ctx, &p);
             self.ui.applied_pal = Some(key);
@@ -1201,13 +1199,13 @@ impl eframe::App for App {
             view::shell(self, ctx);
 
             // 独立任务窗口：压缩/解压时自己开一个系统窗口，跑完停成结果页
-            taskwin::show(self, ctx, &p);
+            taskwin::show(self, ctx, &self.scoped_pal("tasks"));
         }
 
         // 预览窗口和主 / 任务窗口同级：快捷模式下根窗口是任务窗口，
         // 预览仍要能单独弹出来，所以不能塞进上面两个分支里
         if !(self.pv_root && self.pv.open) {
-            previewwin::show(self, ctx, &p);
+            previewwin::show(self, ctx, &self.scoped_pal("archive"));
         }
 
         if self.desk.quit && !self.pv.open {

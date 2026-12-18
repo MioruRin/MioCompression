@@ -488,14 +488,17 @@ pub fn show(app: &mut App, ctx: &egui::Context, p: &Pal) {
         let key = egui::Id::new("mio-pv-ready");
         if !ctx.data(|d| d.get_temp::<bool>(key).unwrap_or(false)) {
             theme::install_fonts(ctx);
-            theme::apply_style(ctx, p);
+
             ctx.data_mut(|d| d.insert_temp(key, true));
         }
         if ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             close(app);
         }
+        let old = ctx.style();
+        theme::apply_style(ctx, p);
         render(app, ctx, p);
+        ctx.set_style(old);
         if app.ui.pickq.is_some() {
             ctx.request_repaint_of(egui::ViewportId::ROOT);
         }
@@ -569,7 +572,7 @@ fn confirm_changes(app: &mut App, ctx: &egui::Context, p: &Pal) {
 fn render(app: &mut App, ctx: &egui::Context, p: &Pal) {
     app.pv.placed = true;
     remember_geom(app, ctx);
-    chrome(app, ctx, p);
+    chrome(app, ctx);
     pump(app, ctx);
 
     titlebar(app, ctx, p);
@@ -734,12 +737,16 @@ fn remember_geom(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-fn chrome(app: &mut App, ctx: &egui::Context, p: &Pal) {
+fn chrome(app: &mut App, ctx: &egui::Context) {
     if app.pv.hwnd.is_none() {
         app.pv.hwnd = if app.pv_root {
             app.sys.hwnd
         } else {
-            winfx::bind_child(&app.pv.native_title(), app.sys.hwnd, p.dark)
+            winfx::bind_child(
+                &app.pv.native_title(),
+                app.sys.hwnd,
+                &app.scoped_pal("archive"),
+            )
         };
     }
     super::edge_resize(ctx);

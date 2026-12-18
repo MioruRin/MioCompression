@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Vec2};
+use egui::{Align2, CornerRadius, Pos2, Rect, Sense, Stroke, Vec2};
 
 use crate::engine::{self, Format};
 use crate::layout::{overlay_ui, scroll_begin, scroll_end, Btn, Sk, DW, PAD_X, TAIL_DY};

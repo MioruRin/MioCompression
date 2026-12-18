@@ -81,7 +81,8 @@ pub(crate) fn pv_root() -> bool {
 /// 启动时把界面摆成环境变量指定的状态。
 pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
     if let Some(v) = env("MIO_PALETTE") {
-        app.ui.prefs.pink = v == "pink";
+        app.ui.prefs.colors.preset = crate::theme::Preset::parse(&v);
+        app.ui.prefs.colors.enabled = env_os("MIO_CUSTOM");
     }
     // MIO_THEME=light|dark：强制主题
     if let Some(v) = env("MIO_THEME") {

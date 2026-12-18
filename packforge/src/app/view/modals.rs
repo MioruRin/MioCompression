@@ -88,8 +88,6 @@ pub(super) fn pw_add_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 p.text3,
             );
             let fr = sk.rect(0.0, 82.0, 380.0, 34.0);
-            sk.fill(fr, theme::RADIUS as f32, p.card_alt);
-            sk.stroke(fr, theme::RADIUS as f32, p.border, 1.0);
             let mut te = egui::TextEdit::singleline(&mut ed.pw)
                 .frame(false)
                 .font(theme::ui(13.0))
@@ -99,7 +97,10 @@ pub(super) fn pw_add_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
             if !ed.reveal {
                 te = te.password(true);
             }
-            sk.ui.put(
+            widgets::fixed_edit(
+                sk.ui,
+                p,
+                fr,
                 fr.shrink2(Vec2::new(10.0, 6.0))
                     .with_max_x(fr.right() - 34.),
                 te,
@@ -115,8 +116,6 @@ pub(super) fn pw_add_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 p.text3,
             );
             let nr = sk.rect(0.0, 140.0, 380.0, 34.0);
-            sk.fill(nr, theme::RADIUS as f32, p.card_alt);
-            sk.stroke(nr, theme::RADIUS as f32, p.border, 1.0);
             let nte = egui::TextEdit::singleline(&mut ed.note)
                 .frame(false)
                 .font(theme::ui(13.0))
@@ -128,7 +127,7 @@ pub(super) fn pw_add_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                         .color(p.text3)
                         .font(theme::ui(12.0)),
                 );
-            sk.ui.put(nr.shrink2(Vec2::new(10.0, 6.0)), nte);
+            widgets::fixed_edit(sk.ui, p, nr, nr.shrink2(Vec2::new(10.0, 6.0)), nte);
 
             if let Some(e) = &ed.error {
                 widgets::icon(
@@ -243,8 +242,6 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
             // 收窄 84：右边给「密码库」。解压到一半才要密码时，用户十有八九
             // 是存过这条的，不该逼他切回主窗口翻一遍。
             let fr = sk.rect(0.0, 68.0, 296.0, 34.0);
-            sk.fill(fr, theme::RADIUS as f32, p.card_alt);
-            sk.stroke(fr, theme::RADIUS as f32, p.border, 1.0);
             let mut te = egui::TextEdit::singleline(&mut ask.pw)
                 .id(egui::Id::new("pw_ask_field"))
                 .frame(false)
@@ -260,7 +257,10 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
             if !ask.reveal {
                 te = te.password(true);
             }
-            let resp = sk.ui.put(
+            let resp = widgets::fixed_edit(
+                sk.ui,
+                p,
+                fr,
                 fr.shrink2(Vec2::new(10.0, 6.0))
                     .with_max_x(fr.right() - 34.),
                 te,
@@ -315,8 +315,6 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                     p.text3,
                 );
                 let nr = sk.rect(0.0, 156.0, 380.0, 34.0);
-                sk.fill(nr, theme::RADIUS as f32, p.card_alt);
-                sk.stroke(nr, theme::RADIUS as f32, p.border, 1.0);
                 let nte = egui::TextEdit::singleline(&mut ask.note)
                     .id(egui::Id::new("pw_ask_note"))
                     .frame(false)
@@ -329,7 +327,7 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                             .color(p.text3)
                             .font(theme::ui(12.0)),
                     );
-                sk.ui.put(nr.shrink2(Vec2::new(10.0, 6.0)), nte);
+                widgets::fixed_edit(sk.ui, p, nr, nr.shrink2(Vec2::new(10.0, 6.0)), nte);
             }
 
             // 出错原因：保存备注时下移一行，避免压住输入框

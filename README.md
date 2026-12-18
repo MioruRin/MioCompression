@@ -3,9 +3,9 @@
   <h1>MioCompression</h1>
   <p>Windows 压缩工具，支持批量解压、归档预览和任务排队。</p>
   <p>
-    <a href="https://github.com/MioruRin/MioCompression/releases/download/v0.5.1/MioCompression-Setup.exe"><b>下载安装版</b></a>　·
-    <a href="https://github.com/MioruRin/MioCompression/releases/download/v0.5.1/MioCompression-Portable.zip"><b>下载便携版</b></a>　·
-    <a href="https://github.com/MioruRin/MioCompression/releases/tag/v0.5.1">v0.5.1 更新日志</a>
+    <a href="https://github.com/MioruRin/MioCompression/releases/download/v0.6.0/MioCompression-Setup.exe"><b>下载安装版</b></a>　·
+    <a href="https://github.com/MioruRin/MioCompression/releases/download/v0.6.0/MioCompression-Portable.zip"><b>下载便携版</b></a>　·
+    <a href="https://github.com/MioruRin/MioCompression/releases/tag/v0.6.0">v0.6.0 更新日志</a>
   </p>
 </div>
 
@@ -25,7 +25,7 @@
 - **安装版** 适合日常使用。运行安装程序，默认安装到当前用户的 `%LOCALAPPDATA%\Programs\MioCompression`。
 - **便携版** 完整解压后运行 `MioCompression.exe`。移动时保留同目录的 `7z.dll`、`menu` 和 `res`。偏好和密码库仍保存在当前用户的应用数据目录。
 
-下载后可用 PowerShell 的 `Get-FileHash` 核对 [SHA-256 校验清单](https://github.com/MioruRin/MioCompression/releases/download/v0.5.1/SHA256SUMS.txt)。
+下载后可用 PowerShell 的 `Get-FileHash` 核对 [SHA-256 校验清单](https://github.com/MioruRin/MioCompression/releases/download/v0.6.0/SHA256SUMS.txt)。
 
 ## 压缩
 
@@ -105,7 +105,9 @@
 
 在「设置 → 系统集成」启用右键菜单后，可从资源管理器直接进入快捷任务窗口。Windows 11 新式菜单受系统策略影响。默认打开方式可在 Windows「设置 → 应用 → 默认应用」中调整。
 
-在「设置 → 外观」选择暖灰或樱粉配色，搭配浅色、深色或跟随系统。
+在「设置 → 外观」选择暖灰、樱粉或薄荷，搭配浅色、深色或跟随系统。打开「自定义配色」，可以点色块取色，也可以输入六位色值。先设全局默认，再为压缩、解压、归档管理等页面单独调整。明暗模式分别保存。
+
+![薄荷主题的自定义配色与实时预览](docs/images/appearance-custom-060.png)
 
 ## 开发与反馈
 

@@ -610,23 +610,16 @@ impl<'a, 'b> Sk<'a, 'b> {
 
     /// 输入框外壳：底、描边、右侧动作按钮（从右往左排，和「更改」一致）。
     ///
-    /// `stroke` = (颜色, 线宽)：平常是 `border`/1.0，聚焦时强调色/1.4，
-    /// 地址不合法时 warn 色。返回文字区矩形与被点的按钮下标。
     fn field_frame(
         &self,
         r: Rect,
-        stroke: (Color32, f32),
+        focused: bool,
+        idle: Color32,
         acts: &[&str],
         tag: &str,
     ) -> (Rect, Option<usize>) {
         self.fill(r, theme::RADIUS as f32, self.pal.card);
-        if stroke.1 > 0. {
-            self.painter().hline(
-                r.x_range(),
-                r.bottom() - 1.,
-                egui::Stroke::new(stroke.1, stroke.0),
-            );
-        }
+        widgets::field_line(self.ui, self.pal, r, focused, idle);
         let mut right = r.right() - self.w(6.0);
         let mut hit = None;
         let bh = 24.0;
@@ -714,14 +707,12 @@ impl<'a, 'b> Sk<'a, 'b> {
             self.ui.memory_mut(|m| m.request_focus(fid));
         }
 
-        let stroke = if focused {
-            (self.pal.accent, 1.4)
-        } else if !addr_is_abs(text) {
-            (self.pal.warn, 1.0)
+        let idle = if addr_is_abs(text) {
+            self.pal.field
         } else {
-            (self.pal.border, 1.0)
+            self.pal.warn
         };
-        let (tr, hit) = self.field_frame(r, stroke, acts, "addr-act");
+        let (tr, hit) = self.field_frame(r, focused, idle, acts, "addr-act");
 
         let te = egui::TextEdit::singleline(text)
             .id(fid)
@@ -785,16 +776,7 @@ impl<'a, 'b> Sk<'a, 'b> {
             self.ui.memory_mut(|m| m.request_focus(fid));
         }
 
-        let (tr, hit) = self.field_frame(
-            r,
-            if focused {
-                (self.pal.accent, 1.4)
-            } else {
-                (self.pal.border, 1.0)
-            },
-            acts,
-            "edit-act",
-        );
+        let (tr, hit) = self.field_frame(r, focused, self.pal.field, acts, "edit-act");
 
         let mut te = egui::TextEdit::singleline(text)
             .id(fid)

@@ -120,7 +120,15 @@ pub(super) fn paint_entry(
         0.1,
     );
     if on {
-        s.fill(row, theme::RADIUS as f32, p.accent_dim);
+        s.fill(row, theme::RADIUS as f32, p.sel);
+        s.fill(
+            egui::Rect::from_min_size(
+                row.min + egui::vec2(0., 5.),
+                egui::vec2(3., row.height() - 10.),
+            ),
+            0.,
+            p.mark,
+        );
     } else if hv > 0.001 {
         s.fill(
             row,

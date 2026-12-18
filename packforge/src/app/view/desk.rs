@@ -123,12 +123,14 @@ pub(super) fn nav(app: &mut App, ctx: &egui::Context, p: &Pal) {
     let wide = ctx.screen_rect().width() >= 1070. && !app.ui.nav_collapsed;
     let phase = widgets::sidebar_motion(ctx, "main-nav-width", wide);
     let opacity = egui::remap_clamp(phase, 0.57..=1., 0.0..=1.);
+    let rail = p.sidebar_palette();
     egui::SidePanel::left("rail")
         .resizable(false)
         .exact_width(68. + 114. * phase)
         .show_separator_line(false)
-        .frame(Frame::new().fill(p.surface).inner_margin(12))
+        .frame(Frame::new().fill(rail.surface).inner_margin(12))
         .show(ctx, |ui| {
+            let p = &rail;
             ui.spacing_mut().item_spacing.y = 5.;
             let (r, _) = ui.allocate_exact_size(
                 vec2(ui.available_width(), 44. + 28. * phase),
@@ -363,14 +365,14 @@ pub(super) fn workspace(
         let active = reason.is_none();
         let c = if active {
             if hit.hovered() || hit.has_focus() {
-                p.accent_hover
+                theme::mix(p.primary, p.primary_ink, 0.055)
             } else {
-                p.accent
+                p.primary
             }
         } else {
             theme::mix(panel_bg, p.text, 0.13)
         };
-        let ink = if active { p.on_accent } else { p.text2 };
+        let ink = if active { p.primary_ink } else { p.text2 };
         ui.painter().rect_filled(action, theme::RADIUS, c);
         ui.painter().text(
             action.left_center() + vec2(18., 0.),

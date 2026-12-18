@@ -27,19 +27,9 @@ pub(super) fn toast(ctx: &egui::Context, p: &Pal, msg: &str, err: bool, t0: Inst
     // 成功绿、失败红，统一实心底 + 白字。
     // galley 必须直接用 fg 排版：已排好版的 galley 再传 tint 给 painter.galley 不生效，
     // 之前浅底白字的根因就是这里。
-    let (bg, fg, icbg) = if err {
-        (
-            p.err,
-            Color32::WHITE,
-            Color32::from_rgba_unmultiplied(255, 255, 255, 40),
-        )
-    } else {
-        (
-            p.ok,
-            Color32::WHITE,
-            Color32::from_rgba_unmultiplied(255, 255, 255, 34),
-        )
-    };
+    let bg = if err { p.err } else { p.ok };
+    let fg = p.on_status();
+    let icbg = p.toast_icon(err);
     let mut text = msg.to_string();
     let mut galley = ctx.fonts(|f| f.layout(text.clone(), font.clone(), fg, text_w));
     if galley.size().y > 120.0 {
@@ -78,7 +68,7 @@ pub(super) fn toast(ctx: &egui::Context, p: &Pal, msg: &str, err: bool, t0: Inst
             painter.galley(
                 Pos2::new(r.left() + 36.0, r.center().y - galley.size().y / 2.0),
                 galley,
-                Color32::WHITE,
+                fg,
             );
         }
     }
@@ -104,11 +94,7 @@ pub(super) fn drop_overlay(app: &mut App, ctx: &egui::Context, p: &Pal) {
             ui.set_opacity(t);
             let (r, _) = ui.allocate_exact_size(screen.size(), Sense::hover());
             let painter = ui.painter().clone();
-            painter.rect_filled(
-                r,
-                CornerRadius::ZERO,
-                Color32::from_rgba_unmultiplied(15, 17, 23, (176.0 * t) as u8),
-            );
+            painter.rect_filled(r, CornerRadius::ZERO, p.drop_scrim(t));
             let card = r.shrink(22.0);
             painter.rect_filled(
                 card,
