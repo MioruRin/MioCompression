@@ -12,8 +12,8 @@
 pub mod algo;
 pub mod archive;
 pub mod conflicts;
-pub mod csa;
 pub mod convert;
+pub mod csa;
 pub mod custom;
 pub mod elevate;
 pub mod error;
@@ -25,8 +25,8 @@ pub mod rar;
 pub mod rewrite;
 pub mod selftest;
 pub mod sevenz;
-pub mod sys;
 pub(crate) mod space;
+pub mod sys;
 pub mod verify;
 pub mod zipwrite;
 

@@ -7,7 +7,9 @@ pub(super) fn grid_metrics(width: f32) -> (usize, f32, f32) {
     const MIN_WIDTH: f32 = 116.;
     const MIN_GAP: f32 = 8.;
     let available = (width - GRID_PAD * 2.).max(1.);
-    let cols = ((available + MIN_GAP) / (MIN_WIDTH + MIN_GAP)).floor().max(1.) as usize;
+    let cols = ((available + MIN_GAP) / (MIN_WIDTH + MIN_GAP))
+        .floor()
+        .max(1.) as usize;
     let extra = (available + MIN_GAP) / cols as f32 - MIN_WIDTH - MIN_GAP;
     let gap = (MIN_GAP + extra * 0.35).clamp(MIN_GAP, 20.);
     let card = (available - gap * (cols - 1) as f32) / cols as f32;
@@ -15,8 +17,13 @@ pub(super) fn grid_metrics(width: f32) -> (usize, f32, f32) {
 }
 
 pub(super) fn grid(
-    app: &mut App, sk: &mut Sk, p: &Pal, r: Rect,
-    dirs: &[String], files: &[Row], target_width: f32,
+    app: &mut App,
+    sk: &mut Sk,
+    p: &Pal,
+    r: Rect,
+    dirs: &[String],
+    files: &[Row],
+    target_width: f32,
 ) -> bool {
     let (cols, card_width, step) = grid_metrics(target_width);
     let thumb_h = (CELL_W - 12.0) * 0.75;
@@ -108,7 +115,7 @@ pub(super) fn grid(
                     enqueue(app, &name);
                 }
                 let icon = thumb.center() - Vec2::new(0., 7.);
-                s.icon(icon.x, icon.y, 31., kind_icon(kind), p.text2, 1.6, p.card);
+                s.icon(icon, 31., kind_icon(kind), p.text2, 1.6, p.card);
                 let ext = preview::ext_of(&name).to_uppercase();
                 let ext = widgets::ellipsize(s.ui, &ext, &theme::mono(10.), thumb.width() - 12.);
                 s.text(

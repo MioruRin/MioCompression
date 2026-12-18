@@ -81,7 +81,8 @@ pub fn extract(
     let had_pw = !pw.is_empty();
 
     // 先列目录：拿到体积（进度条用）、布局、加密状态
-    let arc = sevenz_rust2::Archive::open_with_password(path, &pw).map_err(|e| map_err(e, had_pw))?;
+    let arc =
+        sevenz_rust2::Archive::open_with_password(path, &pw).map_err(|e| map_err(e, had_pw))?;
     let mut total = 0u64;
     let mut encrypted = false;
     let mut items: Vec<(String, bool)> = Vec::with_capacity(arc.files.len());

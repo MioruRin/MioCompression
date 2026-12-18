@@ -101,8 +101,16 @@ fn base64_8(b: &[u8; 8]) -> String {
             | c.get(2).copied().unwrap_or(0) as u32;
         out.push(T[(n >> 18) as usize & 63] as char);
         out.push(T[(n >> 12) as usize & 63] as char);
-        out.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
+        out.push(if c.len() > 1 {
+            T[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if c.len() > 2 {
+            T[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
     out
 }
@@ -116,7 +124,8 @@ pub fn userchoice_hash(ext: &str, prog_id: &str, sid: &str, ts_hex: &str) -> Str
     let at = |o: usize| u32::from_le_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]);
 
     let digest = md5(&bytes[..input_len]);
-    let dw = |o: usize| u32::from_le_bytes([digest[o], digest[o + 1], digest[o + 2], digest[o + 3]]);
+    let dw =
+        |o: usize| u32::from_le_bytes([digest[o], digest[o + 1], digest[o + 2], digest[o + 3]]);
     let length_base = input_len as u32;
     let length = u32::from(length_base & 4 <= 1) + (length_base >> 2) - 1;
     let rounds = ((length - 2) >> 1) as usize + 1;
@@ -129,14 +138,26 @@ pub fn userchoice_hash(ext: &str, prog_id: &str, sid: &str, ts_hex: &str) -> Str
         let r0 = at(p).wrapping_add(oh1);
         let r1 = at(p + 4);
         p += 8;
-        let r2a = r0.wrapping_mul(md5a).wrapping_sub(0x10FA_9605u32.wrapping_mul(shr16(r0)));
-        let r2b = 0x79F8_A395u32.wrapping_mul(r2a).wrapping_add(0x689B_6B9Fu32.wrapping_mul(shr16(r2a)));
-        let r3 = 0xEA97_0001u32.wrapping_mul(r2b).wrapping_sub(0x3C10_1569u32.wrapping_mul(shr16(r2b)));
+        let r2a = r0
+            .wrapping_mul(md5a)
+            .wrapping_sub(0x10FA_9605u32.wrapping_mul(shr16(r0)));
+        let r2b = 0x79F8_A395u32
+            .wrapping_mul(r2a)
+            .wrapping_add(0x689B_6B9Fu32.wrapping_mul(shr16(r2a)));
+        let r3 = 0xEA97_0001u32
+            .wrapping_mul(r2b)
+            .wrapping_sub(0x3C10_1569u32.wrapping_mul(shr16(r2b)));
         let r4 = r3.wrapping_add(r1);
         let r5 = cache.wrapping_add(r3);
-        let r6a = r4.wrapping_mul(md5b).wrapping_sub(0x3CE8_EC25u32.wrapping_mul(shr16(r4)));
-        let r6b = 0x59C3_AF2Du32.wrapping_mul(r6a).wrapping_sub(0x2232_E0F1u32.wrapping_mul(shr16(r6a)));
-        oh1 = 0x1EC9_0001u32.wrapping_mul(r6b).wrapping_add(0x35BD_1EC9u32.wrapping_mul(shr16(r6b)));
+        let r6a = r4
+            .wrapping_mul(md5b)
+            .wrapping_sub(0x3CE8_EC25u32.wrapping_mul(shr16(r4)));
+        let r6b = 0x59C3_AF2Du32
+            .wrapping_mul(r6a)
+            .wrapping_sub(0x2232_E0F1u32.wrapping_mul(shr16(r6a)));
+        oh1 = 0x1EC9_0001u32
+            .wrapping_mul(r6b)
+            .wrapping_add(0x35BD_1EC9u32.wrapping_mul(shr16(r6b)));
         oh2 = r5.wrapping_add(oh1);
         cache = oh2;
     }
@@ -151,15 +172,31 @@ pub fn userchoice_hash(ext: &str, prog_id: &str, sid: &str, ts_hex: &str) -> Str
         let r0 = at(p).wrapping_add(oh1);
         p += 8;
         let r1a = r0.wrapping_mul(md5a);
-        let r1b = 0xB111_0000u32.wrapping_mul(r1a).wrapping_sub(0x3067_4EEFu32.wrapping_mul(shr16(r1a)));
-        let r2a = 0x5B9F_0000u32.wrapping_mul(r1b).wrapping_sub(0x78F7_A461u32.wrapping_mul(shr16(r1b)));
-        let r2b = 0x12CE_B96Du32.wrapping_mul(shr16(r2a)).wrapping_sub(0x4693_0000u32.wrapping_mul(r2a));
-        let r3 = 0x1D83_0000u32.wrapping_mul(r2b).wrapping_add(0x257E_1D83u32.wrapping_mul(shr16(r2b)));
+        let r1b = 0xB111_0000u32
+            .wrapping_mul(r1a)
+            .wrapping_sub(0x3067_4EEFu32.wrapping_mul(shr16(r1a)));
+        let r2a = 0x5B9F_0000u32
+            .wrapping_mul(r1b)
+            .wrapping_sub(0x78F7_A461u32.wrapping_mul(shr16(r1b)));
+        let r2b = 0x12CE_B96Du32
+            .wrapping_mul(shr16(r2a))
+            .wrapping_sub(0x4693_0000u32.wrapping_mul(r2a));
+        let r3 = 0x1D83_0000u32
+            .wrapping_mul(r2b)
+            .wrapping_add(0x257E_1D83u32.wrapping_mul(shr16(r2b)));
         let r4a = md5b.wrapping_mul(r3.wrapping_add(at(p - 4)));
-        let r4b = 0x16F5_0000u32.wrapping_mul(r4a).wrapping_sub(0x5D8B_E90Bu32.wrapping_mul(shr16(r4a)));
-        let r5a = 0x96FF_0000u32.wrapping_mul(r4b).wrapping_sub(0x2C7C_6901u32.wrapping_mul(shr16(r4b)));
-        let r5b = 0x2B89_0000u32.wrapping_mul(r5a).wrapping_add(0x7C93_2B89u32.wrapping_mul(shr16(r5a)));
-        oh1 = 0x9F69_0000u32.wrapping_mul(r5b).wrapping_sub(0x405B_6097u32.wrapping_mul(shr16(r5b)));
+        let r4b = 0x16F5_0000u32
+            .wrapping_mul(r4a)
+            .wrapping_sub(0x5D8B_E90Bu32.wrapping_mul(shr16(r4a)));
+        let r5a = 0x96FF_0000u32
+            .wrapping_mul(r4b)
+            .wrapping_sub(0x2C7C_6901u32.wrapping_mul(shr16(r4b)));
+        let r5b = 0x2B89_0000u32
+            .wrapping_mul(r5a)
+            .wrapping_add(0x7C93_2B89u32.wrapping_mul(shr16(r5a)));
+        oh1 = 0x9F69_0000u32
+            .wrapping_mul(r5b)
+            .wrapping_sub(0x405B_6097u32.wrapping_mul(shr16(r5b)));
         oh2 = oh1.wrapping_add(cache).wrapping_add(r3);
         cache = oh2;
     }
@@ -192,15 +229,27 @@ fn current_sid() -> Result<String> {
             bail!("GetTokenInformation 取不到长度");
         }
         let mut buf = vec![0u8; needed as usize];
-        let ok = GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), needed, &mut needed);
+        let ok = GetTokenInformation(
+            token,
+            TokenUser,
+            buf.as_mut_ptr().cast(),
+            needed,
+            &mut needed,
+        );
         CloseHandle(token);
         if ok == 0 {
-            bail!("GetTokenInformation 失败：{}", std::io::Error::last_os_error());
+            bail!(
+                "GetTokenInformation 失败：{}",
+                std::io::Error::last_os_error()
+            );
         }
         let user = &*(buf.as_ptr().cast::<TOKEN_USER>());
         let mut raw = std::ptr::null_mut();
         if ConvertSidToStringSidW(user.User.Sid, &mut raw) == 0 {
-            bail!("ConvertSidToStringSidW 失败：{}", std::io::Error::last_os_error());
+            bail!(
+                "ConvertSidToStringSidW 失败：{}",
+                std::io::Error::last_os_error()
+            );
         }
         let mut s = String::new();
         let mut q = raw;
@@ -241,17 +290,15 @@ pub fn userchoice_path(ext: &str) -> String {
 /// 键上系统给当前用户挂了「拒绝写入」，直接 `set_value` 会失败；顺序是先算好哈希，
 /// 整个删掉旧键，再原样建回来写两个值。
 pub fn set_default(ext: &str, prog_id: &str) -> Result<()> {
-    let hash = userchoice_hash(
-        &format!(".{ext}"),
-        prog_id,
-        &current_sid()?,
-        &minute_hex()?,
-    );
+    let hash = userchoice_hash(&format!(".{ext}"), prog_id, &current_sid()?, &minute_hex()?);
     let cu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
     let path = userchoice_path(ext);
     // 删旧键：一次走 HKCU 直删，一次走父键删子键，任一条成功即可
-    let parent = format!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.{ext}");
-    if let Ok(pk) = cu.open_subkey_with_flags(&parent, winreg::enums::KEY_READ | winreg::enums::KEY_WRITE) {
+    let parent =
+        format!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.{ext}");
+    if let Ok(pk) =
+        cu.open_subkey_with_flags(&parent, winreg::enums::KEY_READ | winreg::enums::KEY_WRITE)
+    {
         let _ = pk.delete_subkey("UserChoice");
     }
     let _ = cu.delete_subkey(&path);
@@ -277,8 +324,11 @@ pub fn clear_default(ext: &str, ours: &[&str]) {
     if !mine {
         return;
     }
-    let parent = format!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.{ext}");
-    if let Ok(pk) = cu.open_subkey_with_flags(&parent, winreg::enums::KEY_READ | winreg::enums::KEY_WRITE) {
+    let parent =
+        format!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.{ext}");
+    if let Ok(pk) =
+        cu.open_subkey_with_flags(&parent, winreg::enums::KEY_READ | winreg::enums::KEY_WRITE)
+    {
         let _ = pk.delete_subkey("UserChoice");
     }
     let _ = cu.delete_subkey(&path);
@@ -293,7 +343,10 @@ mod tests {
         let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
         assert_eq!(hex(&md5(b"")), "d41d8cd98f00b204e9800998ecf8427e");
         assert_eq!(hex(&md5(b"abc")), "900150983cd24fb0d6963f7d28e17f72");
-        assert_eq!(hex(&md5(b"The quick brown fox jumps over the lazy dog")), "9e107d9d372bb6826bd81d3542a419d6");
+        assert_eq!(
+            hex(&md5(b"The quick brown fox jumps over the lazy dog")),
+            "9e107d9d372bb6826bd81d3542a419d6"
+        );
     }
 
     /// 哈希里的时间戳必须是 UTC：用本地时间会整体偏一个时区，
@@ -312,11 +365,28 @@ mod tests {
     }
 
     #[test]
-    fn hash_is_stable_and_short() {        let h = userchoice_hash(".zip", "MioCompression.zip", "S-1-5-21-1-2-3-1001", "01d3a1b2c3d4e5f6");
+    fn hash_is_stable_and_short() {
+        let h = userchoice_hash(
+            ".zip",
+            "MioCompression.zip",
+            "S-1-5-21-1-2-3-1001",
+            "01d3a1b2c3d4e5f6",
+        );
         assert_eq!(h.len(), 12);
         assert!(h.ends_with('='));
         assert_eq!(h, "czoi6ASiExc=");
-        assert_eq!(userchoice_hash(".7z", "MioCompression.7z", "S-1-5-21-3945121812-2923411201-2555499012-1001", "01da3f2b4c5d6e7f"), "9rZy32Byoco=");
-        assert_eq!(userchoice_hash(".lz4", "MioCompression.lz4", "S-1-5-18", "ffffffffffffffff"), "7H4+H9V6l0E=");
+        assert_eq!(
+            userchoice_hash(
+                ".7z",
+                "MioCompression.7z",
+                "S-1-5-21-3945121812-2923411201-2555499012-1001",
+                "01da3f2b4c5d6e7f"
+            ),
+            "9rZy32Byoco="
+        );
+        assert_eq!(
+            userchoice_hash(".lz4", "MioCompression.lz4", "S-1-5-18", "ffffffffffffffff"),
+            "7H4+H9V6l0E="
+        );
     }
 }

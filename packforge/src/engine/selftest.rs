@@ -23,9 +23,26 @@ fn xorshift(state: &mut u64) -> u64 {
 /// 生成混合样本：一半类文本（高压缩率），一半伪随机（不可压缩）
 fn make_sample(path: &Path, size: usize) -> std::io::Result<()> {
     let words = [
-        "compression", "parallel", "pipeline", "hardware", "acceleration", "throughput", "thread",
-        "block", "checksum", "integrity", "archive", "entropy", "buffer", "kernel", "vector",
-        "指令集", "并行", "分块", "校验", "压缩",
+        "compression",
+        "parallel",
+        "pipeline",
+        "hardware",
+        "acceleration",
+        "throughput",
+        "thread",
+        "block",
+        "checksum",
+        "integrity",
+        "archive",
+        "entropy",
+        "buffer",
+        "kernel",
+        "vector",
+        "指令集",
+        "并行",
+        "分块",
+        "校验",
+        "压缩",
     ];
     let mut f = std::io::BufWriter::with_capacity(1 << 20, File::create(path)?);
     let mut st = 0x1234_5678_9abc_def0u64;
@@ -166,7 +183,10 @@ pub fn run() -> bool {
 /// 引擎缺失时判失败：安装版与便携版都应把 7z.dll 放在程序目录。
 fn native_probe(dir: &Path) -> bool {
     if !super::native::available() {
-        println!("{:<8} ✖ 未找到 7z.dll（安装版与便携版应把它放在程序目录）", "状态");
+        println!(
+            "{:<8} ✖ 未找到 7z.dll（安装版与便携版应把它放在程序目录）",
+            "状态"
+        );
         return false;
     }
     let engine = super::native::engine_path()
@@ -221,7 +241,7 @@ fn vault_roundtrip(dir: &Path) -> bool {
     let mut v = Vault::load();
     let first = v.remember(pw, note);
     let dup = v.remember(pw, note);
-    v.remember("another-one", "临时上传");
+    let second = v.remember("another-one", "临时上传");
     let reloaded = Vault::load();
     let mut kept = reloaded.contains(pw)
         && reloaded
@@ -230,7 +250,7 @@ fn vault_roundtrip(dir: &Path) -> bool {
             .any(|e| e.password == pw && e.note == note);
     // 删除后应消失
     let mut v2 = reloaded;
-    v2.remove(pw);
+    let removed = v2.remove(pw);
     kept &= !Vault::load().contains(pw);
     // 文件确实落在测试目录里
     let on_disk = Vault::path().starts_with(&fake) && Vault::path().exists();
@@ -240,11 +260,13 @@ fn vault_roundtrip(dir: &Path) -> bool {
         None => std::env::remove_var("APPDATA"),
     }
 
-    let ok = first && !dup && kept && on_disk;
-    println!(
-        "写入/去重/删除/落盘{}",
-        if ok { "  ✔" } else { "  ✖" }
-    );
+    let ok = first == Ok(true)
+        && dup == Ok(false)
+        && second == Ok(true)
+        && removed.is_ok()
+        && kept
+        && on_disk;
+    println!("写入/去重/删除/落盘{}", if ok { "  ✔" } else { "  ✖" });
     ok
 }
 
@@ -254,12 +276,23 @@ fn roundtrip_zip(dir: &Path, src: &Path, want: [u8; 32], pw: Option<&str>) -> bo
     let out = dir.join(if enc { "unzip-enc" } else { "unzip" });
     let prog = Progress::new();
     let inputs: Vec<PathBuf> = vec![src.to_path_buf()];
-    let r = archive::create_zip(&pool_dummy(), &inputs, &dst, 6, &prog, pw)
-        .and_then(|_| archive::extract(&pool_dummy(), &dst, &out, &prog, pw, &Conflicts::new(), &mut PathBuf::new()));
+    let r = archive::create_zip(&pool_dummy(), &inputs, &dst, 6, &prog, pw).and_then(|_| {
+        archive::extract(
+            &pool_dummy(),
+            &dst,
+            &out,
+            &prog,
+            pw,
+            &Conflicts::new(),
+            &mut PathBuf::new(),
+        )
+    });
     let ok = match r {
         Ok(_) => {
             let name = src.file_name().unwrap();
-            file_hash(&out.join(name)).map(|h| h == want).unwrap_or(false)
+            file_hash(&out.join(name))
+                .map(|h| h == want)
+                .unwrap_or(false)
         }
         Err(e) => {
             println!("ZIP 往返失败: {e:#}");
@@ -283,24 +316,28 @@ fn roundtrip_zip_mt(dir: &Path, src: &Path, want: [u8; 32], pool: &rayon::Thread
     let out = dir.join("unzip-mt");
     let prog = Progress::new();
     let inputs: Vec<PathBuf> = vec![src.to_path_buf()];
-    let r = archive::create_zip(pool, &inputs, &dst, 6, &prog, None)
-        .and_then(|n| {
-            // 大文件必须能并行：96 MiB / 1 MiB 分块 = 96 块，多线程下应当在数秒内完成
-            println!("ZIP-MT        {:.1} MB（并行 Deflate）", n as f64 / 1048576.0);
-            archive::extract(
-                &pool_dummy(),
-                &dst,
-                &out,
-                &prog,
-                None,
-                &Conflicts::new(),
-                &mut PathBuf::new(),
-            )
-        });
+    let r = archive::create_zip(pool, &inputs, &dst, 6, &prog, None).and_then(|n| {
+        // 大文件必须能并行：96 MiB / 1 MiB 分块 = 96 块，多线程下应当在数秒内完成
+        println!(
+            "ZIP-MT        {:.1} MB（并行 Deflate）",
+            n as f64 / 1048576.0
+        );
+        archive::extract(
+            &pool_dummy(),
+            &dst,
+            &out,
+            &prog,
+            None,
+            &Conflicts::new(),
+            &mut PathBuf::new(),
+        )
+    });
     let ok = match r {
         Ok(o) if o.files == 1 => {
             let name = src.file_name().unwrap();
-            file_hash(&out.join(name)).map(|h| h == want).unwrap_or(false)
+            file_hash(&out.join(name))
+                .map(|h| h == want)
+                .unwrap_or(false)
         }
         Ok(_) => {
             println!("ZIP-MT 解压文件数不对");
@@ -328,14 +365,24 @@ fn roundtrip_tar_zst(dir: &Path, src: &Path, threads: usize, want: [u8; 32]) -> 
         let res = archive::compress_stream_to(Algo::Zstd, 6, threads, t.path(), &dst, &prog);
         drop(t);
         res?;
-        archive::extract(&pool_dummy(), &dst, &out, &prog, None, &Conflicts::new(), &mut PathBuf::new())?;
+        archive::extract(
+            &pool_dummy(),
+            &dst,
+            &out,
+            &prog,
+            None,
+            &Conflicts::new(),
+            &mut PathBuf::new(),
+        )?;
         Ok(())
     })();
 
     let ok = match r {
         Ok(_) => {
             let name = src.file_name().unwrap();
-            file_hash(&out.join(name)).map(|h| h == want).unwrap_or(false)
+            file_hash(&out.join(name))
+                .map(|h| h == want)
+                .unwrap_or(false)
         }
         Err(e) => {
             println!("tar.zst 往返失败: {e:#}");
@@ -550,7 +597,11 @@ pub fn run_job_test() -> bool {
             "{:<12} 压缩: {:<24} 还原: {}  {}",
             label,
             summary,
-            if ok { "✔ 内容一致" } else { "✖ 内容不一致" },
+            if ok {
+                "✔ 内容一致"
+            } else {
+                "✖ 内容不一致"
+            },
             detail
         );
         let _ = std::fs::remove_dir_all(&out);
@@ -559,7 +610,15 @@ pub fn run_job_test() -> bool {
     // 单文件流：.zst / .gz 是新增的输出格式，走的是完全独立的一条编码路径
     let single = src.join("a.txt");
     let expect = std::fs::read(&single).unwrap();
-    for algo in [Algo::Zstd, Algo::Deflate, Algo::Xz, Algo::Lz4, Algo::Snappy, Algo::Brotli, Algo::Bzip2] {
+    for algo in [
+        Algo::Zstd,
+        Algo::Deflate,
+        Algo::Xz,
+        Algo::Lz4,
+        Algo::Snappy,
+        Algo::Brotli,
+        Algo::Bzip2,
+    ] {
         let out = dir.join(format!("raw_{}", algo.ext()));
         let opts = JobOptions {
             mode: Mode::Compress,
@@ -632,12 +691,13 @@ pub fn run_job_test() -> bool {
                     Err(_) => break false,
                 }
             };
-            ok = finished && std::fs::read_dir(&restore)
-                .ok()
-                .and_then(|rd| rd.flatten().map(|e| e.path()).find(|p| p.is_file()))
-                .and_then(|p| std::fs::read(p).ok())
-                .map(|b| b == expect)
-                .unwrap_or(false);
+            ok = finished
+                && std::fs::read_dir(&restore)
+                    .ok()
+                    .and_then(|rd| rd.flatten().map(|e| e.path()).find(|p| p.is_file()))
+                    .and_then(|p| std::fs::read(p).ok())
+                    .map(|b| b == expect)
+                    .unwrap_or(false);
             let _ = std::fs::remove_dir_all(&restore);
         }
         ok_all &= ok;
@@ -645,7 +705,11 @@ pub fn run_job_test() -> bool {
             "{:<12} 压缩: {:<24} 还原: {}",
             format!("单流/{}", algo.label()),
             result,
-            if ok { "✔ 内容一致" } else { "✖ 内容不一致" }
+            if ok {
+                "✔ 内容一致"
+            } else {
+                "✖ 内容不一致"
+            }
         );
         let _ = std::fs::remove_dir_all(&out);
     }

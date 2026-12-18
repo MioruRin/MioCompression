@@ -21,12 +21,14 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
-use windows::core::{implement, GUID, HRESULT, Interface, PWSTR, Result};
+use windows::core::{implement, Interface, Result, GUID, HRESULT, PWSTR};
 use windows::Win32::Foundation::{
-    CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY, S_FALSE,
-    S_OK,
+    CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY,
+    S_FALSE, S_OK,
 };
-use windows::Win32::System::Com::{CoTaskMemAlloc, CoTaskMemFree, IBindCtx, IClassFactory, IClassFactory_Impl};
+use windows::Win32::System::Com::{
+    CoTaskMemAlloc, CoTaskMemFree, IBindCtx, IClassFactory, IClassFactory_Impl,
+};
 use windows::Win32::UI::Shell::{
     IEnumExplorerCommand, IEnumExplorerCommand_Impl, IExplorerCommand, IExplorerCommand_Impl,
     IShellItemArray, ECF_DEFAULT, ECF_HASSUBCOMMANDS, ECS_ENABLED, ECS_HIDDEN, SIGDN_FILESYSPATH,
@@ -216,11 +218,7 @@ impl IExplorerCommand_Impl for MenuCommand_Impl {
         })
     }
 
-    fn Invoke(
-        &self,
-        items: Option<&IShellItemArray>,
-        _pbc: Option<&IBindCtx>,
-    ) -> Result<()> {
+    fn Invoke(&self, items: Option<&IShellItemArray>, _pbc: Option<&IBindCtx>) -> Result<()> {
         // 顶层那行只负责展开子菜单，点了不做事
         if matches!(self.mode, Mode::Root) {
             return Ok(());
@@ -411,11 +409,20 @@ mod tests {
     fn class_factory_contract() {
         let mut slot = std::ptr::null_mut();
         unsafe {
-            assert_eq!(DllGetClassObject(std::ptr::null(), &IClassFactory::IID, &mut slot), E_INVALIDARG);
-            assert_eq!(DllGetClassObject(&GUID::zeroed(), &IClassFactory::IID, &mut slot), CLASS_E_CLASSNOTAVAILABLE);
+            assert_eq!(
+                DllGetClassObject(std::ptr::null(), &IClassFactory::IID, &mut slot),
+                E_INVALIDARG
+            );
+            assert_eq!(
+                DllGetClassObject(&GUID::zeroed(), &IClassFactory::IID, &mut slot),
+                CLASS_E_CLASSNOTAVAILABLE
+            );
             assert!(slot.is_null());
             assert_eq!(DllCanUnloadNow(), S_OK);
-            assert_eq!(DllGetClassObject(&CLSID_ROOT, &IClassFactory::IID, &mut slot), S_OK);
+            assert_eq!(
+                DllGetClassObject(&CLSID_ROOT, &IClassFactory::IID, &mut slot),
+                S_OK
+            );
             assert!(!slot.is_null());
             let factory = IClassFactory::from_raw(slot);
             assert_eq!(DllCanUnloadNow(), S_FALSE);

@@ -177,9 +177,13 @@ fn raster_label(label: &str, em: f32, max_w_px: f32) -> (usize, usize, Vec<f32>,
     let mut pen = pad;
     for ch in label.chars() {
         let adv = sf.h_advance(sf.glyph_id(ch));
-        let g = font
-            .glyph_id(ch)
-            .with_scale_and_position(PxScale::from(em), Point { x: pen, y: baseline });
+        let g = font.glyph_id(ch).with_scale_and_position(
+            PxScale::from(em),
+            Point {
+                x: pen,
+                y: baseline,
+            },
+        );
         if let Some(og) = sf.outline_glyph(g) {
             let b = og.px_bounds();
             let ox = b.min.x.round() as i32;
@@ -573,7 +577,15 @@ fn sample_solid_tile(u: f32, v: f32, col: [f32; 3], lb: &Label, size: u32) -> Rg
         return NONE;
     }
     let edge = (1.0 / size as f32).max(0.008);
-    if !in_rrect(u, v, R + edge, 1.0 - R - edge, R + edge, 1.0 - R - edge, RAD - edge) {
+    if !in_rrect(
+        u,
+        v,
+        R + edge,
+        1.0 - R - edge,
+        R + edge,
+        1.0 - R - edge,
+        RAD - edge,
+    ) {
         let c = shade(col, -0.26);
         return [c[0], c[1], c[2], 1.0];
     }
@@ -652,7 +664,15 @@ fn sample_stack(u: f32, v: f32, col: [f32; 3], lb: &Label, size: u32) -> Rgba {
     let edge = (1.0 / size as f32).max(0.009);
     let spine = FX0 + 0.15;
     if in_rrect(u, v, FX0, FX1, FY0, FY1, FRAD) {
-        if !in_rrect(u, v, FX0 + edge, FX1 - edge, FY0 + edge, FY1 - edge, FRAD - edge) {
+        if !in_rrect(
+            u,
+            v,
+            FX0 + edge,
+            FX1 - edge,
+            FY0 + edge,
+            FY1 - edge,
+            FRAD - edge,
+        ) {
             return [col[0], col[1], col[2], 1.0];
         }
         if u < spine {
@@ -710,7 +730,10 @@ fn build_final_preview() -> (u32, u32, Vec<u8>) {
 
     let mut cv = Canvas::new(w, h, [0xF3, 0xF4, 0xF6, 255]);
     cv.text(
-        &format!("D  STACKED      {} FORMATS      256 PX  ONLY", FORMATS.len()),
+        &format!(
+            "D  STACKED      {} FORMATS      256 PX  ONLY",
+            FORMATS.len()
+        ),
         pad as i32,
         (pad - 10) as i32,
         13,
@@ -729,11 +752,20 @@ fn build_final_preview() -> (u32, u32, Vec<u8>) {
         let cx = pad + ci as u32 * cell;
         let img = icon_pixels(96, *color, label);
         cv.blit(&img, 96, (cx + (cell - 96) / 2) as i32, row1 as i32);
-        cv.text(label, (cx + 4) as i32, (row1 + 96 + 8) as i32, 9, [0.40, 0.43, 0.47, 1.0]);
+        cv.text(
+            label,
+            (cx + 4) as i32,
+            (row1 + 96 + 8) as i32,
+            9,
+            [0.40, 0.43, 0.47, 1.0],
+        );
     }
 
     // 1:1 直出：不做任何缩放，看的就是 ICO 里那一条
-    let demo = [("CSA", FORMATS[0].1, FORMATS[0].2), ("ZIP", FORMATS[1].1, FORMATS[1].2)];
+    let demo = [
+        ("CSA", FORMATS[0].1, FORMATS[0].2),
+        ("ZIP", FORMATS[1].1, FORMATS[1].2),
+    ];
     let total = ICON_SIZE * 2 + 40;
     for (i, (_, color, label)) in demo.iter().enumerate() {
         let x = (w - total) / 2 + i as u32 * (ICON_SIZE + 40);
@@ -750,7 +782,12 @@ fn build_final_preview() -> (u32, u32, Vec<u8>) {
     for (ci, (_, color, label)) in FORMATS.iter().enumerate() {
         let cx = pad + ci as u32 * cell;
         let img = icon_pixels(56, *color, label);
-        cv.blit(&img, 56, (cx + (cell - 56) / 2) as i32, (dark_y + 16) as i32);
+        cv.blit(
+            &img,
+            56,
+            (cx + (cell - 56) / 2) as i32,
+            (dark_y + 16) as i32,
+        );
     }
     (w, h, cv.px)
 }
@@ -783,7 +820,9 @@ pub fn write_icons(dir: &Path) -> anyhow::Result<()> {
     let stamp = dir.join(".version");
     let current = fs::read_to_string(&stamp).is_ok_and(|s| s.trim() == ICON_SET)
         && dir.join("miocompression.ico").is_file()
-        && FORMATS.iter().all(|(name, _, _)| dir.join(format!("{name}.ico")).is_file());
+        && FORMATS
+            .iter()
+            .all(|(name, _, _)| dir.join(format!("{name}.ico")).is_file());
     if current {
         return Ok(());
     }
@@ -907,14 +946,22 @@ pub fn run(out: &Path) -> anyhow::Result<()> {
         let ico = make_ico(&|s| icon_pixels(s, *color, label), &sizes);
         fs::write(icons_dir.join(format!("{name}.ico")), &ico)?;
         let px = icon_pixels(ICON_SIZE, *color, label);
-        fs::write(png_dir.join(format!("{name}.png")), png_encode(ICON_SIZE, ICON_SIZE, &px))?;
+        fs::write(
+            png_dir.join(format!("{name}.png")),
+            png_encode(ICON_SIZE, ICON_SIZE, &px),
+        )?;
     }
 
     let (fw, fh, fpx) = build_final_preview();
     fs::write(out.join("final_preview.png"), png_encode(fw, fh, &fpx))?;
 
     println!("图标已输出到 {}", out.display());
-    println!("  icons/*.ico  {} 个格式，单档 {}×{}（PNG 条目）", FORMATS.len(), ICON_SIZE, ICON_SIZE);
+    println!(
+        "  icons/*.ico  {} 个格式，单档 {}×{}（PNG 条目）",
+        FORMATS.len(),
+        ICON_SIZE,
+        ICON_SIZE
+    );
     println!("  png/*.png    同上裸 PNG {}×{}", ICON_SIZE, ICON_SIZE);
     println!("  logo.png     稀疏包方形 Logo (256)");
     println!("  final_preview.png 定案预览 {}×{}", fw, fh);

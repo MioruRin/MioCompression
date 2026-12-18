@@ -5,11 +5,16 @@ use super::*;
 // ---------------------------------------------------------------------------
 
 pub(super) fn draw_panel(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
-    let Some(name) = app.pv.sel.first().filter(|_| app.pv.sel.len() == 1).cloned() else {
+    let Some(name) = app
+        .pv
+        .sel
+        .first()
+        .filter(|_| app.pv.sel.len() == 1)
+        .cloned()
+    else {
         let cy = r.center().y - 20.0;
         sk.icon(
-            r.center().x,
-            cy,
+            egui::pos2(r.center().x, cy),
             40.0,
             Ic::Image,
             theme::alpha(p.text3, 120),
@@ -20,7 +25,11 @@ pub(super) fn draw_panel(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
             r.center().x,
             cy + 42.0,
             Align2::CENTER_CENTER,
-            if app.pv.sel.is_empty() { "选择一个文件查看预览" } else { "多选时不显示预览" },
+            if app.pv.sel.is_empty() {
+                "选择一个文件查看预览"
+            } else {
+                "多选时不显示预览"
+            },
             theme::ui(11.5),
             p.text3,
         );
@@ -45,15 +54,7 @@ pub(super) fn draw_panel(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
     // 不再铺一块灰底：图片自己就是内容，图标也只有字形，
     // 大面积 card_alt 只会让右侧看起来像一块没画完的占位板。
     if is_dir {
-        sk.icon(
-            stage.center().x,
-            stage.center().y,
-            40.0,
-            Ic::Folder,
-            p.text3,
-            1.6,
-            p.bg,
-        );
+        sk.icon(stage.center(), 40.0, Ic::Folder, p.text3, 1.6, p.bg);
     } else if let Some(t) = pv_tex(app, &name) {
         fit_image(sk, stage, &t);
     } else if let Some(Peek::Text { text, truncated }) = app.pv.peek.as_ref() {
@@ -69,8 +70,7 @@ pub(super) fn draw_panel(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
             fit_image_cap(sk, stage, &t, 2.0);
         } else {
             sk.icon(
-                stage.center().x,
-                stage.center().y,
+                stage.center(),
                 40.0,
                 kind_icon(kind),
                 theme::alpha(p.text3, 200),

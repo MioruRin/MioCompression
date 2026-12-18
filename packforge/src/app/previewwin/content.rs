@@ -44,10 +44,10 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
         // 输入框跟着卡片收：内容区在窄窗口下只有两百来像素，固定 300 会捅出卡片
         let fw = (card.width() - 48.0).clamp(120.0, 300.0);
         if let Some(0) = sk.edit_field(
-            cx - fw / 2.0,
-            card.top() + 88.0,
-            fw,
-            34.0,
+            egui::Rect::from_min_size(
+                egui::pos2(cx - fw / 2.0, card.top() + 88.0),
+                egui::vec2(fw, 34.0),
+            ),
             &mut app.pw.password,
             "解压密码",
             app.pw.show_pw,
@@ -156,7 +156,14 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
             return;
         }
     } else {
-        sk.icon(up.center().x, cy, 18., Ic::Zip, p.accent, 1.7, p.bg);
+        sk.icon(
+            egui::pos2(up.center().x, cy),
+            18.,
+            Ic::Zip,
+            p.accent,
+            1.7,
+            p.bg,
+        );
     }
     let switch = Rect::from_center_size(Pos2::new(crumb.right() - 50., cy), Vec2::new(64., 30.));
     let first = Rect::from_min_size(switch.min, Vec2::new(32., 30.));

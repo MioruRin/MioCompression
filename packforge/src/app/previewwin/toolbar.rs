@@ -206,10 +206,10 @@ pub(super) fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 f.expanded = !f.expanded;
             }
             sk.edit_field(
-                sr.left(),
-                sr.top(),
-                sr.width(),
-                sr.height(),
+                egui::Rect::from_min_size(
+                    egui::pos2(sr.left(), sr.top()),
+                    egui::vec2(sr.width(), sr.height()),
+                ),
                 &mut app.pv.query,
                 "搜索整个归档",
                 true,

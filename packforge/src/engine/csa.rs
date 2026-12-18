@@ -46,7 +46,10 @@ fn write_at(f: &File, buf: &[u8], off: u64) -> std::io::Result<()> {
     while written < buf.len() {
         let n = f.seek_write(&buf[written..], off + written as u64)?;
         if n == 0 {
-            return Err(std::io::Error::new(std::io::ErrorKind::WriteZero, "写入 0 字节"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                "写入 0 字节",
+            ));
         }
         written += n;
     }
@@ -122,8 +125,8 @@ pub fn compress(
     let mut hdr = [0u8; HEADER_LEN as usize];
     hdr[0..8].copy_from_slice(MAGIC);
     hdr[8] = opt.algo.id();
-    hdr[9] = (if opt.is_tar { FLAG_TAR } else { 0 })
-        | (if file_hash.is_some() { FLAG_HASH } else { 0 });
+    hdr[9] =
+        (if opt.is_tar { FLAG_TAR } else { 0 }) | (if file_hash.is_some() { FLAG_HASH } else { 0 });
     hdr[10] = (opt.level as i8) as u8;
     put_u32(&mut hdr[12..16], bs as u32);
     hdr[16..24].copy_from_slice(&len.to_le_bytes());
@@ -145,10 +148,7 @@ pub fn compress(
     // 分批流水：每批 threads*2 块，控制峰值内存（块大小 × 批大小）
     let batch = (opt.threads * 2).max(8);
     let mut start = 0usize;
-    prog.set_phase(&format!(
-        "并行编码 {} 块 · {} 线程",
-        n_blocks, opt.threads
-    ));
+    prog.set_phase(&format!("并行编码 {} 块 · {} 线程", n_blocks, opt.threads));
 
     while start < n_blocks {
         check(prog)?;
@@ -218,8 +218,11 @@ pub fn peek(path: &Path) -> Result<(CsaInfo, Vec<BlockEntry>)> {
     let orig = u64::from_le_bytes(hdr[16..24].try_into().unwrap());
     let n = u32::from_le_bytes(hdr[24..28].try_into().unwrap());
 
-    if !(65536..=268435456).contains(&bs) || orig.div_ceil(bs as u64)!=n as u64 || flags & !(FLAG_HASH|FLAG_TAR)!=0
-        || HEADER_LEN + u64::from(n)*ENTRY_LEN as u64 > f.metadata()?.len() {
+    if !(65536..=268435456).contains(&bs)
+        || orig.div_ceil(bs as u64) != n as u64
+        || flags & !(FLAG_HASH | FLAG_TAR) != 0
+        || HEADER_LEN + u64::from(n) * ENTRY_LEN as u64 > f.metadata()?.len()
+    {
         bail!("CSA 块大小或索引异常");
     }
     let mut idx = vec![0u8; n as usize * ENTRY_LEN];
@@ -236,15 +239,17 @@ pub fn peek(path: &Path) -> Result<(CsaInfo, Vec<BlockEntry>)> {
     }
 
     let file_len = f.metadata()?.len();
-    let mut expected = HEADER_LEN + u64::from(n)*ENTRY_LEN as u64;
-    for (i,e) in entries.iter().enumerate() {
-        if e.raw_len as u64 != (orig-i as u64*bs as u64).min(bs as u64)
-            || e.comp_len == 0 || e.comp_len > bs*2 {
+    let mut expected = HEADER_LEN + u64::from(n) * ENTRY_LEN as u64;
+    for (i, e) in entries.iter().enumerate() {
+        if e.raw_len as u64 != (orig - i as u64 * bs as u64).min(bs as u64)
+            || e.comp_len == 0
+            || e.comp_len > bs * 2
+        {
             bail!("CSA 块长度异常");
         }
         expected += e.comp_len as u64;
     }
-    if expected + if flags & FLAG_HASH != 0 {32} else {0} != file_len {
+    if expected + if flags & FLAG_HASH != 0 { 32 } else { 0 } != file_len {
         bail!("CSA 文件长度与索引不符");
     }
     let hash = if flags & FLAG_HASH != 0 && file_len >= 32 {
@@ -301,11 +306,7 @@ pub fn decompress(
     // 批大小跟着本任务的线程池走，而不是读全局变量：全局值在两个任务并行时会串
     let threads = pool.current_num_threads().max(1);
     let batch = (threads * 2).max(8);
-    prog.set_phase(&format!(
-        "并行解码 {} 块 · {} 线程",
-        entries.len(),
-        threads
-    ));
+    prog.set_phase(&format!("并行解码 {} 块 · {} 线程", entries.len(), threads));
 
     let mut raw_off: u64 = 0;
     let mut start = 0usize;

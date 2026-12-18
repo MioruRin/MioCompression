@@ -97,8 +97,7 @@ pub fn parse(text: &str) -> CustomSet {
         }
         if line.starts_with('[') {
             let Some(name) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
-                out.errors
-                    .push(format!("第 {ln} 行：段名缺少结尾的 ]"));
+                out.errors.push(format!("第 {ln} 行：段名缺少结尾的 ]"));
                 continue;
             };
             if let Some(prev) = cur.take() {
@@ -255,7 +254,10 @@ fn valid_id(id: &str) -> bool {
 }
 
 fn valid_ext(ext: &str) -> bool {
-    (1..=10).contains(&ext.len()) && ext.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    (1..=10).contains(&ext.len())
+        && ext
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
 }
 
 fn parse_levels(v: &str) -> Result<(i32, i32), String> {
@@ -264,8 +266,14 @@ fn parse_levels(v: &str) -> Result<(i32, i32), String> {
         return Ok((0, 0));
     }
     let range = |a: &str, b: &str| -> Result<(i32, i32), String> {
-        let a: i32 = a.trim().parse().map_err(|_| format!("levels 无法解析：{v}"))?;
-        let b: i32 = b.trim().parse().map_err(|_| format!("levels 无法解析：{v}"))?;
+        let a: i32 = a
+            .trim()
+            .parse()
+            .map_err(|_| format!("levels 无法解析：{v}"))?;
+        let b: i32 = b
+            .trim()
+            .parse()
+            .map_err(|_| format!("levels 无法解析：{v}"))?;
         if a < 0 || b < 0 || a > b || b > 30 {
             return Err(format!("levels 范围不合法：{v}（0-30，且左边不大于右边）"));
         }

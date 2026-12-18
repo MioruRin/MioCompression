@@ -244,7 +244,11 @@ fn native_bytes(path: &Path, name: &str, password: Option<&str>, cap: u64) -> Op
     let data = if ok {
         entry_file(&dir, name).and_then(|f| {
             let mut buf = Vec::new();
-            std::fs::File::open(f).ok()?.take(cap).read_to_end(&mut buf).ok()?;
+            std::fs::File::open(f)
+                .ok()?
+                .take(cap)
+                .read_to_end(&mut buf)
+                .ok()?;
             Some(buf)
         })
     } else {
@@ -266,8 +270,7 @@ fn zip_bytes(path: &Path, index: usize, password: Option<&str>, cap: u64) -> Opt
 
 fn sevenz_bytes(path: &Path, name: &str, password: Option<&str>, cap: u64) -> Option<Vec<u8>> {
     let pw = password.unwrap_or("");
-    let mut rd =
-        sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::from(pw)).ok()?;
+    let mut rd = sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::from(pw)).ok()?;
     // 7z 内部有时用反斜杠存名字，两种写法都试一次
     let data = rd
         .read_file(name)
@@ -345,7 +348,9 @@ fn decode_any(b: &[u8]) -> Option<String> {
 
 fn utf16_to_string(b: &[u8], le: bool) -> String {
     let units: Vec<u16> = b
-        .as_chunks::<2>().0.iter()
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| {
             if le {
                 u16::from_le_bytes([c[0], c[1]])
@@ -362,7 +367,14 @@ fn gb18030(b: &[u8]) -> Option<String> {
     use windows_sys::Win32::Globalization::MultiByteToWideChar;
     const CP_GB18030: u32 = 54936;
     unsafe {
-        let n = MultiByteToWideChar(CP_GB18030, 0, b.as_ptr(), b.len() as i32, std::ptr::null_mut(), 0);
+        let n = MultiByteToWideChar(
+            CP_GB18030,
+            0,
+            b.as_ptr(),
+            b.len() as i32,
+            std::ptr::null_mut(),
+            0,
+        );
         if n <= 0 {
             return None;
         }
@@ -391,10 +403,7 @@ mod tests {
     use super::*;
 
     fn temp_zip(tag: &str, files: &[(&str, &[u8])]) -> PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "mio-pv-{}-{tag}.zip",
-            std::process::id()
-        ));
+        let path = std::env::temp_dir().join(format!("mio-pv-{}-{tag}.zip", std::process::id()));
         let f = std::fs::File::create(&path).unwrap();
         let mut w = zip::ZipWriter::new(f);
         let opt = zip::write::SimpleFileOptions::default()
@@ -423,10 +432,7 @@ mod tests {
     fn zip_text_utf8_and_gbk() {
         let utf8 = "第一行\nsecond line\n";
         let gbk: &[u8] = &[0xD6, 0xD0, 0xCE, 0xC4, 0xB2, 0xE2, 0xCA, 0xD4];
-        let path = temp_zip(
-            "text",
-            &[("a.txt", utf8.as_bytes()), ("b.txt", gbk)],
-        );
+        let path = temp_zip("text", &[("a.txt", utf8.as_bytes()), ("b.txt", gbk)]);
         match read(&path, &item(0, "a.txt", utf8.len() as u64), None) {
             Peek::Text { text, .. } => assert!(text.contains("第一行"), "UTF-8 文本没解对：{text}"),
             _ => panic!("UTF-8 文本没有走 Text 分支"),

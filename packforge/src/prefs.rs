@@ -32,7 +32,7 @@ pub struct Prefs {
     // ---- 工作状态：下次启动沿用上次的设置 ----
     /// 输出格式：csa / zip / 7z / tar / raw
     pub format: String,
-    pub profiles: std::collections::BTreeMap<String,String>,
+    pub profiles: std::collections::BTreeMap<String, String>,
     /// 压缩算法：zstd / lz4 / snappy / brotli / deflate / bzip2 / xz / store
     pub algo: String,
     /// 压缩等级；-1 表示沿用算法的默认等级
@@ -160,33 +160,39 @@ impl Prefs {
                         return Self::default();
                     }
                 }
-                "route" => me.route = match v {
-                    "auto" => Route::Smart,
-                    "source_auto" => Route::SourceSmart,
-                    "source_folders" => Route::SourceFolders,
-                    "folders" => Route::Folders,
-                    "sources" => Route::Sources,
-                    _ => Route::Direct,
-                },
-                "conflict" => me.conflict = match v {
-                    "skip" => Some(ConflictAct::Skip),
-                    "overwrite" => Some(ConflictAct::Overwrite),
-                    _ => None,
-                },
+                "route" => {
+                    me.route = match v {
+                        "auto" => Route::Smart,
+                        "source_auto" => Route::SourceSmart,
+                        "source_folders" => Route::SourceFolders,
+                        "folders" => Route::Folders,
+                        "sources" => Route::Sources,
+                        _ => Route::Direct,
+                    }
+                }
+                "conflict" => {
+                    me.conflict = match v {
+                        "skip" => Some(ConflictAct::Skip),
+                        "overwrite" => Some(ConflictAct::Overwrite),
+                        _ => None,
+                    }
+                }
                 "encrypt" => me.encrypt = on,
                 "advanced" => me.advanced = on,
                 "last_zip" | "last_7z" | "last_tar" | "last_raw" | "last_csa" => {
                     me.last_options.insert(k[5..].to_owned(), v.to_owned());
                 }
                 "dark" => me.dark = on,
-                "palette" => me.pink = v=="pink",
+                "palette" => me.pink = v == "pink",
                 "follow_dark" => me.follow_dark = on,
                 // 只存 6 位；大小写、# 前缀、非法值都在这里洗掉
                 "nav_collapsed" => me.nav_collapsed = on,
                 "open_after" => me.open_after = on,
                 "update_check" => me.update_check = on,
                 "format" => me.format = v.to_ascii_lowercase(),
-                "preset_zip"|"preset_7z"|"preset_tar"|"preset_raw"|"preset_csa" => {me.profiles.insert(k[7..].to_owned(),v.to_owned());},
+                "preset_zip" | "preset_7z" | "preset_tar" | "preset_raw" | "preset_csa" => {
+                    me.profiles.insert(k[7..].to_owned(), v.to_owned());
+                }
                 "algo" => me.algo = v.to_ascii_lowercase(),
                 // 数字解析失败就保持默认，不让一行坏数据毁掉全部偏好
                 "level" => me.level = v.parse().unwrap_or(-1),
@@ -240,9 +246,25 @@ impl Prefs {
                 })*
             }
         }
-        changed!(dark, pink, follow_dark, nav_collapsed, open_after, update_check,
-            route, conflict, advanced, save_pw, apply_backup, task_geom, pv_side,
-            pv_panel, pv_view, pv_geom, main_geom);
+        changed!(
+            dark,
+            pink,
+            follow_dark,
+            nav_collapsed,
+            open_after,
+            update_check,
+            route,
+            conflict,
+            advanced,
+            save_pw,
+            apply_backup,
+            task_geom,
+            pv_side,
+            pv_panel,
+            pv_view,
+            pv_geom,
+            main_geom
+        );
         if self.same_dir != old.same_dir || self.out_dir != old.out_dir {
             disk.same_dir = self.same_dir;
             disk.out_dir.clone_from(&self.out_dir);
@@ -255,11 +277,26 @@ impl Prefs {
                 }
             }
         }
-        group!(format, algo, level, block_mb, vol_mb, head_encrypt, encrypt,
-            solid, dict_mb, threads, verify);
+        group!(
+            format,
+            algo,
+            level,
+            block_mb,
+            vol_mb,
+            head_encrypt,
+            encrypt,
+            solid,
+            dict_mb,
+            threads,
+            verify
+        );
         for (now, before, target) in [
             (&self.profiles, &old.profiles, &mut disk.profiles),
-            (&self.last_options, &old.last_options, &mut disk.last_options),
+            (
+                &self.last_options,
+                &old.last_options,
+                &mut disk.last_options,
+            ),
         ] {
             for (key, value) in now {
                 if before.get(key) != Some(value) {
@@ -271,9 +308,14 @@ impl Prefs {
     }
 
     pub fn save_changes(&self, old: &Self) -> std::io::Result<()> {
-        if self == old { return Ok(()); }
+        if self == old {
+            return Ok(());
+        }
         let Some(p) = Self::path() else { return Ok(()) };
-        let lock = fs::OpenOptions::new().create(true).truncate(false).write(true)
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
             .open(p.with_extension("lock"))?;
         lock.lock()?;
         let merged = match fs::read_to_string(&p) {
@@ -350,9 +392,15 @@ impl Prefs {
                 .unwrap_or_default()
         );
         // 先写临时文件再改名：中途崩溃也不会留下半截配置
-        let mut text=text;
-        text.push_str(if self.pink{"palette=pink\n"}else{"palette=warm\n"});
-        for (format,values) in &self.profiles {text.push_str(&format!("\npreset_{format}={values}\n"));}
+        let mut text = text;
+        text.push_str(if self.pink {
+            "palette=pink\n"
+        } else {
+            "palette=warm\n"
+        });
+        for (format, values) in &self.profiles {
+            text.push_str(&format!("\npreset_{format}={values}\n"));
+        }
         let route = match self.route {
             Route::SourceFolders => "source_folders",
             Route::Direct => "direct",
@@ -366,8 +414,10 @@ impl Prefs {
             Some(ConflictAct::Overwrite) => "overwrite",
             _ => "ask",
         };
-        text.push_str(&format!("route={route}\nconflict={conflict}\nencrypt={}\nadvanced={}\n",
-            self.encrypt as u8, self.advanced as u8));
+        text.push_str(&format!(
+            "route={route}\nconflict={conflict}\nencrypt={}\nadvanced={}\n",
+            self.encrypt as u8, self.advanced as u8
+        ));
         for (key, value) in &self.last_options {
             text.push_str(&format!("last_{key}={value}\n"));
         }
@@ -401,10 +451,14 @@ mod tests {
                 fs::create_dir(&dir).unwrap();
                 for phase in ["write", "read"] {
                     let status = std::process::Command::new(std::env::current_exe().unwrap())
-                        .args(["--exact", "prefs::tests::settings_survive_separate_processes"])
+                        .args([
+                            "--exact",
+                            "prefs::tests::settings_survive_separate_processes",
+                        ])
                         .env("APPDATA", &dir)
                         .env("MIO_PREFS_TEST_PHASE", phase)
-                        .status().unwrap();
+                        .status()
+                        .unwrap();
                     assert!(status.success());
                 }
                 assert!(dir.join("MioCompression/ui.cfg").is_file());
@@ -424,19 +478,21 @@ mod tests {
 
     #[test]
     fn obsolete_accent_does_not_replace_palette() {
-        let p=Prefs::parse_text("accent=00FF00\nfollow_accent=1\npalette=pink\nfollow_dark=1\n");
+        let p = Prefs::parse_text("accent=00FF00\nfollow_accent=1\npalette=pink\nfollow_dark=1\n");
         assert!(p.pink && p.follow_dark);
-        let colors=crate::theme::palette(false,p.pink);
-        assert_eq!(colors.accent,egui::Color32::from_rgb(0xB8,0x43,0x60));
+        let colors = crate::theme::palette(false, p.pink);
+        assert_eq!(colors.accent, egui::Color32::from_rgb(0xB8, 0x43, 0x60));
     }
 
     #[test]
     fn defaults_and_format_profiles() {
-        let p=Prefs::parse_text("preset_zip=4,5,8,4,1,0,1,16\npreset_raw=3,3,8,4,1,0,1,16\nsave_pw=0");
-        assert_eq!(p.format,"zip");
+        let p = Prefs::parse_text(
+            "preset_zip=4,5,8,4,1,0,1,16\npreset_raw=3,3,8,4,1,0,1,16\nsave_pw=0",
+        );
+        assert_eq!(p.format, "zip");
         assert!(!p.save_pw && !p.dark);
-        assert_eq!(p.profiles.get("zip").unwrap(),"4,5,8,4,1,0,1,16");
-        assert_eq!(p.profiles.len(),2);
+        assert_eq!(p.profiles.get("zip").unwrap(), "4,5,8,4,1,0,1,16");
+        assert_eq!(p.profiles.len(), 2);
     }
 
     #[test]
@@ -456,10 +512,24 @@ mod tests {
 
     #[test]
     fn workspace_options_round_trip() {
-        for route in [Route::Smart, Route::SourceSmart, Route::SourceFolders, Route::Direct, Route::Folders, Route::Sources] {
+        for route in [
+            Route::Smart,
+            Route::SourceSmart,
+            Route::SourceFolders,
+            Route::Direct,
+            Route::Folders,
+            Route::Sources,
+        ] {
             for conflict in [None, Some(ConflictAct::Skip), Some(ConflictAct::Overwrite)] {
-                let mut p = Prefs { route, conflict, encrypt: true, advanced: true, ..Prefs::default() };
-                p.last_options.insert("zip".into(), "4,3,4,4,1,200,1,16".into());
+                let mut p = Prefs {
+                    route,
+                    conflict,
+                    encrypt: true,
+                    advanced: true,
+                    ..Prefs::default()
+                };
+                p.last_options
+                    .insert("zip".into(), "4,3,4,4,1,200,1,16".into());
                 p.profiles.insert("zip".into(), "4,5,8,4,1,0,1,16".into());
                 assert!(Prefs::parse_text(&p.encode()) == p);
             }

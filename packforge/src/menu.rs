@@ -65,8 +65,8 @@ pub fn available() -> bool {
 /// 包被移掉它就没了。拿它当「真的装了没」的第二判据：
 /// 只看自己的标记时，被卸载器 / 系统设置移掉的包会让界面一直显示「已安装」。
 fn package_present() -> bool {
-    let Ok(root) = RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey(r"Software\Classes\PackagedCom\Package")
+    let Ok(root) =
+        RegKey::predef(HKEY_CURRENT_USER).open_subkey(r"Software\Classes\PackagedCom\Package")
     else {
         return false;
     };
@@ -107,8 +107,8 @@ pub fn installed() -> bool {
 /// 「卸载后界面还显示已安装」。
 fn clear_installed_flag() {
     use winreg::enums::{KEY_READ, KEY_WRITE};
-    if let Ok(k) = RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey_with_flags(REG_KEY, KEY_READ | KEY_WRITE)
+    if let Ok(k) =
+        RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(REG_KEY, KEY_READ | KEY_WRITE)
     {
         let _ = k.set_value("Installed", &"0");
     }
@@ -191,7 +191,9 @@ fn decode_units(hex: &str) -> Option<String> {
     let hex = hex.trim();
     let units: Vec<u16> = hex
         .as_bytes()
-        .as_chunks::<4>().0.iter()
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|c| u16::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok())
         .collect::<Option<_>>()?;
     if units.is_empty() || !hex.len().is_multiple_of(4) {
@@ -266,7 +268,12 @@ fn ensure_logos(dir: &Path) {
     }
     // 44 那一档再给一组 targetsize：菜单 / 任务栏按像素取图
     for px in [16u32, 24, 32, 48, 64, 256] {
-        write_logo(&res, &src, &format!("Square44x44Logo.targetsize-{px}.png"), px);
+        write_logo(
+            &res,
+            &src,
+            &format!("Square44x44Logo.targetsize-{px}.png"),
+            px,
+        );
         write_logo(
             &res,
             &src,
@@ -318,7 +325,8 @@ fn ensure_classic_verbs(exe: &Path, icon: &Path) -> Result<()> {
 /// 设置页里旧包残留的开关项；退包后由 Windows 重新生成。
 fn remove_stale_pref() {
     let cu = RegKey::predef(HKEY_CURRENT_USER);
-    let base = r"Software\Microsoft\Windows\CurrentVersion\Explorer\ContextMenu\Preferences\extensions";
+    let base =
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\ContextMenu\Preferences\extensions";
     let Ok(root) = cu.open_subkey(base) else {
         return;
     };

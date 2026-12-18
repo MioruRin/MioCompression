@@ -55,7 +55,9 @@ pub enum Preview {
         note: String,
     },
     /// 7z 头加密：没有密码连目录都读不出来。`wrong` 表示试过密码但不对
-    Locked { wrong: bool },
+    Locked {
+        wrong: bool,
+    },
     Failed(String),
 }
 
@@ -142,7 +144,9 @@ pub enum LoadMsg {
         note: String,
     },
     /// 7z 头加密：需要密码才能读目录；`wrong` 表示试过的密码不对
-    Locked { wrong: bool },
+    Locked {
+        wrong: bool,
+    },
     Failed(String),
     /// 列目录结束；`truncated` 表示条目数超过 [`CAP`]，只给出了前 CAP 条
     Done {
@@ -160,11 +164,7 @@ pub fn load(path: &Path) -> Preview {
 /// 带密码读目录；`None` 与 [`load`] 等价。
 pub fn load_pw(path: &Path, password: Option<&str>) -> Preview {
     let (tx, rx) = std::sync::mpsc::channel();
-    load_stream(
-        path.to_path_buf(),
-        password.map(str::to_string),
-        tx,
-    );
+    load_stream(path.to_path_buf(), password.map(str::to_string), tx);
     let mut items = Vec::new();
     let (mut files, mut bytes, mut more) = (0usize, 0u64, false);
     while let Ok(msg) = rx.try_recv() {
@@ -247,15 +247,20 @@ pub fn load_stream(path: PathBuf, password: Option<String>, tx: Sender<LoadMsg>)
 }
 
 /// Return false for non-ZIP formats so the caller can use the normal reader.
-pub fn visit_zip_if_supported(path: &Path, query: Option<&str>, visit: impl FnMut(Item) -> bool) -> bool {
-    let Ok(joined) = archive::join_volumes(path, None) else { return false };
+pub fn visit_zip_if_supported(
+    path: &Path,
+    query: Option<&str>,
+    visit: impl FnMut(Item) -> bool,
+) -> bool {
+    let Ok(joined) = archive::join_volumes(path, None) else {
+        return false;
+    };
     let path = joined.as_ref().map(|j| j.path()).unwrap_or(path);
     if !matches!(archive::sniff(path), Ok(d) if matches!(d.container, Container::Zip)) {
         return false;
     }
     list::visit_zip(path, query, visit).is_ok()
 }
-
 
 /// 按目录分页读取的一条结果。
 pub enum DirMsg {
@@ -281,7 +286,9 @@ pub enum DirMsg {
         note: String,
     },
     /// 7z 头加密：需要密码才能读目录；`wrong` 表示试过的密码不对
-    Locked { wrong: bool },
+    Locked {
+        wrong: bool,
+    },
     Failed(String),
 }
 
@@ -564,12 +571,14 @@ mod locked_tests {
         crate::engine::native::create_7z(
             &[src],
             &arc,
-            0,
-            2,
-            Some("hp-pw"),
-            true,
-            true,
-            16,
+            crate::engine::native::SevenZOptions {
+                level: 0,
+                threads: 2,
+                password: Some("hp-pw"),
+                header_encrypt: true,
+                solid: true,
+                dict_mb: 16,
+            },
             &crate::engine::Progress::new(),
         )
         .unwrap();

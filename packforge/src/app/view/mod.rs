@@ -5,29 +5,26 @@ use std::time::Instant;
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Vec2};
 
 use crate::engine::{self, Format};
-use crate::layout::{
-    overlay_ui, scroll_begin, scroll_end, Btn, Sk, PAD_X, TAIL_DY,
-    DW,
-};
+use crate::layout::{overlay_ui, scroll_begin, scroll_end, Btn, Sk, DW, PAD_X, TAIL_DY};
 use crate::preview;
 use crate::theme::{self, Pal};
 use crate::widgets::{self, Ic};
 
-use super::{App, Page, PendingPick, PwEdit, paint_logo, window_button};
+use super::{paint_logo, window_button, App, Page, PendingPick, PwEdit};
 
-mod chrome;
-pub(crate) mod desk;
-mod memory;
-mod list;
-mod compress;
-pub(crate) mod extract;
-mod vault;
-mod engine_page;
-mod appearance;
-pub(super) mod integrate;
 mod about;
-mod overlay;
+mod appearance;
+mod chrome;
+mod compress;
+pub(crate) mod desk;
+mod engine_page;
+pub(crate) mod extract;
+pub(super) mod integrate;
+mod list;
+mod memory;
 mod modals;
+mod overlay;
+mod vault;
 
 // 各页面 / 弹窗里的函数并回本模块的命名空间：页面之间共用列表件、弹窗件与几个常量，
 // 拆开后照常直呼其名。
@@ -35,13 +32,13 @@ mod modals;
 use chrome::*;
 use list::*;
 
-use vault::*;
-use engine_page::*;
-use appearance::*;
-use integrate::*;
 use about::*;
-use overlay::*;
+use appearance::*;
+use engine_page::*;
+use integrate::*;
 use modals::*;
+use overlay::*;
+use vault::*;
 
 /// 输出主文件名：任务窗口的准备页也要显示「将生成什么」。
 pub(in crate::app) use compress::compress_stem;
@@ -91,7 +88,9 @@ impl PageTransition {
 
     fn content(self, ui: &mut egui::Ui) -> egui::Ui {
         // 整体平移布局和点击区域，保持可用高度和滚动范围不变。
-        let rect = ui.available_rect_before_wrap().translate(Vec2::new(0., (1. - self.0) * 6.));
+        let rect = ui
+            .available_rect_before_wrap()
+            .translate(Vec2::new(0., (1. - self.0) * 6.));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
         child.multiply_opacity(self.0);
         child
@@ -123,42 +122,37 @@ pub fn shell(app: &mut App, ctx: &egui::Context) {
     desk::nav(app, ctx, &pal);
     let transition = PageTransition::begin(app, ctx);
     if !desk::workspace(app, ctx, &pal, transition) {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(pal.bg))
+            .show(ctx, |ui| {
+                let ui = &mut transition.content(ui);
+                let avail = ui.available_width();
+                let k = ((avail - 48.0) / DW).clamp(0.55, 1.0);
+                let w = DW * k;
+                let pad = ((avail - w) / 2.0).max(0.0);
+                // 视口：页面可滚动的整个区域；底下留 8 给滚动条顶端
+                let view = ui.available_rect_before_wrap();
+                // 可滚范围 = 内容高度与可视高度取大。注意内容顶端有 PAD_TOP 的留白，
+                // 这段必须算进去：以前只按页面高度算，滚到底时最后一张卡正好被推出
+                // 视口 PAD_TOP，底边和卡里的最后一行都被裁掉。底端再留 PAD_BOTTOM，
+                // 卡片贴边也不会顶到状态栏。
+                let content = (app.ui.page_h + PAD_TOP + PAD_BOTTOM).max(view.height());
+                // 条贴在内容列的右缘（卡片外侧）：卡片盖不到它，点起来也不会误触
+                let bar_x = (view.left() + pad + w + 10.0).min(view.right() - 8.0);
+                let sp = scroll_begin(ui, view, content, ("page", app.page_key()), bar_x);
+                // 内容上下滚出视口的部分交给裁剪，不画到标签栏 / 状态行上去
+                ui.set_clip_rect(ui.clip_rect().intersect(view));
 
-    egui::CentralPanel::default()
-        .frame(egui::Frame::new().fill(pal.bg))
-        .show(ctx, |ui| {
-            let ui = &mut transition.content(ui);
-            let avail = ui.available_width();
-            let k = ((avail - 48.0) / DW).clamp(0.55, 1.0);
-            let w = DW * k;
-            let pad = ((avail - w) / 2.0).max(0.0);
-            // 视口：页面可滚动的整个区域；底下留 8 给滚动条顶端
-            let view = ui.available_rect_before_wrap();
-            // 可滚范围 = 内容高度与可视高度取大。注意内容顶端有 PAD_TOP 的留白，
-            // 这段必须算进去：以前只按页面高度算，滚到底时最后一张卡正好被推出
-            // 视口 PAD_TOP，底边和卡里的最后一行都被裁掉。底端再留 PAD_BOTTOM，
-            // 卡片贴边也不会顶到状态栏。
-            let content = (app.ui.page_h + PAD_TOP + PAD_BOTTOM).max(view.height());
-            // 条贴在内容列的右缘（卡片外侧）：卡片盖不到它，点起来也不会误触
-            let bar_x = (view.left() + pad + w + 10.0).min(view.right() - 8.0);
-            let sp = scroll_begin(ui, view, content, ("page", app.page_key()), bar_x);
-            // 内容上下滚出视口的部分交给裁剪，不画到标签栏 / 状态行上去
-            ui.set_clip_rect(ui.clip_rect().intersect(view));
-
-            let mut sk = Sk::new(
-                ui,
-                &pal,
-                Pos2::new(
-                    view.left() + pad,
-                    view.top() + PAD_TOP - sp.off,
-                ),
-                k,
-            );
-            sk.clip = sk.clip.intersect(view);
-            page(app, &mut sk);
-            scroll_end(ui, sp, &pal);
-        });
-
+                let mut sk = Sk::new(
+                    ui,
+                    &pal,
+                    Pos2::new(view.left() + pad, view.top() + PAD_TOP - sp.off),
+                    k,
+                );
+                sk.clip = sk.clip.intersect(view);
+                page(app, &mut sk);
+                scroll_end(ui, sp, &pal);
+            });
     }
     // 覆盖层：弹窗 → 轻提示 → 拖拽。
     // 注意这里只有「主窗口自己的」弹窗；任务进行中的决策（同名冲突、补输密码）
@@ -189,7 +183,7 @@ pub(crate) fn task_modals(app: &mut App, ctx: &egui::Context, p: &Pal) {
     pw_ask_modal(app, ctx, p);
     // 准备页的密码框带「密码库」：选常用密码的弹窗也落在这扇窗上
     if app.quick {
-        desk::dialogs(app,ctx,p);
+        desk::dialogs(app, ctx, p);
         pw_pick_modal(app, ctx, p);
     }
     conflict_modal(app, ctx, p);

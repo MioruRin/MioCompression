@@ -387,9 +387,17 @@ impl App {
         let Some(what) = self.ui.pickq.take() else {
             return;
         };
-        let Some(owner) = self.pick_owner(what) else { return };
-        let start = if matches!(what, PendingPick::PreviewOpen | PendingPick::PreviewExtract | PendingPick::PreviewAdd) {
-            self.pv.path.as_ref().and_then(|p| p.parent().map(PathBuf::from))
+        let Some(owner) = self.pick_owner(what) else {
+            return;
+        };
+        let start = if matches!(
+            what,
+            PendingPick::PreviewOpen | PendingPick::PreviewExtract | PendingPick::PreviewAdd
+        ) {
+            self.pv
+                .path
+                .as_ref()
+                .and_then(|p| p.parent().map(PathBuf::from))
                 .unwrap_or_else(|| self.resolve_out())
         } else if matches!(what, PendingPick::ToolFiles(_)) {
             PathBuf::new()
@@ -406,7 +414,11 @@ impl App {
         let title = if what == PendingPick::PreviewOpen {
             "打开归档"
         } else if let PendingPick::ToolFiles(mode) = what {
-            if mode == 2 { "选择校验清单" } else { "选择文件" }
+            if mode == 2 {
+                "选择校验清单"
+            } else {
+                "选择文件"
+            }
         } else if what == PendingPick::PreviewExtract {
             "解压到…"
         } else if what == PendingPick::PreviewAdd {
@@ -419,12 +431,16 @@ impl App {
         .to_string();
         std::thread::spawn(move || {
             let picked = match what {
-                PendingPick::AddInputs | PendingPick::PreviewAdd | PendingPick::ToolFiles(0 | 1) => {
+                PendingPick::AddInputs
+                | PendingPick::PreviewAdd
+                | PendingPick::ToolFiles(0 | 1) => {
                     sysdlg::Picked::Files(sysdlg::pick_files(owner, &start, &title))
                 }
-                PendingPick::PreviewOpen | PendingPick::ToolFiles(_) => {
-                    sysdlg::Picked::Files(sysdlg::pick_file(owner, &start, &title).into_iter().collect())
-                }
+                PendingPick::PreviewOpen | PendingPick::ToolFiles(_) => sysdlg::Picked::Files(
+                    sysdlg::pick_file(owner, &start, &title)
+                        .into_iter()
+                        .collect(),
+                ),
                 _ => sysdlg::Picked::Folder(sysdlg::pick_folder(owner, &start)),
             };
             let _ = tx.send(picked);
@@ -436,7 +452,9 @@ impl App {
     fn pick_owner(&self, what: PendingPick) -> Option<isize> {
         match what {
             PendingPick::PreviewOpen | PendingPick::PreviewExtract | PendingPick::PreviewAdd => {
-                if !self.pv.open { return None; }
+                if !self.pv.open {
+                    return None;
+                }
                 self.pv.hwnd.or(self.sys.hwnd)
             }
             _ => self.sys.hwnd,
@@ -444,7 +462,12 @@ impl App {
     }
 
     /// 对话框的结果落回状态。
-    pub(super) fn apply_pick(&mut self, ctx: &egui::Context, what: PendingPick, picked: sysdlg::Picked) {
+    pub(super) fn apply_pick(
+        &mut self,
+        ctx: &egui::Context,
+        what: PendingPick,
+        picked: sysdlg::Picked,
+    ) {
         match (what, picked) {
             (PendingPick::AddInputs, sysdlg::Picked::Files(files)) => {
                 if !files.is_empty() {

@@ -258,3 +258,129 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, p: &Pal) {
         }
     }
 }
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Record {
+    pub opts: engine::JobOptions,
+    pub route: Route,
+    pub policy: Option<ConflictAct>,
+    #[serde(skip)]
+    pub elevated: bool,
+    pub encrypted: bool,
+    #[serde(skip)]
+    pub open_after: bool,
+    #[serde(skip)]
+    pub save_note: Option<String>,
+    pub same_dir: bool,
+    pub result: String,
+    pub name: String,
+}
+
+pub(crate) struct FailedBatch {
+    pub record: Record,
+    pub items: Vec<(usize, engine::Fail)>,
+}
+
+impl FailedBatch {
+    pub fn retry(&self, only: Option<usize>) -> Option<Record> {
+        let mut opts = self.record.opts.clone();
+        opts.inputs = self
+            .items
+            .iter()
+            .filter(|(i, _)| only.is_none_or(|index| *i == index))
+            .filter_map(|(i, _)| self.record.opts.inputs.get(*i).cloned())
+            .collect();
+        if opts.inputs.is_empty() {
+            return None;
+        }
+        if self.record.route.per_source() {
+            opts.out_dir = opts.inputs[0].parent()?.to_path_buf();
+        }
+        let mut record = Record::new(opts, self.record.route, self.record.policy);
+        record.elevated = self.record.elevated;
+        record.open_after = self.record.open_after;
+        record.save_note = self.record.save_note.clone();
+        Some(record)
+    }
+
+    pub fn resolve(&mut self, inputs: &[PathBuf]) {
+        self.items
+            .retain(|(i, _)| !inputs.contains(&self.record.opts.inputs[*i]));
+    }
+}
+
+impl Record {
+    pub fn new(opts: engine::JobOptions, route: Route, policy: Option<ConflictAct>) -> Self {
+        let name = opts
+            .out_name
+            .clone()
+            .unwrap_or_else(|| match opts.inputs.as_slice() {
+                [src] => src
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                inputs => format!("{} 个归档", inputs.len()),
+            });
+        let encrypted = opts.password.is_some();
+        Self {
+            opts,
+            route,
+            policy,
+            open_after: false,
+            save_note: None,
+            elevated: false,
+            encrypted,
+            same_dir: false,
+            result: String::new(),
+            name,
+        }
+    }
+
+    pub(crate) fn restore_compression(&self, open_after: bool) -> crate::app::Opt {
+        let o = &self.opts;
+        crate::app::Opt {
+            format: o.format,
+            algo: o.algo,
+            level: o.level,
+            block_mb: o.block_mb,
+            vol_mb: o.volume_mb,
+            head_encrypt: o.head_encrypt,
+            solid: o.solid,
+            dict_mb: o.dict_mb,
+            threads: o.threads,
+            verify: o.verify,
+            same_dir: self.same_dir,
+            out_dir: o.out_dir.display().to_string(),
+            out_name: o.out_name.clone().unwrap_or_default(),
+            open_after,
+        }
+    }
+
+    pub(crate) fn restore_extraction(&self, desk: &mut Desk) {
+        desk.extraction = self.route.with_source(false);
+        desk.per_source = self.route.per_source();
+        desk.conflict = self
+            .policy
+            .filter(|act| *act != ConflictAct::Overwrite || desk.remember_overwrite);
+        desk.remember_overwrite &= desk.conflict == Some(ConflictAct::Overwrite);
+    }
+
+    pub fn with_password(mut self, password: String) -> Self {
+        self.opts.password = Some(password);
+        self.encrypted = true;
+        self
+    }
+}
+
+impl Desk {
+    pub fn finish(&mut self, status: String) {
+        if let Some(mut rec) = self.current.take() {
+            rec.opts.password = None;
+            rec.save_note = None;
+            rec.result = status;
+            self.history.insert(0, rec);
+            self.history.truncate(50);
+        }
+    }
+}

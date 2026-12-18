@@ -82,7 +82,13 @@ pub fn handle() -> bool {
     }
     // 开关 → 是否带一个值
     let valued: &[&str] = &[
-        "--make-icons", "--list", "--extract", "--extract-job", "--report", "-o", "-p",
+        "--make-icons",
+        "--list",
+        "--extract",
+        "--extract-job",
+        "--report",
+        "-o",
+        "-p",
     ];
     // 切成 (开关或位置参数, 后面紧跟的值) 序列
     let mut items: Vec<(String, Option<String>)> = Vec::new();
@@ -174,10 +180,18 @@ pub fn handle() -> bool {
     // 列出归档内容：--list <归档> [-p 密码]。所有格式走同一条预览读取路径。
     if let Some(i) = items.iter().position(|(k, _)| k == "--list") {
         if let Some(src) = items[i].1.clone() {
-            let pw = items.iter().find(|(k, _)| k == "-p").and_then(|(_, v)| v.clone());
+            let pw = items
+                .iter()
+                .find(|(k, _)| k == "-p")
+                .and_then(|(_, v)| v.clone());
             // The GUI summary is capped. Stream ZIP records directly for CLI consumers.
             if crate::preview::visit_zip_if_supported(Path::new(&src), None, |it| {
-                println!("{} {:>12}  {}", if it.is_dir { "d" } else { "-" }, it.size, it.name);
+                println!(
+                    "{} {:>12}  {}",
+                    if it.is_dir { "d" } else { "-" },
+                    it.size,
+                    it.name
+                );
                 true
             }) {
                 return true;
@@ -281,14 +295,21 @@ fn cli_extract(src: &Path, out: Option<&str>, pw: Option<&str>, skip: bool) -> b
     }
     let out_dir: PathBuf = match out {
         Some(o) => PathBuf::from(o),
-        None => src.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from(".")),
+        None => src
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| PathBuf::from(".")),
     };
     let _ = std::fs::create_dir_all(&out_dir);
     let threads = crate::engine::sys::recommended_threads().max(1);
 
     let size = std::fs::metadata(src).map(|m| m.len()).unwrap_or(0);
     println!("解压 {}", src.display());
-    println!("  → {}   归档 {}   线程 {threads}", out_dir.display(), human(size));
+    println!(
+        "  → {}   归档 {}   线程 {threads}",
+        out_dir.display(),
+        human(size)
+    );
 
     let opts = JobOptions {
         mode: Mode::Extract,
@@ -308,7 +329,11 @@ fn cli_extract(src: &Path, out: Option<&str>, pw: Option<&str>, skip: bool) -> b
         password: pw.map(|s| s.to_string()),
         entries: None,
     };
-    let policy = if skip { ConflictAct::Skip } else { ConflictAct::Overwrite };
+    let policy = if skip {
+        ConflictAct::Skip
+    } else {
+        ConflictAct::Overwrite
+    };
     let job = start_with(opts, Conflicts::with_policy(policy));
     let prog = job.prog.clone();
     let t0 = Instant::now();

@@ -588,8 +588,7 @@ pub fn seg_cell(sk: &mut crate::layout::Sk, r: Rect, ic: Ic, on: bool, tip: &str
         theme::alpha(sk.pal.text, (12. * hv * (1. - selected)) as u8),
     );
     sk.icon(
-        rr.center().x,
-        rr.center().y,
+        rr.center(),
         13.0,
         ic,
         theme::mix(sk.pal.text3, sk.pal.text, selected.max(hv)),
@@ -704,13 +703,20 @@ pub fn segment_surface(ui: &Ui, p: &Pal, resp: &Response, on: bool, h: f32) {
     let cell = resp.rect;
     let tile = cell.shrink(3.);
     if on {
-        ui.painter().rect_filled(tile, 0, if p.dark { p.sel } else { p.card });
-        ui.painter().hline(tile.x_range(), tile.bottom() - 1., Stroke::new(2., p.accent));
+        ui.painter()
+            .rect_filled(tile, 0, if p.dark { p.sel } else { p.card });
+        ui.painter().hline(
+            tile.x_range(),
+            tile.bottom() - 1.,
+            Stroke::new(2., p.accent),
+        );
     } else if h > 0. {
-        ui.painter().rect_filled(tile, 0, theme::mix(p.card_alt, p.hover_strong, h));
+        ui.painter()
+            .rect_filled(tile, 0, theme::mix(p.card_alt, p.hover_strong, h));
     }
     if resp.has_focus() {
-        ui.painter().rect_stroke(tile, 0, Stroke::new(1., p.accent), StrokeKind::Inside);
+        ui.painter()
+            .rect_stroke(tile, 0, Stroke::new(1., p.accent), StrokeKind::Inside);
     }
 }
 
@@ -747,11 +753,25 @@ pub fn segmented_ex(
             segment_surface(ui, p, &resp, on, h);
         } else if key == "assoc-tab" {
             let pos = Pos2::new(cell.left(), cell.center().y);
-            let font = if on { theme::semibold(12.5) } else { theme::ui(12.5) };
-            let color = if on { p.accent } else { theme::mix(p.text3, p.text, h) };
-            let text = ui.painter().text(pos, Align2::LEFT_CENTER, *label, font, color);
+            let font = if on {
+                theme::semibold(12.5)
+            } else {
+                theme::ui(12.5)
+            };
+            let color = if on {
+                p.accent
+            } else {
+                theme::mix(p.text3, p.text, h)
+            };
+            let text = ui
+                .painter()
+                .text(pos, Align2::LEFT_CENTER, *label, font, color);
             if on || resp.has_focus() {
-                ui.painter().hline(text.x_range(), cell.bottom()-2., Stroke::new(if on { 2. } else { 1. }, color));
+                ui.painter().hline(
+                    text.x_range(),
+                    cell.bottom() - 2.,
+                    Stroke::new(if on { 2. } else { 1. }, color),
+                );
             }
         } else if on || resp.has_focus() {
             let mark = Rect::from_center_size(
@@ -767,7 +787,8 @@ pub fn segmented_ex(
             (theme::ui(13.), theme::mix(p.text2, p.text, h))
         };
         if key != "assoc-tab" {
-            ui.painter().text(cell.center(), Align2::CENTER_CENTER, *label, font, col);
+            ui.painter()
+                .text(cell.center(), Align2::CENTER_CENTER, *label, font, col);
         }
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -837,7 +858,12 @@ pub fn button_ex(
     } else {
         resp.on_hover_text("当前不可用")
     };
-    let t = anim_bool(ui.ctx(), resp.id.with("h"), (resp.hovered() || resp.has_focus()) && enabled, 0.14);
+    let t = anim_bool(
+        ui.ctx(),
+        resp.id.with("h"),
+        (resp.hovered() || resp.has_focus()) && enabled,
+        0.14,
+    );
     let press = enabled && resp.is_pointer_button_down_on();
     paint_button(
         ui.painter(),
@@ -854,7 +880,11 @@ pub fn button_ex(
     );
     if enabled {
         if resp.has_focus() {
-            ui.painter().hline(slot.x_range(), slot.bottom() - 1., Stroke::new(1., p.accent));
+            ui.painter().hline(
+                slot.x_range(),
+                slot.bottom() - 1.,
+                Stroke::new(1., p.accent),
+            );
         }
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
@@ -1304,7 +1334,15 @@ fn paint_menu_row(
     }
     let small = theme::ui(11.);
     let reserve = if hint.is_empty() && selected && row.width() >= 100. {
-        icon(painter, Pos2::new(row.right() - 11., y), 14., Ic::Check, p.accent, 1.5, p.sel);
+        icon(
+            painter,
+            Pos2::new(row.right() - 11., y),
+            14.,
+            Ic::Check,
+            p.accent,
+            1.5,
+            p.sel,
+        );
         18.
     } else if hint.is_empty() {
         0.
@@ -1738,8 +1776,11 @@ fn field_surface(ui: &Ui, p: &Pal, bg: egui::layers::ShapeIdx, resp: &Response) 
     };
     ui.painter()
         .set(bg, egui::Shape::rect_filled(rect, theme::RADIUS, fill));
-    ui.painter().hline(rect.x_range(), rect.bottom() - 0.5,
-        Stroke::new(1., if resp.hovered() { p.text3 } else { p.border }));
+    ui.painter().hline(
+        rect.x_range(),
+        rect.bottom() - 0.5,
+        Stroke::new(1., if resp.hovered() { p.text3 } else { p.border }),
+    );
     if resp.has_focus() {
         ui.painter().hline(
             rect.x_range(),

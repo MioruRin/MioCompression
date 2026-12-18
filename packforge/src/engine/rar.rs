@@ -156,7 +156,9 @@ pub fn extract(
                         .with_context(|| format!("解出失败：{}", name.to_string_lossy()));
                 }
             };
-            if prog.cancelled() { return Err(bail_cancel()); }
+            if prog.cancelled() {
+                return Err(bail_cancel());
+            }
             tmp.commit(&dest)?;
             files += 1;
             bytes += size;
@@ -181,7 +183,9 @@ fn probe(p: &Path, pw: Option<&String>) -> Result<(Layout, u64, bool)> {
     let mut items: Vec<(String, bool)> = Vec::new();
     let mut more_volumes = false;
     for item in listing {
-        let e = item.map_err(|e| hint(e, pw.is_some())).context("RAR 目录读取中断")?;
+        let e = item
+            .map_err(|e| hint(e, pw.is_some()))
+            .context("RAR 目录读取中断")?;
         // 标记「本卷结束后还有下一卷」——解码库到此必然失败，需提前告知用户
         if e.is_split_after() {
             more_volumes = true;

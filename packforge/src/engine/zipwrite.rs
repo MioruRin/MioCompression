@@ -82,7 +82,8 @@ fn walk(dir: &Path, name: &str, out: &mut Vec<Item>, prog: &Progress) -> Result<
         name: name.to_string(),
     });
     let mut kids: Vec<(String, PathBuf)> = Vec::new();
-    for e in std::fs::read_dir(dir).with_context(|| format!("读取目录失败：{}", dir.display()))? {
+    for e in std::fs::read_dir(dir).with_context(|| format!("读取目录失败：{}", dir.display()))?
+    {
         let e = e?;
         let p = e.path();
         let n = e.file_name().to_string_lossy().to_string();
@@ -278,7 +279,7 @@ impl<W: Write + Seek> ZipWrite<W> {
         self.u16(time)?;
         self.u16(date)?;
         self.u32(0)?; // crc 占位
-        // zip64 时本地头里放 0xFFFFFFFF，真实值在 extra 里
+                      // zip64 时本地头里放 0xFFFFFFFF，真实值在 extra 里
         let ffff = if zip64 { 0xFFFF_FFFFu32 } else { 0 };
         self.u32(ffff)?; // csize 占位
         self.u32(ffff)?; // size 占位
@@ -516,7 +517,8 @@ fn dos_time(t: Option<SystemTime>) -> (u16, u16) {
     if !(1980..=2107).contains(&y) {
         return (0, 0);
     }
-    let time = ((rem / 3600) as u16) << 11 | (((rem % 3600) / 60) as u16) << 5 | (((rem % 60) / 2) as u16);
+    let time =
+        ((rem / 3600) as u16) << 11 | (((rem % 3600) / 60) as u16) << 5 | (((rem % 60) / 2) as u16);
     let date = ((y - 1980) as u16) << 9 | (m as u16) << 5 | d as u16;
     (time, date)
 }
@@ -531,12 +533,16 @@ pub fn write_zip(
 ) -> Result<u64> {
     prog.set_phase("并行写入 ZIP…");
     let items = collect(inputs, prog)?;
-    let mut z = ZipWrite::new(File::create(dst).with_context(|| format!("无法创建 {}", dst.display()))?);
+    let mut z =
+        ZipWrite::new(File::create(dst).with_context(|| format!("无法创建 {}", dst.display()))?);
     for it in items {
         match it {
             Item::Dir { name } => z.add_dir(&name, None)?,
             Item::File { name, path } => {
-                let id = prog.push_row(&name, std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0));
+                let id = prog.push_row(
+                    &name,
+                    std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
+                );
                 prog.touch_row(id);
                 let r = z.add_file(pool, &name, &path, level, prog);
                 match &r {
@@ -559,7 +565,10 @@ mod tests {
     /// 分块拼接必须能被标准解压器完整还原：这是并行方案成立的前提
     #[test]
     fn chunked_deflate_roundtrips() {
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap();
         let mut data = vec![0u8; CHUNK * 3 + 777];
         let mut st = 0x9E37_79B9_7F4A_7C15u64;
         for (i, b) in data.iter_mut().enumerate() {
@@ -567,7 +576,11 @@ mod tests {
             st ^= st >> 7;
             st ^= st << 17;
             // 一半伪随机（不可压缩）、一半重复（高度可压缩），两种 stored / deflate 路径都要走到
-            *b = if (i / CHUNK).is_multiple_of(2) { (st >> (i % 8 * 8)) as u8 } else { b"abc"[i % 3] };
+            *b = if (i / CHUNK).is_multiple_of(2) {
+                (st >> (i % 8 * 8)) as u8
+            } else {
+                b"abc"[i % 3]
+            };
         }
         let mut out = Vec::new();
         deflate_parallel(&pool, &data, 6, &Progress::new(), |_, part| {
@@ -576,7 +589,9 @@ mod tests {
         })
         .unwrap();
         let mut back = Vec::new();
-        flate2::read::DeflateDecoder::new(&out[..]).read_to_end(&mut back).unwrap();
+        flate2::read::DeflateDecoder::new(&out[..])
+            .read_to_end(&mut back)
+            .unwrap();
         assert_eq!(back, data);
     }
 }

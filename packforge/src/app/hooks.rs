@@ -35,7 +35,11 @@ pub(crate) fn env_os(key: &str) -> bool {
 
 /// `MIO_PAGE` 指定启动页；命令行参数（`--open` / `--compress`）优先。
 pub(crate) fn page() -> Option<Page> {
-    match env("MIO_PAGE").unwrap_or_default().to_ascii_lowercase().as_str() {
+    match env("MIO_PAGE")
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "extract" => Some(Page::Extract),
         "settings" => Some(Page::Settings),
         "history" => Some(Page::History),
@@ -51,7 +55,11 @@ pub(crate) fn page() -> Option<Page> {
 /// `MIO_QUICK=compress|extract`：不开主界面，直接进入快捷模式的准备页。
 /// `main` 在建窗口之前就要知道，所以单独成函数。
 pub(crate) fn quick() -> Option<Page> {
-    match env("MIO_QUICK").unwrap_or_default().to_ascii_lowercase().as_str() {
+    match env("MIO_QUICK")
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "compress" => Some(Page::Compress),
         "extract" => Some(Page::Extract),
         _ => None,
@@ -72,7 +80,9 @@ pub(crate) fn pv_root() -> bool {
 
 /// 启动时把界面摆成环境变量指定的状态。
 pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
-    if let Some(v)=env("MIO_PALETTE"){app.ui.prefs.pink=v=="pink";}
+    if let Some(v) = env("MIO_PALETTE") {
+        app.ui.prefs.pink = v == "pink";
+    }
     // MIO_THEME=light|dark：强制主题
     if let Some(v) = env("MIO_THEME") {
         app.ui.dark = !v.eq_ignore_ascii_case("light");
@@ -139,10 +149,10 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
             app.files.sizes.insert(p.clone(), n);
         }
         app.add_inputs(paths);
-        if app.ui.page==Page::Extract && app.list().len()==1 && env_os("MIO_PREVIEW_WAIT"){
-            let src=app.list()[0].clone();
+        if app.ui.page == Page::Extract && app.list().len() == 1 && env_os("MIO_PREVIEW_WAIT") {
+            let src = app.list()[0].clone();
             app.desk.directory_cache = None;
-            app.files.preview =Some((src.clone(),crate::preview::load(&src)));
+            app.files.preview = Some((src.clone(), crate::preview::load(&src)));
         }
         // 快捷模式的默认位置 = 来源所在目录；上面加输入发生在建 App 之后，这里补算
         if app.quick && app.taskwin.qout.trim().is_empty() {
@@ -154,17 +164,33 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
     #[cfg(feature = "shot")]
     if env_os("MIO_HISTORY_DEMO") {
         for (name, result) in [
-            ("设计素材与项目备份_归档版本_完整文件夹_2026_12_15.zip", "已完成   ·   3.2 秒"),
-            ("照片备份.7z", "失败   ·   输出目录空间不足，请选择其他目录后重试。"),
+            (
+                "设计素材与项目备份_归档版本_完整文件夹_2026_12_15.zip",
+                "已完成   ·   3.2 秒",
+            ),
+            (
+                "照片备份.7z",
+                "失败   ·   输出目录空间不足，请选择其他目录后重试。",
+            ),
             ("项目资料.zip", "已取消"),
         ] {
             let opts = engine::JobOptions {
-                mode: engine::Mode::Compress, format: engine::Format::Zip,
-                algo: engine::algo::Algo::Deflate, level: 5, threads: 4,
-                block_mb: 4, volume_mb: 0, solid: false, head_encrypt: false,
-                dict_mb: 16, verify: true, inputs: vec![name.into()],
-                out_dir: "D:/Documents/Archives".into(), out_name: Some(name.into()),
-                password: None, entries: None,
+                mode: engine::Mode::Compress,
+                format: engine::Format::Zip,
+                algo: engine::algo::Algo::Deflate,
+                level: 5,
+                threads: 4,
+                block_mb: 4,
+                volume_mb: 0,
+                solid: false,
+                head_encrypt: false,
+                dict_mb: 16,
+                verify: true,
+                inputs: vec![name.into()],
+                out_dir: "D:/Documents/Archives".into(),
+                out_name: Some(name.into()),
+                password: None,
+                entries: None,
             };
             let mut record = view::desk::Record::new(opts, engine::conflicts::Route::Direct, None);
             record.result = result.into();
@@ -176,7 +202,9 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
         }
     }
     #[cfg(feature = "shot")]
-    if env_os("MIO_MANUAL_PREVIEW") { app.pv.panel = true; }
+    if env_os("MIO_MANUAL_PREVIEW") {
+        app.pv.panel = true;
+    }
     #[cfg(feature = "shot")]
     if env_os("MIO_TOOLS_OPEN") {
         app.tools.expanded = true;
@@ -231,9 +259,7 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
         app.ui.dlg_t0 = Instant::now() - std::time::Duration::from_secs(9);
     }
     // 视觉检查用：往队列里塞 n 个假条目，验证「一行 / 上限 6 行 / 滚动」
-    if let Some(n) = env("MIO_QUEUE")
-        .and_then(|v| v.parse::<usize>().ok())
-    {
+    if let Some(n) = env("MIO_QUEUE").and_then(|v| v.parse::<usize>().ok()) {
         for i in 0..n {
             let name = match i % 4 {
                 0 => format!("Armoury Crate Uninstall Tool V2.4.{}.0", i),
@@ -241,13 +267,14 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
                 2 => format!("VillageInTheShade_SaveBackup_2026112{i}.zip"),
                 _ => format!("SplitFiction.part{i}.7z"),
             };
-            app.files.comp_inputs
-                .push(std::path::PathBuf::from(format!("C:\\Users\\mioru\\Downloads\\{name}")));
+            app.files.comp_inputs.push(std::path::PathBuf::from(format!(
+                "C:\\Users\\mioru\\Downloads\\{name}"
+            )));
         }
     }
     if env("MIO_MODAL").is_some() {
         app.pw.pw_edit = Some(PwEdit {
-            idx: None,
+            original: None,
             pw: "demo-pass-2026".into(),
             note: "季度备份".into(),
             reveal: true,
@@ -307,8 +334,8 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
                 let _ = std::fs::write(
                     &sample,
                     [
-                        0x50, 0x4b, 0x05, 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                        0, 0, 0,
+                        0x50, 0x4b, 0x05, 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                        0,
                     ],
                 );
             }
@@ -385,14 +412,24 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
 /// 原生弹层首帧只测量布局，等待定位及淡入结束后再保存。
 #[cfg(feature = "shot")]
 pub(super) fn capture_popup(ctx: &egui::Context) {
-    let Some(path) = std::env::var_os("MIO_POPUP_SHOT") else { return };
-    if let Some(image) = ctx.input(|i| i.events.iter().find_map(|event| match event {
-        egui::Event::Screenshot { image, .. } => Some(image.clone()),
-        _ => None,
-    })) {
+    let Some(path) = std::env::var_os("MIO_POPUP_SHOT") else {
+        return;
+    };
+    if let Some(image) = ctx.input(|i| {
+        i.events.iter().find_map(|event| match event {
+            egui::Event::Screenshot { image, .. } => Some(image.clone()),
+            _ => None,
+        })
+    }) {
         let pixels: Vec<_> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
-        image::save_buffer(std::path::PathBuf::from(path), &pixels, image.width() as u32,
-            image.height() as u32, image::ColorType::Rgba8).unwrap();
+        image::save_buffer(
+            std::path::PathBuf::from(path),
+            &pixels,
+            image.width() as u32,
+            image.height() as u32,
+            image::ColorType::Rgba8,
+        )
+        .unwrap();
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     } else {
         if ctx.input(|i| i.time) > 0.45 && ctx.cumulative_pass_nr() >= 6 {

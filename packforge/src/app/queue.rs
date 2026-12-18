@@ -156,12 +156,16 @@ pub(super) fn panel(app: &mut App, ui: &mut egui::Ui) {
                 .font(theme::semibold(15.)),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if widgets::inline_link(ui, p, if queue.hold {
+            if widgets::inline_link(
+                ui,
+                p,
+                if queue.hold {
                     "继续队列"
                 } else {
                     "暂缓后续任务"
-                })
-                .clicked()
+                },
+            )
+            .clicked()
             {
                 queue.hold = !queue.hold;
             }

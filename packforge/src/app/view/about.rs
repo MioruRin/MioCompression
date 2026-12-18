@@ -34,14 +34,28 @@ pub(super) fn about(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     }
     ui.separator();
     ui.add_space(18.);
-    ui.label(T::new("更新与反馈").font(theme::semibold(16.)).color(p.text));
+    ui.label(
+        T::new("更新与反馈")
+            .font(theme::semibold(16.))
+            .color(p.text),
+    );
     ui.add_space(10.);
     widgets::check(ui, p, &mut app.ui.prefs.update_check, "启动时自动检查更新");
     ui.add_space(6.);
     let busy = matches!(app.ui.update, crate::update::State::Checking);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 10.;
-        if widgets::button_ex(ui, p, "检查更新", None, widgets::BtnKind::Secondary, !busy, 32.).clicked() {
+        if widgets::button_ex(
+            ui,
+            p,
+            "检查更新",
+            None,
+            widgets::BtnKind::Secondary,
+            !busy,
+            32.,
+        )
+        .clicked()
+        {
             app.start_update(ui.ctx());
         }
         if widgets::inline_link(ui, p, "GitHub   /   MioruRin").clicked() {
@@ -71,6 +85,10 @@ pub(super) fn about(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         ui.spacing_mut().item_spacing.y = 6.;
         ui.add_space(4.);
         ui.label(T::new("Rust 2021   /   egui 0.31").size(13.).color(p.text2));
-        ui.label(T::new("zstd · brotli · xz · bzip2 · lz4 · snappy").size(13.).color(p.text2));
+        ui.label(
+            T::new("zstd · brotli · xz · bzip2 · lz4 · snappy")
+                .size(13.)
+                .color(p.text2),
+        );
     });
 }

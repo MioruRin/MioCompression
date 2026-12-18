@@ -1,6 +1,6 @@
 name: CI
 
-# 只做确定性的事：编译检查 + 单元测试。
+# 常规检查覆盖格式、编译、测试和静态分析。
 # 性能自检（--selftest / --jobtest）在共享 runner 上吞吐阈值不稳定，留给本机与发布前手工跑。
 on:
   push:
@@ -25,16 +25,20 @@ jobs:
           workspaces: packforge
 
       # 这里不能用 --offline：CI 上没有本机的 cargo 缓存，必须联网拉一次依赖
+      - name: 格式检查
+        run: cargo fmt --all -- --check
+
       - name: 编译检查
         run: cargo check --locked
 
       - name: 单元测试
         run: cargo test --locked --bins
 
-      # clippy 先只当信号：历史代码里的风格告警不该挡住功能提交
-      - name: Clippy（仅提示，不阻塞）
-        continue-on-error: true
-        run: cargo clippy --locked --all-targets
+      - name: 截图构建单元测试
+        run: cargo test --locked --bins --features shot
+
+      - name: 静态检查
+        run: cargo clippy --locked --all-features --all-targets -- -D warnings
 
   menu:
     name: 右键菜单 DLL
@@ -50,6 +54,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: menu
+
+      - name: 格式检查
+        run: cargo fmt --all -- --check
 
       - name: 编译检查
         run: cargo check --locked

@@ -133,11 +133,15 @@ impl Progress {
         self.cancel.store(true, Ordering::Relaxed);
         self.set_paused(false);
     }
-    pub fn paused(&self) -> bool { *self.paused.lock().unwrap() }
+    pub fn paused(&self) -> bool {
+        *self.paused.lock().unwrap()
+    }
     pub fn set_paused(&self, value: bool) {
         let mut paused = self.paused.lock().unwrap();
         *paused = value && !self.cancelled();
-        if !*paused { self.resume.notify_all(); }
+        if !*paused {
+            self.resume.notify_all();
+        }
     }
     pub(super) fn checkpoint(&self) {
         let mut paused = self.paused.lock().unwrap();
@@ -307,28 +311,48 @@ pub struct Snapshot {
 }
 #[test]
 fn paused_zip_and_csa_resume_and_cancel() {
-    use super::{csa, zipwrite, algo::Algo, fsutil::TempFile};
+    use super::{algo::Algo, csa, fsutil::TempFile, zipwrite};
     use std::time::Duration;
-    let src=TempFile::new("pause-src");
-    std::fs::write(src.path(),vec![4u8;131072]).unwrap();
-    for zip in [true,false] {
-        for cancel in [false,true] {
-            let p=Progress::new();
+    let src = TempFile::new("pause-src");
+    std::fs::write(src.path(), vec![4u8; 131072]).unwrap();
+    for zip in [true, false] {
+        for cancel in [false, true] {
+            let p = Progress::new();
             p.set_paused(true);
-            let dst=TempFile::new("pause-dst");
-            let pool=rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
-            std::thread::scope(|scope|{
-                let worker=scope.spawn(||{
+            let dst = TempFile::new("pause-dst");
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(1)
+                .build()
+                .unwrap();
+            std::thread::scope(|scope| {
+                let worker = scope.spawn(|| {
                     if zip {
-                        zipwrite::write_zip(&pool,&[src.path().into()],dst.path(),5,&p)
+                        zipwrite::write_zip(&pool, &[src.path().into()], dst.path(), 5, &p)
                     } else {
-                        csa::compress(&pool,src.path(),dst.path(),&csa::CsaOptions{algo:Algo::Zstd,level:3,threads:1,block_size:65536,is_tar:false,hash:false},&p)
+                        csa::compress(
+                            &pool,
+                            src.path(),
+                            dst.path(),
+                            &csa::CsaOptions {
+                                algo: Algo::Zstd,
+                                level: 3,
+                                threads: 1,
+                                block_size: 65536,
+                                is_tar: false,
+                                hash: false,
+                            },
+                            &p,
+                        )
                     }
                 });
                 std::thread::sleep(Duration::from_millis(40));
                 assert!(!worker.is_finished());
-                if cancel {p.cancel();} else {p.set_paused(false);}
-                assert_eq!(worker.join().unwrap().is_err(),cancel);
+                if cancel {
+                    p.cancel();
+                } else {
+                    p.set_paused(false);
+                }
+                assert_eq!(worker.join().unwrap().is_err(), cancel);
             });
         }
     }

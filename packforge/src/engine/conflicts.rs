@@ -16,8 +16,7 @@ use super::error::bail_cancel;
 use super::progress::Progress;
 use anyhow::Result;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum ConflictAct {
     Overwrite,
     Skip,
@@ -44,8 +43,7 @@ struct ConflictInner {
 /// 返回 `None` 表示转交失败，按取消处理。
 pub type ConflictHook = Arc<dyn Fn(ConflictReq) -> Option<(ConflictAct, bool)> + Send + Sync>;
 
-#[derive(Default,Debug,Copy,Clone,PartialEq,Eq)]
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Default, Debug, Copy, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Route {
     /// 单个顶层项直接解压，其余自动建目录。
     Smart,
@@ -59,7 +57,10 @@ pub enum Route {
 
 impl Route {
     pub fn per_source(self) -> bool {
-        matches!(self, Self::Sources | Self::SourceFolders | Self::SourceSmart)
+        matches!(
+            self,
+            Self::Sources | Self::SourceFolders | Self::SourceSmart
+        )
     }
 
     pub fn smart(self) -> bool {
@@ -81,7 +82,7 @@ impl Route {
 }
 
 pub struct Conflicts {
-    pub route:Route,
+    pub route: Route,
     inner: Mutex<ConflictInner>,
     cv: Condvar,
     hook: Mutex<Option<ConflictHook>>,
@@ -91,7 +92,7 @@ impl Conflicts {
     pub fn new() -> Arc<Self> {
         Self::routed(Route::Smart)
     }
-    pub fn routed(route:Route)->Arc<Self>{
+    pub fn routed(route: Route) -> Arc<Self> {
         Arc::new(Self {
             route,
             inner: Mutex::new(ConflictInner {
@@ -281,7 +282,9 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         gate.answer(ConflictAct::Cancel, false);
-        let act = rx.recv_timeout(Duration::from_secs(5)).expect("取消后后台仍卡住");
+        let act = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("取消后后台仍卡住");
         assert_eq!(act, ConflictAct::Cancel);
         let _ = std::fs::remove_file(dst);
     }

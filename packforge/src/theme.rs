@@ -141,28 +141,28 @@ pub fn pal(dark: bool) -> Pal {
     }
 }
 
-pub fn palette(dark:bool,pink:bool)->Pal{
-    let mut p=pal(dark);
+pub fn palette(dark: bool, pink: bool) -> Pal {
+    let mut p = pal(dark);
     if pink {
-        let color=|day:u32,night:u32|{
-            let [_,r,g,b]=if dark{night}else{day}.to_be_bytes();
-            Color32::from_rgb(r,g,b)
+        let color = |day: u32, night: u32| {
+            let [_, r, g, b] = if dark { night } else { day }.to_be_bytes();
+            Color32::from_rgb(r, g, b)
         };
-        p.bg=color(0xFFF7F5,0x231C20);
-        p.surface=color(0xF8E6E5,0x2B2026);
-        p.card=color(0xFFFCFB,0x32272D);
-        p.card_alt=color(0xFAEDEC,0x3F2E35);
-        p.border=color(0xE3C6C7,0x60424C);
-        p.divider=color(0xEAD2D1,0x513942);
-        p.text=color(0x342529,0xFFEFEB);
-        p.text2=color(0x67484E,0xE5C3C5);
-        p.text3=color(0x815E65,0xD7AEB3);
-        p.accent=color(0xB84360,0xFFA7B1);
-        p.accent_hover=color(0x9F334F,0xFFBCC4);
-        p.accent_dim=color(0xF7D0D3,0x56333E);
-        p.sel=color(0xFBD9DA,0x67404C);
-        p.on_accent=color(0xFFFFFF,0x351A22);
-        p.hover_strong=color(0xF6DCDD,0x563842);
+        p.bg = color(0xFFF7F5, 0x231C20);
+        p.surface = color(0xF8E6E5, 0x2B2026);
+        p.card = color(0xFFFCFB, 0x32272D);
+        p.card_alt = color(0xFAEDEC, 0x3F2E35);
+        p.border = color(0xE3C6C7, 0x60424C);
+        p.divider = color(0xEAD2D1, 0x513942);
+        p.text = color(0x342529, 0xFFEFEB);
+        p.text2 = color(0x67484E, 0xE5C3C5);
+        p.text3 = color(0x815E65, 0xD7AEB3);
+        p.accent = color(0xB84360, 0xFFA7B1);
+        p.accent_hover = color(0x9F334F, 0xFFBCC4);
+        p.accent_dim = color(0xF7D0D3, 0x56333E);
+        p.sel = color(0xFBD9DA, 0x67404C);
+        p.on_accent = color(0xFFFFFF, 0x351A22);
+        p.hover_strong = color(0xF6DCDD, 0x563842);
     }
     p
 }
@@ -258,10 +258,9 @@ pub fn install_fonts(ctx: &Context) {
     );
 
     // 图标族独立注册：不参与 Proportional 回退，避免普通文字误命中图标码位
-    fonts.families.insert(
-        FontFamily::Name("ic".into()),
-        vec!["icons".to_string()],
-    );
+    fonts
+        .families
+        .insert(FontFamily::Name("ic".into()), vec!["icons".to_string()]);
 
     ctx.set_fonts(fonts);
 }
@@ -359,7 +358,7 @@ pub fn apply_style(ctx: &Context, p: &Pal) {
 
     v.widgets.hovered.weak_bg_fill = p.hover_strong;
     v.widgets.hovered.bg_fill = v.widgets.hovered.weak_bg_fill;
-    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, mix(p.border,p.accent,0.4));
+    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, mix(p.border, p.accent, 0.4));
     v.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, p.text);
 
     v.widgets.active.weak_bg_fill = p.accent_dim;

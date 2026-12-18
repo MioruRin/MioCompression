@@ -8,8 +8,8 @@ use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 
 use super::algo::{wrap_decoder, Algo};
-use super::csa;
 use super::conflicts::{ask_dst, ConflictAct, ConflictReq, Conflicts};
+use super::csa;
 use super::error::{bail_cancel, check, Fail};
 use super::fsutil::{ensure_parent, exists_any, is_real_dir, shorten, TempFile};
 use super::progress::{Progress, RowState};
@@ -336,7 +336,11 @@ pub struct VolumeSet {
 impl VolumeSet {
     /// 归档本名（不带卷号），给界面当显示名：`照片.zip`、`备份.7z`
     pub fn label(&self) -> String {
-        let name = self.main.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = self
+            .main
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
         name.strip_suffix(".001").unwrap_or(&name).to_string()
     }
 
@@ -358,10 +362,18 @@ pub fn volume_set(path: &Path) -> Option<VolumeSet> {
             }
         }
         parts.push(last.clone());
-        return Some(VolumeSet { main: last, parts, format: "ZIP" });
+        return Some(VolumeSet {
+            main: last,
+            parts,
+            format: "ZIP",
+        });
     }
     let parts = split_set(path)?;
-    Some(VolumeSet { main: parts[0].clone(), parts, format: "7Z" })
+    Some(VolumeSet {
+        main: parts[0].clone(),
+        parts,
+        format: "7Z",
+    })
 }
 
 /// 把 `.001` / `.002`… 按字节顺序拼回一个临时文件；不是分卷时返回 `None`。
@@ -537,7 +549,8 @@ pub fn clean_volume_cache() {
     }
 }
 
-pub fn unique_path(p: PathBuf) -> PathBuf {    if !p.exists() {
+pub fn unique_path(p: PathBuf) -> PathBuf {
+    if !p.exists() {
         return p;
     }
     let stem = p
@@ -588,14 +601,18 @@ where
     let mut files = 0usize;
 
     for (name, is_dir) in entries {
-        if !is_dir { files += 1; }
+        if !is_dir {
+            files += 1;
+        }
         // 归档内可能混用 / 与 \ 作为分隔符
         let comps: Vec<&str> = name
             .split(['/', '\\'])
             .filter(|s| !s.is_empty() && *s != ".")
             .collect();
         if comps.is_empty() {
-            if is_dir { continue; }
+            if is_dir {
+                continue;
+            }
             return Layout::Loose;
         }
         match &root {
@@ -627,23 +644,38 @@ fn tar_layout(p: &Path, out_dir: &Path, prog: &Progress) -> Result<Layout> {
     let mut ar = tar::Archive::new(BufReader::new(File::open(p)?));
     let mut total = 0u64;
     let mut error = None;
-    let mut entries = ar.entries_with_seek()?.map_while(|entry| {
-        if prog.cancelled() { return None; }
-        match entry {
-            Ok(e) => {
-                let is_dir = e.header().entry_type().is_dir();
-                if !is_dir { total = total.saturating_add(e.size()); }
-                let name = e.path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-                Some((name, is_dir))
+    let mut entries = ar
+        .entries_with_seek()?
+        .map_while(|entry| {
+            if prog.cancelled() {
+                return None;
             }
-            Err(e) => { error = Some(e); None }
-        }
-    }).fuse();
+            match entry {
+                Ok(e) => {
+                    let is_dir = e.header().entry_type().is_dir();
+                    if !is_dir {
+                        total = total.saturating_add(e.size());
+                    }
+                    let name = e
+                        .path()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    Some((name, is_dir))
+                }
+                Err(e) => {
+                    error = Some(e);
+                    None
+                }
+            }
+        })
+        .fuse();
     let layout = layout_of(&mut entries);
     // 判定为多顶层后也要累计剩余条目的大小。
     entries.for_each(drop);
     check(prog)?;
-    if let Some(e) = error { return Err(e.into()); }
+    if let Some(e) = error {
+        return Err(e.into());
+    }
     super::space::ensure(out_dir, total, "TAR 解压目录")?;
     Ok(layout)
 }
@@ -651,9 +683,15 @@ fn tar_layout(p: &Path, out_dir: &Path, prog: &Progress) -> Result<Layout> {
 #[test]
 fn smart_layout_counts_top_level_directories() {
     assert!(matches!(layout_of([("a".into(), false)]), Layout::Single));
-    assert!(matches!(layout_of([("a/".into(), true), ("a/b".into(), false)]), Layout::Root(_)));
+    assert!(matches!(
+        layout_of([("a/".into(), true), ("a/b".into(), false)]),
+        Layout::Root(_)
+    ));
     assert!(matches!(layout_of([("a/".into(), true)]), Layout::Root(_)));
-    assert!(matches!(layout_of([("a/".into(), true), ("b".into(), false)]), Layout::Loose));
+    assert!(matches!(
+        layout_of([("a/".into(), true), ("b".into(), false)]),
+        Layout::Loose
+    ));
 }
 
 /// ZIP 的中央目录本身就是全量清单，直接全量扫描：前 N 个条目恰好都在
@@ -675,8 +713,15 @@ fn is_tar_file(p: &Path) -> bool {
 /// 依归档内部结构决定展开目录：
 /// 已含顶级目录或只有一个文件 → 直接展开到 out_dir；
 /// 多个平铺条目 → 新建同名子目录，避免污染目标目录。
-pub(crate) fn target_for(out_dir: &Path, layout: &Layout, archive: &Path, route:super::conflicts::Route) -> PathBuf {
-    if !route.smart() { return out_dir.to_path_buf(); }
+pub(crate) fn target_for(
+    out_dir: &Path,
+    layout: &Layout,
+    archive: &Path,
+    route: super::conflicts::Route,
+) -> PathBuf {
+    if !route.smart() {
+        return out_dir.to_path_buf();
+    }
     // 由实际写入的第一项创建目录，密码错误时不占用包名。
     match layout {
         Layout::Root(_) | Layout::Single => out_dir.to_path_buf(),
@@ -752,7 +797,9 @@ fn unpack_tar(
             ) {
                 ConflictAct::Skip => continue,
                 ConflictAct::Cancel => return Err(bail_cancel()),
-                ConflictAct::Overwrite => anyhow::ensure!(!out.is_dir(), "同名目录已保留：{}", out.display()),
+                ConflictAct::Overwrite => {
+                    anyhow::ensure!(!out.is_dir(), "同名目录已保留：{}", out.display())
+                }
             }
         }
         ensure_parent(&out)?;
@@ -870,7 +917,9 @@ fn unzip<R: Read + Seek>(
                     continue;
                 }
                 ConflictAct::Cancel => return Err(bail_cancel()),
-                ConflictAct::Overwrite => anyhow::ensure!(!out.is_dir(), "同名目录已保留：{}", out.display()),
+                ConflictAct::Overwrite => {
+                    anyhow::ensure!(!out.is_dir(), "同名目录已保留：{}", out.display())
+                }
             }
         }
         ensure_parent(&out)?;
@@ -896,14 +945,21 @@ fn unzip<R: Read + Seek>(
 
 /// 带进度与取消的流拷贝（写入端含 flush）
 pub(super) fn write_entry(
-    r: &mut dyn Read, dst: &Path, expected: u64, prog: &Progress, buffer: &mut [u8],
+    r: &mut dyn Read,
+    dst: &Path,
+    expected: u64,
+    prog: &Progress,
+    buffer: &mut [u8],
 ) -> std::io::Result<u64> {
     let tmp = TempFile::beside(dst);
     let mut file = File::create_new(tmp.path())?;
     let n = copy_prog(r, &mut file, prog, buffer)?;
     drop(file);
     if n != expected {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "解压文件大小不符"));
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "解压文件大小不符",
+        ));
     }
     if prog.cancelled() {
         return Err(std::io::ErrorKind::Interrupted.into());
@@ -911,11 +967,19 @@ pub(super) fn write_entry(
     tmp.commit(dst)
 }
 
-fn copy_prog<R: Read + ?Sized, W: Write>(r: &mut R, w: &mut W, prog: &Progress, buf: &mut [u8]) -> std::io::Result<u64> {
+fn copy_prog<R: Read + ?Sized, W: Write>(
+    r: &mut R,
+    w: &mut W,
+    prog: &Progress,
+    buf: &mut [u8],
+) -> std::io::Result<u64> {
     let mut n = 0u64;
     loop {
         if prog.cancelled() {
-            return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "cancelled",
+            ));
         }
         let k = r.read(buf)?;
         if k == 0 {
@@ -988,7 +1052,9 @@ pub fn extract_entries(
                     return Ok(None);
                 }
                 ConflictAct::Cancel => return Err(bail_cancel()),
-                ConflictAct::Overwrite => anyhow::ensure!(!dst.is_dir(), "同名目录已保留：{}", dst.display()),
+                ConflictAct::Overwrite => {
+                    anyhow::ensure!(!dst.is_dir(), "同名目录已保留：{}", dst.display())
+                }
             }
         }
         Ok(Some((dst, size)))
@@ -1029,7 +1095,9 @@ pub fn extract_entries(
                     continue;
                 }
                 let size = e.size();
-                let Some((dst, _)) = place(&name, size)? else { continue };
+                let Some((dst, _)) = place(&name, size)? else {
+                    continue;
+                };
                 let id = prog.push_row(name.clone(), size);
                 prog.touch_row(id);
                 let n = write_entry(&mut e, &dst, size, prog, &mut buffer)?;
@@ -1039,17 +1107,25 @@ pub fn extract_entries(
             }
         }
         Container::SevenZ => {
-            let mut rd =
-                sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::from(pw.unwrap_or("")))
-                    .map_err(|e| super::sevenz::map_err(e, pw.is_some()))?;
-            let total = rd.archive().files.iter()
+            let mut rd = sevenz_rust2::ArchiveReader::open(
+                path,
+                sevenz_rust2::Password::from(pw.unwrap_or("")),
+            )
+            .map_err(|e| super::sevenz::map_err(e, pw.is_some()))?;
+            let total = rd
+                .archive()
+                .files
+                .iter()
                 .filter(|f| !f.is_directory() && want.contains(&f.name.replace('\\', "/")))
-                .map(|f| f.size()).fold(0, u64::saturating_add);
+                .map(|f| f.size())
+                .fold(0, u64::saturating_add);
             super::space::ensure(dest, total, "选中项解压目录")?;
             prog.set_total_floor(prog.done().saturating_add(total));
             let mut err: Option<anyhow::Error> = None;
             let decoded = rd.for_each_entries(|entry, r| {
-                if err.is_some() { return Ok(false); }
+                if err.is_some() {
+                    return Ok(false);
+                }
                 let name = entry.name.replace('\\', "/");
                 if entry.is_directory() || !want.contains(&name) {
                     return Ok(true);
@@ -1064,7 +1140,8 @@ pub fn extract_entries(
                     }
                 };
                 if let Err(e) = write_entry(r, &dst, size, prog, &mut buffer) {
-                    err = Some(anyhow::Error::new(e).context(format!("写入失败：{}", dst.display())));
+                    err =
+                        Some(anyhow::Error::new(e).context(format!("写入失败：{}", dst.display())));
                     return Ok(false);
                 }
                 out.files += 1;
@@ -1086,7 +1163,8 @@ pub fn extract_entries(
             }
             let mut cursor = unrar::Archive::new(path)
                 .open_for_processing()
-                .map_err(|e| anyhow::anyhow!("读取 RAR 失败：{e}"))?;            loop {
+                .map_err(|e| anyhow::anyhow!("读取 RAR 失败：{e}"))?;
+            loop {
                 check(prog)?;
                 let Some(entry) = cursor
                     .read_header()
@@ -1109,7 +1187,8 @@ pub fn extract_entries(
                     continue;
                 };
                 let tmp = TempFile::beside(&dst);
-                cursor = entry.extract_to(tmp.path())
+                cursor = entry
+                    .extract_to(tmp.path())
                     .map_err(|e| anyhow::anyhow!("解出 RAR 失败：{e}"))?;
                 check(prog)?;
                 tmp.commit(&dst)?;
@@ -1179,17 +1258,14 @@ pub fn extract(
                 let tmp = TempFile::beside(&dst);
                 let (n, _) = csa::decompress(pool, path, tmp.path(), prog)?;
                 tmp.commit(&dst)?;
-                Ok(Outcome {
-                    files: 1,
-                    bytes: n,
-                })
+                Ok(Outcome { files: 1, bytes: n })
             }
         }
         Container::Zip => {
             prog.set_phase("展开 ZIP…");
             let f = File::open(path)?;
-            let mut ar =
-                zip::ZipArchive::new(BufReader::with_capacity(1 << 20, f)).context("ZIP 归档损坏")?;
+            let mut ar = zip::ZipArchive::new(BufReader::with_capacity(1 << 20, f))
+                .context("ZIP 归档损坏")?;
             let layout = zip_layout(&mut ar);
             let target = target_for(out_dir, &layout, path, conflicts.route);
             *top = top_dir(out_dir, &layout, &target);
@@ -1233,10 +1309,7 @@ pub fn extract(
                         return Ok(Outcome::default());
                     };
                     tmp.commit(&dst)?;
-                    Ok(Outcome {
-                        files: 1,
-                        bytes: n,
-                    })
+                    Ok(Outcome { files: 1, bytes: n })
                 }
             }
             None => Err(anyhow::anyhow!("不支持的流压缩格式")),
@@ -1353,41 +1426,13 @@ pub fn compress_stream_to(
     Ok(fs::metadata(dst)?.len())
 }
 
-/// 创建 7z：交给官方 7z.dll 的 LZMA2，Rust 侧只提供条目与输入流。
-pub fn create_7z(
-    inputs: &[PathBuf],
-    dst: &Path,
-    level: i32,
-    threads: usize,
-    password: Option<&str>,
-    header_encrypt: bool,
-    solid: bool,
-    dict_mb: u32,
-    prog: &Progress,
-) -> Result<u64> {
-    super::native::create_7z(
-        inputs,
-        dst,
-        level,
-        threads,
-        password,
-        header_encrypt,
-        solid,
-        dict_mb,
-        prog,
-    )
-}
+pub use super::native::create_7z;
 
 /// 把单文件归档按固定大小切成 `.001` / `.002` 分卷。
 ///
 /// 7-Zip 的分卷就是对归档字节流的顺序切分，拼回去仍是一个完整文件；
 /// 因此可以先写单文件再切，比在编码回调里维护多卷流简单得多，产物也完全等价。
-pub fn split_volumes(
-    src: &Path,
-    first: &Path,
-    volume_bytes: u64,
-    prog: &Progress,
-) -> Result<u64> {
+pub fn split_volumes(src: &Path, first: &Path, volume_bytes: u64, prog: &Progress) -> Result<u64> {
     if volume_bytes == 0 {
         return Err(anyhow::anyhow!("分卷大小必须大于 0"));
     }

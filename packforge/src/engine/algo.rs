@@ -10,8 +10,7 @@
 use anyhow::Result;
 use std::io::{Read, Write};
 
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Algo {
     Store,
     Lz4,
@@ -245,11 +244,18 @@ pub fn decompress_block(algo: Algo, data: &[u8], raw_len: usize) -> Result<Vec<u
             out.truncate(n);
             out
         }
-        Algo::Snappy => {let mut out=vec![0;raw_len];let n=snap::raw::Decoder::new().decompress(data,&mut out)?;out.truncate(n);out},
+        Algo::Snappy => {
+            let mut out = vec![0; raw_len];
+            let n = snap::raw::Decoder::new().decompress(data, &mut out)?;
+            out.truncate(n);
+            out
+        }
         Algo::Zstd => zstd::bulk::decompress(data, raw_len)?,
         Algo::Brotli => {
             let mut out = Vec::with_capacity(raw_len);
-            brotli::Decompressor::new(data, 4096).take(raw_len as u64 + 1).read_to_end(&mut out)?;
+            brotli::Decompressor::new(data, 4096)
+                .take(raw_len as u64 + 1)
+                .read_to_end(&mut out)?;
             out
         }
         Algo::Deflate => {

@@ -1,6 +1,6 @@
 //! 归档内容重写：预览窗口「应用改动」的落地实现。
 //!
-//! ZIP 走原始字节复制：没动过的条目保留原来的压缩流和加密数据，
+//! ZIP 明文条目复制压缩流，加密条目逐项验证后用 AES-256 重新写入。
 //! 删除 = 不写那一条，改名 = 写进新名字，新增 = 追加一条压缩流。
 //! 7z 没有这种旁路（原生引擎的写入口只有「整包创建」），所以先整套解到临时目录，
 //! 在磁盘上删 / 改名 / 拷入新文件，再按原密码与头加密重新打包。
@@ -118,59 +118,84 @@ fn apply_zip(
     let mut ar =
         zip::ZipArchive::new(BufReader::with_capacity(1 << 20, f)).context("ZIP 归档损坏")?;
 
-    // 归档里有加密条目时，新增的条目跟着用同一套密码（AES-256）；
-    // 本来没加密的归档不因为用户填了密码就突然加密。
     let mut enc = false;
     for i in 0..ar.len() {
-        if let Ok(e) = ar.by_index_raw(i) {
-            if e.encrypted() {
-                enc = true;
-            }
-        }
+        enc |= ar.by_index_raw(i)?.encrypted();
     }
-
-    let mut opts: zip::write::FileOptions<'_, ()> = zip::write::SimpleFileOptions::default()
+    let mut opts = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);
     if enc {
-        if let Some(pw) = password {
-            opts = opts.with_aes_encryption(zip::AesMode::Aes256, pw);
-        }
+        let pw = password.context("加密 ZIP 需要密码。请在解压页输入原密码后重试")?;
+        opts = opts.with_aes_encryption(zip::AesMode::Aes256, pw);
     }
+    let mut expected = Vec::with_capacity(ar.len());
 
     let tmp = TempFile::beside(path);
     let mut zw = zip::ZipWriter::new(BufWriter::with_capacity(
         1 << 20,
-        File::create(tmp.path())?,
+        File::create_new(tmp.path())?,
     ));
+    zw.set_raw_comment(ar.comment().into());
     prog.set_phase("重写 ZIP…");
 
-    let (mut del, mut ren, mut added) = (0usize, 0usize, 0usize);
+    let (mut del, mut ren) = (0usize, 0usize);
     for i in 0..ar.len() {
         if prog.cancelled() {
             return Err(bail_cancel());
         }
         let name = ar.name_for_index(i).unwrap_or("?").replace('\\', "/");
-        let Some(mapped) = plan_name(changes, &name) else {
+        let mapped = plan_name(changes, &name);
+        let encrypted = ar.by_index_raw(i)?.encrypted();
+        // 即使删除的是最后一个加密条目也必须先验证密码和完整性。
+        let mut file = if encrypted {
+            ar.by_index_decrypt(i, password.unwrap_or_default().as_bytes())
+                .context("无法读取加密条目，请检查原密码")?
+        } else {
+            ar.by_index_raw(i)?
+        };
+        let Some(mut shown) = mapped else {
+            if encrypted {
+                stream_zip(&mut file, &mut std::io::sink(), prog)?;
+            }
             del += 1;
             continue;
         };
-        // ZIP 目录条目靠结尾 `/` 区分；改名后要把它补回去
-        let shown = if name.ends_with('/') && !mapped.ends_with('/') {
-            format!("{mapped}/")
-        } else {
-            mapped
-        };
-        let file = ar.by_index_raw(i)?;
-        let size = file.size();
+        if name.ends_with('/') && !shown.ends_with('/') {
+            shown.push('/');
+        }
         if shown != name {
             ren += 1;
-            zw.raw_copy_file_rename(file, shown)?;
-        } else {
-            zw.raw_copy_file(file)?;
         }
+        let size = file.size();
+        let digest = if encrypted {
+            anyhow::ensure!(!file.is_symlink(), "暂不支持重写加密符号链接");
+            let mut options = opts.large_file(size >= u32::MAX as u64);
+            if let Some(t) = file.last_modified() {
+                options = options.last_modified_time(t);
+            }
+            if let Some(mode) = file.unix_mode() {
+                options = options.unix_permissions(mode);
+            }
+            zw.start_file(&shown, options)?;
+            Some(stream_zip(&mut file, &mut zw, prog)?)
+        } else {
+            if shown != name {
+                zw.raw_copy_file_rename(file, &shown)?;
+            } else {
+                zw.raw_copy_file(file)?;
+            }
+            None
+        };
+        expected.push(ZipEntry {
+            name: shown,
+            encrypted,
+            size,
+            digest,
+        });
         prog.add_done(size);
     }
 
+    let kept = expected.len();
     for c in changes {
         if let Change::Add { src, dest } = c {
             if prog.cancelled() {
@@ -180,31 +205,92 @@ fn apply_zip(
             if dest.is_empty() {
                 bail!("新增条目的目标名不能为空");
             }
-            add_zip_tree(&mut zw, src, &dest, opts, prog, &mut added)?;
+            add_zip_tree(&mut zw, src, &dest, (opts, enc), prog, &mut expected)?;
         }
     }
 
     let mut w = zw.finish()?;
     w.flush()?;
     drop(w);
+    drop(ar);
+    let added = expected.len() - kept;
+    prog.set_phase("校验 ZIP…");
+    verify_zip(tmp.path(), &expected, password, prog)?;
+    if prog.cancelled() {
+        return Err(bail_cancel());
+    }
     prog.clear_current();
     tmp.commit(path)?;
-    Ok(format!("已应用改动 · 删除 {del} · 改名 {ren} · 添加 {added}"))
+    Ok(format!(
+        "已应用改动 · 删除 {del} · 改名 {ren} · 添加 {added}"
+    ))
+}
+
+struct ZipEntry {
+    name: String,
+    encrypted: bool,
+    size: u64,
+    digest: Option<blake3::Hash>,
+}
+
+fn stream_zip(
+    reader: &mut impl Read,
+    writer: &mut impl Write,
+    prog: &Progress,
+) -> Result<blake3::Hash> {
+    let mut hash = blake3::Hasher::new();
+    let mut buf = vec![0; 128 * 1024];
+    loop {
+        if prog.cancelled() {
+            return Err(bail_cancel());
+        }
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            return Ok(hash.finalize());
+        }
+        hash.update(&buf[..n]);
+        writer.write_all(&buf[..n])?;
+    }
+}
+
+fn verify_zip(path: &Path, expected: &[ZipEntry], pw: Option<&str>, prog: &Progress) -> Result<()> {
+    let mut archive = zip::ZipArchive::new(BufReader::new(File::open(path)?))?;
+    anyhow::ensure!(archive.len() == expected.len(), "ZIP 条目数量不一致");
+    for (i, entry) in expected.iter().enumerate() {
+        let mut file = if entry.encrypted {
+            archive.by_index_decrypt(i, pw.context("缺少 ZIP 密码")?.as_bytes())?
+        } else {
+            archive.by_index(i)?
+        };
+        anyhow::ensure!(
+            file.name().replace('\\', "/") == entry.name
+                && file.encrypted() == entry.encrypted
+                && file.size() == entry.size,
+            "ZIP 条目信息不一致：{}",
+            entry.name
+        );
+        let actual = stream_zip(&mut file, &mut std::io::sink(), prog)?;
+        anyhow::ensure!(
+            entry.digest.is_none_or(|d| d == actual),
+            "ZIP 内容不一致：{}",
+            entry.name
+        );
+    }
+    Ok(())
 }
 
 fn add_zip_tree<'a>(
     zw: &mut zip::ZipWriter<BufWriter<File>>,
     src: &Path,
     dest: &str,
-    opts: zip::write::FileOptions<'a, ()>,
+    options: (zip::write::FileOptions<'a, ()>, bool),
     prog: &Progress,
-    added: &mut usize,
+    expected: &mut Vec<ZipEntry>,
 ) -> Result<()> {
     if is_real_dir(src) {
         let mut kids: Vec<PathBuf> = fs::read_dir(src)?
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .collect();
+            .map(|e| e.map(|e| e.path()))
+            .collect::<std::io::Result<_>>()?;
         kids.sort();
         for kid in kids {
             let n = kid
@@ -214,25 +300,22 @@ fn add_zip_tree<'a>(
             if n.is_empty() {
                 continue;
             }
-            add_zip_tree(zw, &kid, &format!("{dest}/{n}"), opts, prog, added)?;
+            add_zip_tree(zw, &kid, &format!("{dest}/{n}"), options, prog, expected)?;
         }
         return Ok(());
     }
     let mut f = File::open(src).with_context(|| format!("打不开：{}", src.display()))?;
-    zw.start_file(dest.to_string(), opts)?;
-    let mut buf = vec![0u8; 1 << 20];
-    loop {
-        if prog.cancelled() {
-            return Err(bail_cancel());
-        }
-        let k = f.read(&mut buf)?;
-        if k == 0 {
-            break;
-        }
-        zw.write_all(&buf[..k])?;
-        prog.add_done(k as u64);
-    }
-    *added += 1;
+    let (opts, encrypted) = options;
+    let size = f.metadata()?.len();
+    zw.start_file(dest, opts.large_file(size >= u32::MAX as u64))?;
+    let digest = stream_zip(&mut f, zw, prog)?;
+    expected.push(ZipEntry {
+        name: dest.into(),
+        encrypted,
+        size,
+        digest: Some(digest),
+    });
+    prog.add_done(size);
     Ok(())
 }
 
@@ -310,10 +393,9 @@ fn apply_7z(
         if mapped != *name {
             ren += 1;
         }
-        let src = raw
-            .join(safe_rel(Path::new(name)).ok_or_else(|| anyhow!("非法条目名：{name}"))?);
-        let dst = out
-            .join(safe_rel(Path::new(&mapped)).ok_or_else(|| anyhow!("非法新名字：{mapped}"))?);
+        let src = raw.join(safe_rel(Path::new(name)).ok_or_else(|| anyhow!("非法条目名：{name}"))?);
+        let dst =
+            out.join(safe_rel(Path::new(&mapped)).ok_or_else(|| anyhow!("非法新名字：{mapped}"))?);
         if let Some(p) = dst.parent() {
             fs::create_dir_all(p)?;
         }
@@ -359,17 +441,21 @@ fn apply_7z(
     super::archive::create_7z(
         &inputs,
         tmp.path(),
-        5,
-        super::sys::recommended_threads().max(1),
-        out_pw,
-        hdr && out_pw.is_some(),
-        true,
-        16,
+        crate::engine::native::SevenZOptions {
+            level: 5,
+            threads: super::sys::recommended_threads().max(1),
+            password: out_pw,
+            header_encrypt: hdr && out_pw.is_some(),
+            solid: true,
+            dict_mb: 16,
+        },
         prog,
     )?;
     prog.clear_current();
     tmp.commit(path)?;
-    Ok(format!("已应用改动 · 删除 {del} · 改名 {ren} · 添加 {added}"))
+    Ok(format!(
+        "已应用改动 · 删除 {del} · 改名 {ren} · 添加 {added}"
+    ))
 }
 
 /// 把文件 / 目录整棵拷到 `dst`（目录时建目录后递归）。
@@ -465,8 +551,14 @@ mod tests {
             from: "dir/old".into(),
             to: "dir/new".into(),
         }];
-        assert_eq!(plan_name(&ch, "dir/old/x.txt").as_deref(), Some("dir/new/x.txt"));
-        assert_eq!(plan_name(&ch, "dir/older.txt").as_deref(), Some("dir/older.txt"));
+        assert_eq!(
+            plan_name(&ch, "dir/old/x.txt").as_deref(),
+            Some("dir/new/x.txt")
+        );
+        assert_eq!(
+            plan_name(&ch, "dir/older.txt").as_deref(),
+            Some("dir/older.txt")
+        );
     }
 
     #[test]
@@ -480,6 +572,66 @@ mod tests {
             },
         ];
         assert_eq!(plan_name(&ch, "a"), None);
+    }
+
+    #[test]
+    fn encrypted_zip_edits_are_transactional() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("data.zip");
+        let add = dir.path().join("new.txt");
+        fs::write(&add, b"new")?;
+        let mut writer = zip::ZipWriter::new(File::create(&path)?);
+        let plain = zip::write::SimpleFileOptions::default();
+        let enc = plain.with_aes_encryption(zip::AesMode::Aes256, "original");
+        for (name, opts) in [
+            ("keep", enc),
+            ("old", enc),
+            ("remove", enc),
+            ("public", plain),
+        ] {
+            writer.start_file(name, opts)?;
+            writer.write_all(name.as_bytes())?;
+        }
+        writer.finish()?;
+        let before = fs::read(&path)?;
+        let changes = [
+            Change::Add {
+                src: add,
+                dest: "new".into(),
+            },
+            Change::Rename {
+                from: "old".into(),
+                to: "renamed".into(),
+            },
+            Change::Delete("remove".into()),
+        ];
+        for password in [None, Some(""), Some("wrong")] {
+            assert!(apply(&path, &changes, password, &Progress::new()).is_err());
+            assert_eq!(before, fs::read(&path)?);
+        }
+        let stop = Progress::new();
+        stop.cancel();
+        assert!(apply(&path, &changes, Some("original"), &stop).is_err());
+        assert_eq!(before, fs::read(&path)?);
+        apply(&path, &changes, Some("original"), &Progress::new())?;
+        if crate::engine::native::available() {
+            crate::engine::native::test_archive(&path, Some("original"), &Progress::new())?;
+        }
+        let mut ar = zip::ZipArchive::new(File::open(&path)?)?;
+        assert_eq!(ar.len(), 4);
+        assert!(ar.by_name("remove").is_err());
+        for (name, content) in [("keep", "keep"), ("renamed", "old"), ("new", "new")] {
+            assert!(ar.by_name(name).is_err());
+            let mut file = ar.by_name_decrypt(name, b"original")?;
+            assert!(file.encrypted());
+            let mut actual = String::new();
+            file.read_to_string(&mut actual)?;
+            assert_eq!(actual, content);
+        }
+        let mut actual = String::new();
+        ar.by_name("public")?.read_to_string(&mut actual)?;
+        assert_eq!(actual, "public");
+        Ok(())
     }
 
     #[test]
@@ -526,7 +678,10 @@ mod tests {
         names.sort();
         assert_eq!(names, vec!["added.txt", "d2/b.txt"]);
         let mut s = String::new();
-        ar.by_name("d2/b.txt").unwrap().read_to_string(&mut s).unwrap();
+        ar.by_name("d2/b.txt")
+            .unwrap()
+            .read_to_string(&mut s)
+            .unwrap();
         assert_eq!(s, "world");
         drop(ar);
         let _ = fs::remove_dir_all(&dir);
@@ -554,12 +709,14 @@ mod tests {
         super::super::archive::create_7z(
             &[src.join("a.txt"), src.join("dir")],
             &path,
-            5,
-            2,
-            None,
-            false,
-            true,
-            16,
+            crate::engine::native::SevenZOptions {
+                level: 5,
+                threads: 2,
+                password: None,
+                header_encrypt: false,
+                solid: true,
+                dict_mb: 16,
+            },
             &prog,
         )
         .unwrap();
@@ -579,11 +736,9 @@ mod tests {
         ];
         apply(&path, &ch, None, &prog).unwrap();
 
-        let arc = sevenz_rust2::Archive::open_with_password(
-            &path,
-            &sevenz_rust2::Password::empty(),
-        )
-        .unwrap();
+        let arc =
+            sevenz_rust2::Archive::open_with_password(&path, &sevenz_rust2::Password::empty())
+                .unwrap();
         let mut names: Vec<String> = arc
             .files
             .iter()

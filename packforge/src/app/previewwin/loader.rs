@@ -22,7 +22,7 @@ pub(super) fn pump(app: &mut App, ctx: &egui::Context) {
         match r {
             Ok(msg) => {
                 app.pv.unstage_all();
-                app.pv.extensions=Default::default();
+                app.pv.extensions = Default::default();
                 app.desk.directory_cache = None;
                 app.files.preview = None;
                 app.files.preview_rx = None;
@@ -222,11 +222,9 @@ pub(super) fn pump(app: &mut App, ctx: &egui::Context) {
                         mtime: mt,
                     };
                     let pk = match &path {
-                        Some(p) => preview::peek::read(
-                            p,
-                            &it,
-                            (!pw.is_empty()).then_some(pw.as_str()),
-                        ),
+                        Some(p) => {
+                            preview::peek::read(p, &it, (!pw.is_empty()).then_some(pw.as_str()))
+                        }
                         None => Peek::Meta,
                     };
                     let _ = tx.send(pk);
@@ -324,8 +322,8 @@ pub(super) fn start_search(app: &mut App, ctx: &egui::Context) {
     app.pv.menu = None;
     let q = app.pv.query.trim().to_lowercase();
     let filters = app.pv.filters.clone();
-    app.pv.search_token=Default::default();
-    let token=std::sync::Arc::downgrade(&app.pv.search_token);
+    app.pv.search_token = Default::default();
+    let token = std::sync::Arc::downgrade(&app.pv.search_token);
     if q.is_empty() && !filters.active() {
         app.pv.hits = None;
         app.pv.search_rx = None;
@@ -341,42 +339,65 @@ pub(super) fn start_search(app: &mut App, ctx: &egui::Context) {
     let ctx2 = ctx.clone();
     std::thread::spawn(move || {
         let mut hits: Vec<preview::Item> = Vec::new();
-        scan(path,pw,&q,token,|it|filters.push(&mut hits,it));
+        scan(path, pw, &q, token, |it| filters.push(&mut hits, it));
         filters.finish(&mut hits);
-        let _=tx.send(hits);
+        let _ = tx.send(hits);
         ctx2.request_repaint();
     });
 }
 
 pub(super) fn scan(
-    path: PathBuf, pw: Option<String>, q: &str, token: std::sync::Weak<()>,
+    path: PathBuf,
+    pw: Option<String>,
+    q: &str,
+    token: std::sync::Weak<()>,
     mut visit: impl FnMut(preview::Item),
 ) -> bool {
     if preview::visit_zip_if_supported(&path, (!q.is_empty()).then_some(q), |item| {
-        if !item.is_dir { visit(item); }
+        if !item.is_dir {
+            visit(item);
+        }
         token.strong_count() > 0
-    }) { return true; }
+    }) {
+        return true;
+    }
     let mut queue = vec![String::new()];
     let mut pages = 0;
     let mut complete = true;
     while let Some(dir) = queue.pop() {
         let mut offset = 0;
         loop {
-            if pages >= SEARCH_PAGES || token.strong_count()==0 {return false;}
-            let (tx,rx)=std::sync::mpsc::channel();
-            preview::load_dir(path.clone(),dir.clone(),offset,pw.clone(),tx);
-            let Ok(preview::DirMsg::Page{items,subdirs,more,..})=rx.recv() else {
-                complete=false;
+            if pages >= SEARCH_PAGES || token.strong_count() == 0 {
+                return false;
+            }
+            let (tx, rx) = std::sync::mpsc::channel();
+            preview::load_dir(path.clone(), dir.clone(), offset, pw.clone(), tx);
+            let Ok(preview::DirMsg::Page {
+                items,
+                subdirs,
+                more,
+                ..
+            }) = rx.recv()
+            else {
+                complete = false;
                 break;
             };
-            if offset==0 {queue.extend(subdirs);}
-            let n=items.len();
-            for item in items {
-                if !item.is_dir && (q.is_empty() || preview::base_of(&item.name).to_lowercase().contains(q)) {visit(item);}
+            if offset == 0 {
+                queue.extend(subdirs);
             }
-            pages+=1;
-            if !more || n==0 {break;}
-            offset+=n;
+            let n = items.len();
+            for item in items {
+                if !item.is_dir
+                    && (q.is_empty() || preview::base_of(&item.name).to_lowercase().contains(q))
+                {
+                    visit(item);
+                }
+            }
+            pages += 1;
+            if !more || n == 0 {
+                break;
+            }
+            offset += n;
         }
     }
     complete

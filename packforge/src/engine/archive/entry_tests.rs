@@ -7,8 +7,8 @@ fn zip_crc_failure_preserves_existing_file() {
     let dst = dir.path().join("existing.txt");
     fs::write(&dst, b"original").unwrap();
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let options = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Stored);
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     zip.start_file("existing.txt", options).unwrap();
     zip.write_all(b"replacement").unwrap();
     let mut data = zip.finish().unwrap().into_inner();
@@ -113,12 +113,14 @@ fn extracts_encrypted_solid_split_7z_combination() {
     crate::engine::native::create_7z(
         &[a, b],
         &single,
-        5,
-        2,
-        Some("combo-pw"),
-        true,
-        true,
-        16,
+        crate::engine::native::SevenZOptions {
+            level: 5,
+            threads: 2,
+            password: Some("combo-pw"),
+            header_encrypt: true,
+            solid: true,
+            dict_mb: 16,
+        },
         &Progress::new(),
     )
     .unwrap();
@@ -132,7 +134,10 @@ fn extracts_encrypted_solid_split_7z_combination() {
         _ => panic!("头加密分卷应锁定"),
     }
 
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap();
     let conflicts = Conflicts::with_policy(ConflictAct::Skip);
     let mut top = PathBuf::new();
 
@@ -194,8 +199,14 @@ fn extracts_encrypted_solid_split_7z_combination() {
         }
         None
     }
-    assert_eq!(fs::read(find(&out, "a.bin").expect("没解出 a.bin")).unwrap(), da);
-    assert_eq!(fs::read(find(&out, "b.bin").expect("没解出 b.bin")).unwrap(), db);
+    assert_eq!(
+        fs::read(find(&out, "a.bin").expect("没解出 a.bin")).unwrap(),
+        da
+    );
+    assert_eq!(
+        fs::read(find(&out, "b.bin").expect("没解出 b.bin")).unwrap(),
+        db
+    );
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -217,12 +228,14 @@ fn extracts_split_7z_from_first_volume() {
     crate::engine::native::create_7z(
         &[src],
         &single,
-        0,
-        2,
-        None,
-        false,
-        true,
-        16,
+        crate::engine::native::SevenZOptions {
+            level: 0,
+            threads: 2,
+            password: None,
+            header_encrypt: false,
+            solid: true,
+            dict_mb: 16,
+        },
         &Progress::new(),
     )
     .unwrap();
@@ -240,7 +253,10 @@ fn extracts_split_7z_from_first_volume() {
 
     let out = root.join("out");
     fs::create_dir_all(&out).unwrap();
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap();
     let conflicts = Conflicts::with_policy(ConflictAct::Skip);
     let mut top = PathBuf::new();
     let res = extract(
@@ -290,17 +306,22 @@ fn extracts_header_encrypted_7z_with_password() {
     crate::engine::native::create_7z(
         &[src],
         &arc,
-        0,
-        2,
-        Some("hp-pw"),
-        true,
-        true,
-        16,
+        crate::engine::native::SevenZOptions {
+            level: 0,
+            threads: 2,
+            password: Some("hp-pw"),
+            header_encrypt: true,
+            solid: true,
+            dict_mb: 16,
+        },
         &Progress::new(),
     )
     .unwrap();
 
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap();
     let conflicts = Conflicts::with_policy(ConflictAct::Skip);
     let mut top = PathBuf::new();
 
@@ -454,7 +475,10 @@ fn extracts_synthetic_deb_end_to_end() {
         }
     }
 
-    let control = tar_bytes("./control", b"Package: demo\nVersion: 1.0\nArchitecture: all\n");
+    let control = tar_bytes(
+        "./control",
+        b"Package: demo\nVersion: 1.0\nArchitecture: all\n",
+    );
     let data_tar = tar_bytes("./usr/share/demo/hello.txt", b"hello deb");
     let mut deb_bytes = b"!<arch>\n".to_vec();
     ar_add(&mut deb_bytes, "debian-binary", b"2.0\n");
@@ -473,7 +497,10 @@ fn extracts_synthetic_deb_end_to_end() {
 
     let out = root.join("out");
     fs::create_dir_all(&out).unwrap();
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap();
     let conflicts = Conflicts::with_policy(ConflictAct::Skip);
     let mut top = PathBuf::new();
     let res = extract(
@@ -500,7 +527,10 @@ fn extracts_synthetic_deb_end_to_end() {
         }
         None
     }
-    assert_eq!(fs::read(find(&out, "control.tar").unwrap()).unwrap(), control);
+    assert_eq!(
+        fs::read(find(&out, "control.tar").unwrap()).unwrap(),
+        control
+    );
     assert_eq!(fs::read(find(&out, "data.tar").unwrap()).unwrap(), data_tar);
     let _ = fs::remove_dir_all(&root);
 }
@@ -619,11 +649,16 @@ fn extracts_cab_with_native_engine() {
     // 预览列目录和整包解压共用同一张条目表
     let items = crate::engine::native::list(&cab).unwrap();
     assert!(
-        items.iter().any(|e| e.path.eq_ignore_ascii_case("hello.txt")),
+        items
+            .iter()
+            .any(|e| e.path.eq_ignore_ascii_case("hello.txt")),
         "CAB 条目里没有 hello.txt：{items:?}"
     );
 
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap();
     let conflicts = Conflicts::with_policy(ConflictAct::Skip);
     let out = root.join("out");
     fs::create_dir_all(&out).unwrap();
@@ -721,10 +756,14 @@ fn creates_and_extracts_winzip_split_zip() {
     let last = root.join("split.zip");
     split_zip_volumes(&single, &last, 64 * 1024, &Progress::new()).unwrap();
     let merged = crate::engine::convert::merge(&last, "", &Progress::new()).unwrap();
-    let mut archive=zip::ZipArchive::new(File::open(merged).unwrap()).unwrap();
-    let mut decoded=Vec::new();
-    archive.by_name("blob.bin").unwrap().read_to_end(&mut decoded).unwrap();
-    assert_eq!(decoded,data);
+    let mut archive = zip::ZipArchive::new(File::open(merged).unwrap()).unwrap();
+    let mut decoded = Vec::new();
+    archive
+        .by_name("blob.bin")
+        .unwrap()
+        .read_to_end(&mut decoded)
+        .unwrap();
+    assert_eq!(decoded, data);
     drop(archive);
     let z01 = root.join("split.z01");
     assert!(z01.is_file(), "没有切出首卷 split.z01");
@@ -740,7 +779,9 @@ fn creates_and_extracts_winzip_split_zip() {
     let mut i = 1;
     while root.join(format!("split.z{i:02}")).is_file() {
         assert_eq!(
-            fs::metadata(root.join(format!("split.z{i:02}"))).unwrap().len(),
+            fs::metadata(root.join(format!("split.z{i:02}")))
+                .unwrap()
+                .len(),
             64 * 1024
         );
         i += 1;
@@ -773,7 +814,10 @@ fn creates_and_extracts_winzip_split_zip() {
     // 从首卷整包解压，内容必须与原文件一致
     let out = root.join("out");
     fs::create_dir_all(&out).unwrap();
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap();
     let conflicts = Conflicts::with_policy(ConflictAct::Skip);
     let mut top = PathBuf::new();
     let res = extract(
@@ -814,14 +858,15 @@ fn extracts_split_rar_from_any_volume() {
         return;
     }
     let configured = std::env::var_os("MIO_TEST_RAR").map(PathBuf::from);
-    let Some(rar) = configured.as_deref().filter(|p| p.is_file()).or_else(|| [
-        "C:\\Program Files\\WinRAR\\rar.exe",
-        "C:\\Program Files (x86)\\WinRAR\\rar.exe",
-    ]
-    .iter()
-    .map(Path::new)
-    .find(|p| p.is_file()))
-    else {
+    let Some(rar) = configured.as_deref().filter(|p| p.is_file()).or_else(|| {
+        [
+            "C:\\Program Files\\WinRAR\\rar.exe",
+            "C:\\Program Files (x86)\\WinRAR\\rar.exe",
+        ]
+        .iter()
+        .map(Path::new)
+        .find(|p| p.is_file())
+    }) else {
         eprintln!("跳过：没装 WinRAR");
         return;
     };
@@ -864,7 +909,10 @@ fn extracts_split_rar_from_any_volume() {
     // 从中间卷整包解压，内容必须完整
     let out = root.join("out");
     fs::create_dir_all(&out).unwrap();
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap();
     let conflicts = Conflicts::with_policy(ConflictAct::Skip);
     let mut top = PathBuf::new();
     let res = extract(

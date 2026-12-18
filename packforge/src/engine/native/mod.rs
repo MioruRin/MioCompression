@@ -13,7 +13,7 @@ mod sevenzip;
 mod write;
 
 pub use extract::{extract_all, extract_selected, list_entries, test_archive};
-pub use write::create_7z;
+pub use write::{create_7z, SevenZOptions};
 
 use std::ffi::c_void;
 use std::fs::File;
@@ -231,8 +231,7 @@ pub(super) unsafe fn open_with(
         let file = match File::open(path) {
             Ok(f) => f,
             Err(e) => {
-                return Err(anyhow::Error::new(e)
-                    .context(format!("打开失败：{}", path.display())))
+                return Err(anyhow::Error::new(e).context(format!("打开失败：{}", path.display())))
             }
         };
         let stream = StreamGuard(Stream::into_raw_stream(file));
@@ -271,8 +270,7 @@ unsafe fn read_entry(ptr: *mut c_void, vtbl: *const InArchiveVtbl, index: u32) -
     let is_dir = get(ptr, index, KPID_IS_DIR, &mut d) == S_OK && d.vt == VT_BOOL && d.bool_val();
 
     let mut s = PropVariant::zeroed();
-    let size = if get(ptr, index, KPID_SIZE, &mut s) == S_OK && (s.vt == VT_UI8 || s.vt == VT_UI4)
-    {
+    let size = if get(ptr, index, KPID_SIZE, &mut s) == S_OK && (s.vt == VT_UI8 || s.vt == VT_UI4) {
         s.u64_val()
     } else {
         0

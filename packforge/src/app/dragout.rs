@@ -17,7 +17,7 @@ use windows_sys::Win32::System::Com::{
 };
 use windows_sys::Win32::System::Ole::{DROPEFFECT, DROPEFFECT_COPY};
 use windows_sys::Win32::UI::Shell::{
-    SHCreateDataObject, SHDoDragDrop, SHParseDisplayName, Common::ITEMIDLIST,
+    Common::ITEMIDLIST, SHCreateDataObject, SHDoDragDrop, SHParseDisplayName,
 };
 
 const S_OK: i32 = 0;
@@ -184,7 +184,13 @@ unsafe fn parse_pidl(p: &Path) -> Option<*const ITEMIDLIST> {
         .chain(std::iter::once(0))
         .collect();
     let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
-    let hr = SHParseDisplayName(wide.as_ptr(), std::ptr::null_mut(), &mut pidl, 0, std::ptr::null_mut());
+    let hr = SHParseDisplayName(
+        wide.as_ptr(),
+        std::ptr::null_mut(),
+        &mut pidl,
+        0,
+        std::ptr::null_mut(),
+    );
     (hr >= 0 && !pidl.is_null()).then_some(pidl as *const ITEMIDLIST)
 }
 

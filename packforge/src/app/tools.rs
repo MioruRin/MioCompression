@@ -22,7 +22,12 @@ pub(super) struct Tools {
     running: Option<(Arc<Progress>, mpsc::Receiver<String>)>,
 }
 impl Tools {
-    pub(super) fn accept_selection(&mut self, mode: usize, paths: Vec<PathBuf>, ctx: &egui::Context) {
+    pub(super) fn accept_selection(
+        &mut self,
+        mode: usize,
+        paths: Vec<PathBuf>,
+        ctx: &egui::Context,
+    ) {
         if !paths.is_empty() && self.mode == mode && !self.busy() {
             self.set_paths(paths, ctx.clone());
             self.report.clear();

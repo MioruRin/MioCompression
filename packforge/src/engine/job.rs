@@ -18,8 +18,7 @@ use super::error::{check, Fail};
 use super::fsutil::{tree_size, TempFile};
 use super::progress::{Progress, RowState};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Mode {
     Compress,
     Extract,
@@ -27,8 +26,7 @@ pub enum Mode {
     Verify,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Format {
     Csa,
     Zip,
@@ -115,8 +113,7 @@ impl Format {
     }
 }
 
-#[derive(Clone)]
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct JobOptions {
     pub mode: Mode,
     pub format: Format,
@@ -189,7 +186,10 @@ impl Job {
         self.prog.cancel();
     }
     pub fn is_finished(&self) -> bool {
-        self.handle.as_ref().map(|h| h.is_finished()).unwrap_or(true)
+        self.handle
+            .as_ref()
+            .map(|h| h.is_finished())
+            .unwrap_or(true)
     }
 }
 
@@ -245,7 +245,11 @@ fn extract_one(
     };
     let base = if conflicts.route.creates_folder() {
         let stem = archive::base_stem(input);
-        let dir = if stem.trim_matches([' ', '.']).is_empty() { "output" } else { &stem };
+        let dir = if stem.trim_matches([' ', '.']).is_empty() {
+            "output"
+        } else {
+            &stem
+        };
         let mut candidate = root.join(dir);
         for i in 2.. {
             match std::fs::create_dir(&candidate) {
@@ -273,7 +277,9 @@ fn extract_one(
     let outcome = match r {
         Ok(r) => r,
         Err(e) => {
-            if conflicts.route.creates_folder(){let _=std::fs::remove_dir(&base);}
+            if conflicts.route.creates_folder() {
+                let _ = std::fs::remove_dir(&base);
+            }
             return Err(e);
         }
     };
@@ -359,7 +365,9 @@ pub(super) fn run_job(
                     if let Some(dst) = ask_dst(conflicts, prog, opts.out_dir.join(&name), true)? {
                         let (src, is_tar, tmp) = if multi || preserve_names {
                             let t = archive::build_tar(&opts.inputs, prog)?;
-                            prog.add_total(std::fs::metadata(t.path()).map(|m| m.len()).unwrap_or(0));
+                            prog.add_total(
+                                std::fs::metadata(t.path()).map(|m| m.len()).unwrap_or(0),
+                            );
                             (t.path().to_path_buf(), true, Some(t))
                         } else {
                             (opts.inputs[0].clone(), false, None)
@@ -464,12 +472,14 @@ pub(super) fn run_job(
                         let n = archive::create_7z(
                             &opts.inputs,
                             part.path(),
-                            level,
-                            opts.threads.max(1),
-                            opts.password.as_deref().filter(|s| !s.is_empty()),
-                            opts.head_encrypt,
-                            opts.solid,
-                            opts.dict_mb,
+                            crate::engine::native::SevenZOptions {
+                                level,
+                                threads: opts.threads.max(1),
+                                password: opts.password.as_deref().filter(|s| !s.is_empty()),
+                                header_encrypt: opts.head_encrypt,
+                                solid: opts.solid,
+                                dict_mb: opts.dict_mb,
+                            },
                             prog,
                         )?;
                         if split {
@@ -520,7 +530,12 @@ pub(super) fn run_job(
                             &row,
                             || {
                                 archive::compress_stream_to(
-                                    opts.algo, level, opts.threads, tmp.path(), part.path(), prog,
+                                    opts.algo,
+                                    level,
+                                    opts.threads,
+                                    tmp.path(),
+                                    part.path(),
+                                    prog,
                                 )
                             },
                             prog,
@@ -563,7 +578,12 @@ pub(super) fn run_job(
                             &row,
                             || {
                                 archive::compress_stream_to(
-                                    opts.algo, level, opts.threads, src, part.path(), prog,
+                                    opts.algo,
+                                    level,
+                                    opts.threads,
+                                    src,
+                                    part.path(),
+                                    prog,
                                 )
                             },
                             prog,
@@ -585,11 +605,7 @@ pub(super) fn run_job(
             }
         }
         Mode::Verify => {
-            let src = opts
-                .inputs
-                .first()
-                .context("没有选择要校验的归档")?
-                .clone();
+            let src = opts.inputs.first().context("没有选择要校验的归档")?.clone();
             let report = crate::engine::verify::test_and_hash(
                 &src,
                 opts.password.as_deref().filter(|s| !s.is_empty()),
@@ -631,10 +647,7 @@ pub(super) fn run_job(
                     out_bytes += r.bytes;
                     files += r.files;
                     prog.set_files(i + 1, opts.inputs.len());
-                    let _ = tx.send(Event::Log(format!(
-                        "✔ 从 {} 解出 {} 个文件",
-                        name, r.files
-                    )));
+                    let _ = tx.send(Event::Log(format!("✔ 从 {} 解出 {} 个文件", name, r.files)));
                     continue;
                 }
                 match extract_one(opts, input, &pool, prog, conflicts) {
@@ -642,7 +655,10 @@ pub(super) fn run_job(
                         tops.push(dest);
                         out_bytes += outcome.bytes;
                         files += outcome.files;
-                        let _ = tx.send(Event::Log(format!("✔ 解压 {name} → {} 个文件", outcome.files)));
+                        let _ = tx.send(Event::Log(format!(
+                            "✔ 解压 {name} → {} 个文件",
+                            outcome.files
+                        )));
                     }
                     Err(err) => {
                         check(prog)?;
@@ -726,37 +742,53 @@ mod name_tests {
 
     #[test]
     fn extraction_destinations_and_conflicts() {
-        use super::super::conflicts::{Route,ConflictAct};
-        let (dir,out)=case("destinations",Some("archive.zip"));
-        let target=dir.join("results");
-        let run=|route,policy|{
-            let gate=Conflicts::routed(route);
+        use super::super::conflicts::{ConflictAct, Route};
+        let (dir, out) = case("destinations", Some("archive.zip"));
+        let target = dir.join("results");
+        let run = |route, policy| {
+            let gate = Conflicts::routed(route);
             gate.set_policy(Some(policy));
-            finish(start_with(JobOptions{
-                mode:Mode::Extract,format:Format::Zip,algo:Algo::Deflate,level:5,
-                block_mb:4,volume_mb:0,head_encrypt:false,solid:true,dict_mb:16,
-                threads:2,verify:false,inputs:vec![out.join("archive.zip")],
-                out_dir:target.clone(),out_name:None,password:None,entries:None,
-            },gate)).unwrap()
+            finish(start_with(
+                JobOptions {
+                    mode: Mode::Extract,
+                    format: Format::Zip,
+                    algo: Algo::Deflate,
+                    level: 5,
+                    block_mb: 4,
+                    volume_mb: 0,
+                    head_encrypt: false,
+                    solid: true,
+                    dict_mb: 16,
+                    threads: 2,
+                    verify: false,
+                    inputs: vec![out.join("archive.zip")],
+                    out_dir: target.clone(),
+                    out_name: None,
+                    password: None,
+                    entries: None,
+                },
+                gate,
+            ))
+            .unwrap()
         };
-        run(Route::Smart,ConflictAct::Skip);
+        run(Route::Smart, ConflictAct::Skip);
         assert!(target.join("in/a.txt").is_file());
         assert!(!target.join("archive").exists());
-        run(Route::Folders,ConflictAct::Skip);
+        run(Route::Folders, ConflictAct::Skip);
         assert!(target.join("archive/in/a.txt").is_file());
-        run(Route::Folders,ConflictAct::Skip);
+        run(Route::Folders, ConflictAct::Skip);
         assert!(target.join("archive (2)/in/a.txt").is_file());
-        run(Route::SourceFolders,ConflictAct::Skip);
+        run(Route::SourceFolders, ConflictAct::Skip);
         assert!(out.join("archive/in/a.txt").is_file());
-        run(Route::Sources,ConflictAct::Skip);
+        run(Route::Sources, ConflictAct::Skip);
         assert!(out.join("in/a.txt").is_file());
-        run(Route::Direct,ConflictAct::Skip);
-        let f=target.join("in/a.txt");
-        std::fs::write(&f,b"keep").unwrap();
-        run(Route::Direct,ConflictAct::Skip);
-        assert_eq!(std::fs::read(&f).unwrap(),b"keep");
-        run(Route::Direct,ConflictAct::Overwrite);
-        assert_eq!(std::fs::metadata(&f).unwrap().len(),200000);
+        run(Route::Direct, ConflictAct::Skip);
+        let f = target.join("in/a.txt");
+        std::fs::write(&f, b"keep").unwrap();
+        run(Route::Direct, ConflictAct::Skip);
+        assert_eq!(std::fs::read(&f).unwrap(), b"keep");
+        run(Route::Direct, ConflictAct::Overwrite);
+        assert_eq!(std::fs::metadata(&f).unwrap().len(), 200000);
     }
 
     #[test]

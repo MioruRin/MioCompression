@@ -76,8 +76,12 @@ struct SetPropsVtbl {
     qi: QiFn,
     add_ref: AddRefFn,
     release: ReleaseFn,
-    set_properties:
-        unsafe extern "system" fn(*mut c_void, *const *const u16, *const PropVariant, u32) -> Hresult,
+    set_properties: unsafe extern "system" fn(
+        *mut c_void,
+        *const *const u16,
+        *const PropVariant,
+        u32,
+    ) -> Hresult,
 }
 
 #[repr(C)]
@@ -591,6 +595,14 @@ unsafe extern "system" fn out_set_size(this: *mut c_void, size: u64) -> Hresult 
 }
 
 // ---------- 入口 ----------
+pub struct SevenZOptions<'a> {
+    pub level: i32,
+    pub threads: usize,
+    pub password: Option<&'a str>,
+    pub header_encrypt: bool,
+    pub solid: bool,
+    pub dict_mb: u32,
+}
 
 /// 用官方引擎创建一个 `.7z`。
 ///
@@ -602,14 +614,17 @@ unsafe extern "system" fn out_set_size(this: *mut c_void, size: u64) -> Hresult 
 pub fn create_7z(
     inputs: &[PathBuf],
     dst: &Path,
-    level: i32,
-    threads: usize,
-    password: Option<&str>,
-    header_encrypt: bool,
-    solid: bool,
-    dict_mb: u32,
+    options: SevenZOptions<'_>,
     prog: &Progress,
 ) -> Result<u64> {
+    let SevenZOptions {
+        level,
+        threads,
+        password,
+        header_encrypt,
+        solid,
+        dict_mb,
+    } = options;
     if !super::available() {
         bail!("缺少原生引擎 7z.dll：创建 7z 需要它，请使用完整的安装版或便携包");
     }
@@ -652,7 +667,10 @@ pub fn create_7z(
         // SetProperties 整体失败，等级也跟着退回默认值。
         if level > 0 {
             names.push("d");
-            values.push(PropVariant::bstr_text(&format!("{}m", dict_mb.clamp(1, 1536))));
+            values.push(PropVariant::bstr_text(&format!(
+                "{}m",
+                dict_mb.clamp(1, 1536)
+            )));
         }
         set_props(arch.ptr, arch.vtbl, &names, &values);
     }
@@ -864,12 +882,29 @@ mod tests {
 
         let out = dir.join("out.7z");
         let prog = Progress::new();
-        create_7z(std::slice::from_ref(&root), &out, 5, 2, None, false, true, 16, &prog).unwrap();
+        create_7z(
+            std::slice::from_ref(&root),
+            &out,
+            crate::engine::native::SevenZOptions {
+                level: 5,
+                threads: 2,
+                password: None,
+                header_encrypt: false,
+                solid: true,
+                dict_mb: 16,
+            },
+            &prog,
+        )
+        .unwrap();
         assert!(out.is_file());
 
         let items = crate::engine::native::list(&out).unwrap();
-        assert!(items.iter().any(|e| e.path.ends_with("a.txt") && e.size == 5));
-        assert!(items.iter().any(|e| e.path.ends_with("b.bin") && e.size == 4096));
+        assert!(items
+            .iter()
+            .any(|e| e.path.ends_with("a.txt") && e.size == 5));
+        assert!(items
+            .iter()
+            .any(|e| e.path.ends_with("b.bin") && e.size == 4096));
         assert!(items.iter().any(|e| e.path.ends_with("empty") && e.is_dir));
         // 目录条目要带上，空目录解压后才不会消失
         assert!(items.iter().any(|e| e.path.ends_with("sub") && e.is_dir));
@@ -888,7 +923,20 @@ mod tests {
         let src = dir.join("one.txt");
         fs::write(&src, vec![b'z'; 100_000]).unwrap();
         let out = dir.join("one.7z");
-        create_7z(&[src], &out, 9, 2, None, false, true, 16, &Progress::new()).unwrap();
+        create_7z(
+            &[src],
+            &out,
+            crate::engine::native::SevenZOptions {
+                level: 9,
+                threads: 2,
+                password: None,
+                header_encrypt: false,
+                solid: true,
+                dict_mb: 16,
+            },
+            &Progress::new(),
+        )
+        .unwrap();
         let r = std::process::Command::new(exe)
             .arg("t")
             .arg(&out)
@@ -917,12 +965,14 @@ mod tests {
         create_7z(
             &[src],
             &out,
-            5,
-            2,
-            Some("pw-7z"),
-            false,
-            true,
-            16,
+            crate::engine::native::SevenZOptions {
+                level: 5,
+                threads: 2,
+                password: Some("pw-7z"),
+                header_encrypt: false,
+                solid: true,
+                dict_mb: 16,
+            },
             &Progress::new(),
         )
         .unwrap();
@@ -967,12 +1017,14 @@ mod tests {
         create_7z(
             &[src],
             &out,
-            5,
-            2,
-            Some("hp-pw"),
-            true,
-            true,
-            16,
+            crate::engine::native::SevenZOptions {
+                level: 5,
+                threads: 2,
+                password: Some("hp-pw"),
+                header_encrypt: true,
+                solid: true,
+                dict_mb: 16,
+            },
             &Progress::new(),
         )
         .unwrap();
@@ -1030,9 +1082,35 @@ mod tests {
         fs::write(src.join("b.bin"), &data).unwrap();
 
         let solid = dir.join("solid.7z");
-        create_7z(std::slice::from_ref(&src), &solid, 5, 2, None, false, true, 64, &Progress::new()).unwrap();
+        create_7z(
+            std::slice::from_ref(&src),
+            &solid,
+            crate::engine::native::SevenZOptions {
+                level: 5,
+                threads: 2,
+                password: None,
+                header_encrypt: false,
+                solid: true,
+                dict_mb: 64,
+            },
+            &Progress::new(),
+        )
+        .unwrap();
         let plain = dir.join("plain.7z");
-        create_7z(&[src], &plain, 5, 2, None, false, false, 64, &Progress::new()).unwrap();
+        create_7z(
+            &[src],
+            &plain,
+            crate::engine::native::SevenZOptions {
+                level: 5,
+                threads: 2,
+                password: None,
+                header_encrypt: false,
+                solid: false,
+                dict_mb: 64,
+            },
+            &Progress::new(),
+        )
+        .unwrap();
 
         let s_len = fs::metadata(&solid).unwrap().len();
         let p_len = fs::metadata(&plain).unwrap().len();
@@ -1053,9 +1131,35 @@ mod tests {
         let big_path = dir.join("big.bin");
         fs::write(&big_path, &big).unwrap();
         let d1 = dir.join("d1.7z");
-        create_7z(std::slice::from_ref(&big_path), &d1, 5, 2, None, false, true, 1, &Progress::new()).unwrap();
+        create_7z(
+            std::slice::from_ref(&big_path),
+            &d1,
+            crate::engine::native::SevenZOptions {
+                level: 5,
+                threads: 2,
+                password: None,
+                header_encrypt: false,
+                solid: true,
+                dict_mb: 1,
+            },
+            &Progress::new(),
+        )
+        .unwrap();
         let d16 = dir.join("d16.7z");
-        create_7z(&[big_path], &d16, 5, 2, None, false, true, 16, &Progress::new()).unwrap();
+        create_7z(
+            &[big_path],
+            &d16,
+            crate::engine::native::SevenZOptions {
+                level: 5,
+                threads: 2,
+                password: None,
+                header_encrypt: false,
+                solid: true,
+                dict_mb: 16,
+            },
+            &Progress::new(),
+        )
+        .unwrap();
 
         let method = |p: &Path| {
             let out = std::process::Command::new(exe)
@@ -1075,7 +1179,8 @@ mod tests {
 
     /// 分卷：拼回去等于单文件，7-Zip 也能直接从 `.001` 打开。
     #[test]
-    fn split_volumes_roundtrip() {        let exe = Path::new("C:\\Program Files\\7-Zip\\7z.exe");
+    fn split_volumes_roundtrip() {
+        let exe = Path::new("C:\\Program Files\\7-Zip\\7z.exe");
         if !crate::engine::native::available() || !exe.is_file() {
             eprintln!("跳过：缺少 7z.dll 或 7z.exe");
             return;
@@ -1085,17 +1190,25 @@ mod tests {
         fs::write(&src, vec![9u8; 300_000]).unwrap();
         let single = dir.join("vol.7z");
         // 等级 0 = 仅存储，保证包体大于分卷阈值，能真正切出多卷
-        create_7z(&[src], &single, 0, 2, None, false, true, 16, &Progress::new()).unwrap();
-
-        let first = dir.join("vol.7z.001");
-        let size = fs::metadata(&single).unwrap().len();
-        crate::engine::archive::split_volumes(
+        create_7z(
+            &[src],
             &single,
-            &first,
-            64 * 1024,
+            crate::engine::native::SevenZOptions {
+                level: 0,
+                threads: 2,
+                password: None,
+                header_encrypt: false,
+                solid: true,
+                dict_mb: 16,
+            },
             &Progress::new(),
         )
         .unwrap();
+
+        let first = dir.join("vol.7z.001");
+        let size = fs::metadata(&single).unwrap().len();
+        crate::engine::archive::split_volumes(&single, &first, 64 * 1024, &Progress::new())
+            .unwrap();
         assert!(first.is_file());
         assert!(dir.join("vol.7z.002").is_file(), "没有切出第二卷");
         let total: u64 = fs::read_dir(&dir)

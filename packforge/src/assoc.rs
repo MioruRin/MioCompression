@@ -29,25 +29,82 @@ pub struct Kind {
 }
 
 pub const KINDS: &[Kind] = &[
-    Kind { ext: "csa", desc: "CSA 归档" },
-    Kind { ext: "zip", desc: "ZIP 压缩文件" },
-    Kind { ext: "rar", desc: "RAR 压缩文件" },
-    Kind { ext: "7z", desc: "7z 压缩文件" },
-    Kind { ext: "tar", desc: "TAR 归档" },
-    Kind { ext: "gz", desc: "GZip 压缩文件" },
-    Kind { ext: "xz", desc: "XZ 压缩文件" },
-    Kind { ext: "bz2", desc: "BZip2 压缩文件" },
-    Kind { ext: "zst", desc: "Zstandard 压缩文件" },
-    Kind { ext: "lz4", desc: "LZ4 压缩文件" },
-    Kind { ext: "br", desc: "Brotli 压缩文件" },
-    Kind { ext: "sz", desc: "Snappy 压缩文件" },
-    Kind { ext: "iso", desc: "光盘映像" },
-    Kind { ext: "cab", desc: "CAB 压缩文件" },
-    Kind { ext: "lzh", desc: "LZH 压缩文件" },
-    Kind { ext: "cpio", desc: "CPIO 归档" },
-    Kind { ext: "deb", desc: "Debian 安装包" },
-    Kind { ext: "rpm", desc: "RPM 安装包" },
-    Kind { ext: "wim", desc: "WIM 映像" },
+    Kind {
+        ext: "csa",
+        desc: "CSA 归档",
+    },
+    Kind {
+        ext: "zip",
+        desc: "ZIP 压缩文件",
+    },
+    Kind {
+        ext: "rar",
+        desc: "RAR 压缩文件",
+    },
+    Kind {
+        ext: "7z",
+        desc: "7z 压缩文件",
+    },
+    Kind {
+        ext: "tar",
+        desc: "TAR 归档",
+    },
+    Kind {
+        ext: "gz",
+        desc: "GZip 压缩文件",
+    },
+    Kind {
+        ext: "xz",
+        desc: "XZ 压缩文件",
+    },
+    Kind {
+        ext: "bz2",
+        desc: "BZip2 压缩文件",
+    },
+    Kind {
+        ext: "zst",
+        desc: "Zstandard 压缩文件",
+    },
+    Kind {
+        ext: "lz4",
+        desc: "LZ4 压缩文件",
+    },
+    Kind {
+        ext: "br",
+        desc: "Brotli 压缩文件",
+    },
+    Kind {
+        ext: "sz",
+        desc: "Snappy 压缩文件",
+    },
+    Kind {
+        ext: "iso",
+        desc: "光盘映像",
+    },
+    Kind {
+        ext: "cab",
+        desc: "CAB 压缩文件",
+    },
+    Kind {
+        ext: "lzh",
+        desc: "LZH 压缩文件",
+    },
+    Kind {
+        ext: "cpio",
+        desc: "CPIO 归档",
+    },
+    Kind {
+        ext: "deb",
+        desc: "Debian 安装包",
+    },
+    Kind {
+        ext: "rpm",
+        desc: "RPM 安装包",
+    },
+    Kind {
+        ext: "wim",
+        desc: "WIM 映像",
+    },
 ];
 
 pub fn progid(ext: &str) -> String {
@@ -126,8 +183,13 @@ pub fn state() -> State {
 pub fn registered_exts() -> Vec<bool> {
     let empty = || vec![false; KINDS.len()];
     let Ok(cu) = hkcu() else { return empty() };
-    let Ok(classes) = cu.open_subkey("Software\\Classes") else { return empty() };
-    KINDS.iter().map(|k| classes.open_subkey(progid(k.ext)).is_ok()).collect()
+    let Ok(classes) = cu.open_subkey("Software\\Classes") else {
+        return empty();
+    };
+    KINDS
+        .iter()
+        .map(|k| classes.open_subkey(progid(k.ext)).is_ok())
+        .collect()
 }
 
 /// `.ext` 的默认打开方式当前是不是我们。两种 ProgID 都算：我们自己的
@@ -180,18 +242,31 @@ struct Target {
 /// 分卷归档在磁盘上是好几个文件，只有第一个有图标的话，桌面上就是一排白纸。
 fn targets(sel: &[bool]) -> Vec<Target> {
     let mut out = Vec::new();
-    for (k, &on) in KINDS.iter().zip(sel.iter().chain(std::iter::repeat(&false))) {
+    for (k, &on) in KINDS
+        .iter()
+        .zip(sel.iter().chain(std::iter::repeat(&false)))
+    {
         if !on {
             continue;
         }
-        out.push(Target { ext: k.ext.to_string(), desc: k.desc, icon: k.ext, volume: false });
+        out.push(Target {
+            ext: k.ext.to_string(),
+            desc: k.desc,
+            icon: k.ext,
+            volume: false,
+        });
         let desc = match k.ext {
             "zip" => "ZIP 分卷",
             "7z" => "7z 分卷",
             _ => continue,
         };
         for ext in volume_exts(k.ext) {
-            out.push(Target { ext, desc, icon: k.ext, volume: true });
+            out.push(Target {
+                ext,
+                desc,
+                icon: k.ext,
+                volume: true,
+            });
         }
     }
     out
@@ -224,7 +299,9 @@ fn runs_ours(classes: &RegKey, prog_id: &str) -> bool {
 /// 由谁打开完全不变，图标与类型说明才跟其它卷统一。
 fn adopt_auto_file(classes: &RegKey, ext: &str) {
     let ours = progid(ext);
-    let Some(cur) = ext_progid(classes, ext) else { return };
+    let Some(cur) = ext_progid(classes, ext) else {
+        return;
+    };
     if cur == ours || !cur.ends_with("_auto_file") || !runs_ours(classes, &cur) {
         return;
     }
@@ -254,7 +331,13 @@ fn write_target(classes: &RegKey, exe_s: &str, t: &Target, paint: bool) -> Resul
 
     // 「打开方式」候选：不动用户当前的默认选择
     let (owp, _) = classes.create_subkey(format!(".{}\\OpenWithProgids", t.ext))?;
-    owp.set_raw_value(&pid, &winreg::RegValue { bytes: Vec::new(), vtype: REG_NONE })?;
+    owp.set_raw_value(
+        &pid,
+        &winreg::RegValue {
+            bytes: Vec::new(),
+            vtype: REG_NONE,
+        },
+    )?;
 
     // 图标装饰层
     if paint {
@@ -269,7 +352,12 @@ fn write_target(classes: &RegKey, exe_s: &str, t: &Target, paint: bool) -> Resul
 /// 那种分卷命名根本不存在，留下的是永远不会被用到的 ProgID。只擦指向我们自己的那份。
 fn purge_misnamed_volumes(classes: &RegKey, cu: &RegKey) {
     let stale: Vec<Target> = (1..=99u32)
-        .map(|i| Target { ext: format!("{i:02}"), desc: "", icon: "zip", volume: true })
+        .map(|i| Target {
+            ext: format!("{i:02}"),
+            desc: "",
+            icon: "zip",
+            volume: true,
+        })
         .collect();
     let _ = remove_targets(classes, cu, &stale);
 }
@@ -300,7 +388,10 @@ fn remove_targets(classes: &RegKey, cu: &RegKey, ts: &[Target]) -> Result<()> {
         }
         // `.ext` 的默认 ProgID 若是我们写的，一并清掉
         if let Ok(k) = classes.open_subkey_with_flags(format!(".{}", t.ext), KEY_READ | KEY_WRITE) {
-            let mine = k.get_value::<String, _>("").map(|v| v == pid).unwrap_or(false);
+            let mine = k
+                .get_value::<String, _>("")
+                .map(|v| v == pid)
+                .unwrap_or(false);
             if mine {
                 let _ = k.delete_value("");
             }
@@ -490,7 +581,10 @@ pub fn volume_exts(ext: &str) -> Vec<String> {
 
 /// 面板动作里一个扩展名在 [`KINDS`] 里的下标
 fn kind_index(ext: &str) -> Result<usize> {
-    KINDS.iter().position(|k| k.ext == ext).ok_or_else(|| anyhow::anyhow!("未知格式：{ext}"))
+    KINDS
+        .iter()
+        .position(|k| k.ext == ext)
+        .ok_or_else(|| anyhow::anyhow!("未知格式：{ext}"))
 }
 
 /// 工作线程里执行一个集成面板动作，返回给用户看的一句话。
@@ -596,8 +690,12 @@ mod tests {
         assert!(volume_exts("rar").is_empty());
         // 面板上的勾选框是按主格式给的，卷号跟在主格式后面
         let ts = targets(&vec![true; KINDS.len()]);
-        assert!(ts.iter().any(|t| t.ext == "z01" && t.volume && t.icon == "zip"));
-        assert!(ts.iter().any(|t| t.ext == "002" && t.volume && t.icon == "7z"));
+        assert!(ts
+            .iter()
+            .any(|t| t.ext == "z01" && t.volume && t.icon == "zip"));
+        assert!(ts
+            .iter()
+            .any(|t| t.ext == "002" && t.volume && t.icon == "7z"));
         assert!(ts.iter().all(|t| t.ext != "01"));
     }
 }

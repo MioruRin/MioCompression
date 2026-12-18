@@ -318,10 +318,12 @@ pub fn extract_all(
         run_extract(
             &arch,
             crypto_ptr,
-            &items,
-            &target,
-            None,
-            has_password,
+            ExtractPlan {
+                items: &items,
+                target: &target,
+                indices: None,
+                has_password,
+            },
             prog,
             conflicts,
         )
@@ -384,22 +386,21 @@ pub fn extract_selected(
             return Ok(Outcome::default());
         }
         let has_password = password.map(|p| !p.is_empty()).unwrap_or(false);
-        let encrypted = indices.iter().any(|&i| {
-            items
-                .get(i as usize)
-                .map(|e| e.encrypted)
-                .unwrap_or(false)
-        });
+        let encrypted = indices
+            .iter()
+            .any(|&i| items.get(i as usize).map(|e| e.encrypted).unwrap_or(false));
         if !has_password && encrypted {
             return Err(anyhow::Error::new(Fail::NeedPassword));
         }
         run_extract(
             &arch,
             crypto_ptr,
-            &items,
-            dest,
-            Some(&indices),
-            has_password,
+            ExtractPlan {
+                items: &items,
+                target: dest,
+                indices: Some(&indices),
+                has_password,
+            },
             prog,
             conflicts,
         )
@@ -530,17 +531,27 @@ pub fn test_archive(src: &Path, password: Option<&str>, prog: &Progress) -> Resu
     }
 }
 
+struct ExtractPlan<'a> {
+    items: &'a [Entry],
+    target: &'a Path,
+    indices: Option<&'a [u32]>,
+    has_password: bool,
+}
+
 /// `indices` 为 `None` 时解全部；否则只解这些下标（7-Zip 的 `Extract` 原生支持）。
 unsafe fn run_extract(
     arch: &super::ArchiveGuard,
     crypto_ptr: *mut CryptoCb,
-    items: &[Entry],
-    target: &Path,
-    indices: Option<&[u32]>,
-    has_password: bool,
+    plan: ExtractPlan<'_>,
     prog: &Progress,
     conflicts: &Conflicts,
 ) -> Result<Outcome> {
+    let ExtractPlan {
+        items,
+        target,
+        indices,
+        has_password,
+    } = plan;
     // 整包时目录条目 7-Zip 不会回调，提前建好；选中项不建无关目录
     if indices.is_none() {
         for e in items {
@@ -559,7 +570,11 @@ unsafe fn run_extract(
             .filter(|e| !e.is_dir)
             .map(|e| e.size)
             .fold(0, u64::saturating_add),
-        None => items.iter().filter(|e| !e.is_dir).map(|e| e.size).fold(0, u64::saturating_add),
+        None => items
+            .iter()
+            .filter(|e| !e.is_dir)
+            .map(|e| e.size)
+            .fold(0, u64::saturating_add),
     };
     crate::engine::space::ensure(target, total, "解压目录")?;
     prog.set_total_floor(prog.done().saturating_add(total));
@@ -701,7 +716,8 @@ unsafe extern "system" fn cb_release(this: *mut c_void) -> u32 {
 
 unsafe extern "system" fn set_total(_: *mut c_void, _: u64) -> Hresult {
     S_OK
-}unsafe extern "system" fn set_completed(this: *mut c_void, done: *const u64) -> Hresult {
+}
+unsafe extern "system" fn set_completed(this: *mut c_void, done: *const u64) -> Hresult {
     let s = sink(this);
     if s.prog.cancelled() {
         s.aborted = true;
@@ -756,7 +772,9 @@ unsafe extern "system" fn get_stream(
         return S_OK;
     };
     let dest = long_path(s.target.join(&rel));
-    let row = s.prog.push_row(rel.to_string_lossy().to_string(), item.size);
+    let row = s
+        .prog
+        .push_row(rel.to_string_lossy().to_string(), item.size);
     s.prog.touch_row(row);
     s.row = Some((row, dest.clone(), item.size));
 

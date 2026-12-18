@@ -152,7 +152,9 @@ pub(super) fn drag_out(app: &mut App, ctx: &egui::Context, names: Vec<String>) {
 
 /// 把选中项标成待删除。目录按前缀整棵删，和重写时的口径一致。
 pub(super) fn stage_selected_delete(app: &mut App) {
-    if !app.pv.editable { return; }
+    if !app.pv.editable {
+        return;
+    }
     let names = app.pv.ordered_sel();
     if names.is_empty() {
         app.pv.toast = Some(("先选中要删除的文件".into(), Instant::now(), true));
@@ -244,10 +246,10 @@ pub(super) fn rename_dialog(app: &mut App, ctx: &egui::Context, p: &Pal) {
 
     let mut sk = Sk::new(&mut ui, p, Pos2::ZERO, 1.0);
     sk.edit_field(
-        card.left() + 20.0,
-        card.top() + 64.0,
-        card.width() - 40.0,
-        34.0,
+        egui::Rect::from_min_size(
+            egui::pos2(card.left() + 20.0, card.top() + 64.0),
+            egui::vec2(card.width() - 40.0, 34.0),
+        ),
         &mut rn.text,
         "新名称",
         true,
@@ -418,7 +420,6 @@ pub(super) fn toast(app: &mut App, ctx: &egui::Context, p: &Pal) {
     );
 }
 
-
 // ---------------------------------------------------------------------------
 // 动作：解压选中项 / 默认程序打开
 // ---------------------------------------------------------------------------
@@ -444,7 +445,12 @@ impl App {
         let names = self.pv.ordered_sel();
         self.extract_selection(path, names, dest);
     }
-    pub(in crate::app) fn extract_selection(&mut self, path: PathBuf, names: Vec<String>, dest: PathBuf) {
+    pub(in crate::app) fn extract_selection(
+        &mut self,
+        path: PathBuf,
+        names: Vec<String>,
+        dest: PathBuf,
+    ) {
         if self.busy() {
             self.toast("请等待当前任务完成", true);
             return;
@@ -481,7 +487,10 @@ impl App {
             return;
         };
         let pw = self.pw.password.clone();
-        if matches!(preview::kind_of(&name,false),Kind::Archive){tabs::nested(self,path,name,ctx);return}
+        if matches!(preview::kind_of(&name, false), Kind::Archive) {
+            tabs::nested(self, path, name, ctx);
+            return;
+        }
         let dest = std::env::temp_dir().join("MioCompression").join("preview");
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx2 = ctx.clone();

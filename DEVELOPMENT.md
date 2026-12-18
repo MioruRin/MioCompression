@@ -2,7 +2,7 @@
 
 [项目首页](README.md) · [配置与命令行](docs/CONFIG.md) · [变更记录](CHANGELOG.md)
 
-本指南对应 **MioCompression 0.5.0**。仓库有两个独立的 Rust 工程。`packforge` 生成桌面程序，`menu` 生成 Windows 11 资源管理器菜单 DLL。修改界面通常只需构建前者，验证安装和系统集成时需要两者。
+本指南对应 **MioCompression 0.5.1**。仓库有两个独立的 Rust 工程。`packforge` 生成桌面程序，`menu` 生成 Windows 11 资源管理器菜单 DLL。修改界面通常只需构建前者，验证安装和系统集成时需要两者。
 
 ## 在 Windows 上构建
 
@@ -33,7 +33,8 @@ Pop-Location
 | 想修改的行为 | 首先查看 | 相关代码 |
 | --- | --- | --- |
 | 启动、命令行、窗口状态 | `main.rs`、`cli.rs` | `app/mod.rs`、`prefs.rs`、`winfx.rs` |
-| 导航、任务记录、文件行和参数 | `app/view/desk.rs` | `app/inputs.rs`、`app/view/compress.rs`、`app/view/extract.rs` |
+| 导航和工作区布局 | `app/view/desk.rs` | `app/inputs.rs`、`app/view/extract.rs` |
+| 文件列表、压缩参数和历史记录 | `app/view/desk/files.rs`、`parameters.rs`、`history.rs` | `app/queue.rs`、`app/job.rs` |
 | 主题、动画和交互 | `theme.rs`、`widgets.rs` | `layout.rs`、`app/view/appearance.rs`、`syscolor.rs` |
 | 任务进度、冲突和密码追问 | `app/taskwin.rs`、`app/view/modals.rs` | `app/job.rs`、`engine/progress.rs`、`engine/conflicts.rs` |
 | 目录树、搜索、内容预览 | `app/previewwin.rs` | `preview/list.rs`、`preview/peek.rs`、`app/dragout.rs` |
@@ -187,6 +188,12 @@ $env:EFRAME_SCREENSHOT_TO = Join-Path $env:TEMP "MioCompression-integration.png"
 
 静态截图应逐张核对标题版本、路径、文字截断和滚动区域。动画和键盘焦点需要额外测试。提交图片前移除个人信息，只使用示例文件。正式发行包使用默认特性。
 
+## 数据写回要求
+
+- ZIP 编辑须先写同目录临时文件。加密条目必须验证原密码，保留的加密内容与新增文件使用 AES-256 写入。混合归档保留原明文条目的状态。替换前回读全部输出，核对名称、大小、加密标志及内容。错误密码、校验失败和取消都不得替换原包。
+- 密码库的写操作必须在同一把跨进程文件锁内读取最新快照、按记录身份修改并原子替换。不能以旧窗口的行号修改新快照。写入失败时保留原状态并提示错误。达到 40 条时先从原记录中移除最久未使用的条目。
+- 提交前在两个工程运行 `cargo fmt --all -- --check` 和 `cargo clippy --locked --all-targets --all-features -- -D warnings`。主程序还需分别执行默认及 shot 特性的单元测试。
+
 ## 打包与发布
 
 在仓库根目录运行以下命令。脚本将分别构建两个工程，再生成安装版和便携包。
@@ -197,10 +204,16 @@ Get-FileHash .\dist\MioCompression-Setup.exe, .\dist\MioCompression-Portable.zip
 ```
 
 1. 同步 `Cargo.toml`、`Cargo.lock`、`build.rs` 和 `packaging/MioCompression.iss` 的主程序版本。检查图标、文件版本和 `--version`。
-2. 运行 [CI](.github/workflows/ci.yml) 对应的主程序编译检查、单元测试及菜单编译检查。另跑 `cargo clippy --locked --all-targets` 查看提示。
+2. 运行 [CI](.github/workflows/ci.yml) 对应的主程序编译检查、单元测试及菜单编译检查。静态检查须零警告。
 3. 将便携包解到新的空目录，确认 `7z.dll`、`licenses`、`menu` 和 `res` 完整。运行 `.\MioCompression.exe --selftest | Out-Host` 与 `.\MioCompression.exe --jobtest | Out-Host` 并核对退出码。
 4. 在测试账户验证安装、升级、右键菜单、卸载和关联恢复。测试普通文件、长路径、加密归档、分卷及取消后的输出。
 5. 更新文档与截图。发布标签指向测试过的提交，附安装版、便携版和 `SHA256SUMS.txt`。上传后再比对哈希与最新版本入口。
+
+### 自动验包与发布草稿
+
+在仓库根目录用 PowerShell 7.4 或更新版本运行 `./packaging/release.ps1`，完成测试、构建、校验清单核对、便携包解压和两项自检。已构建后可用 `-VerifyOnly` 单独验包。脚本在 `dist/<版本号>/` 保留已验证产物。
+
+使用 `-UploadDraft` 需要 GitHub CLI 已登录，当前提交已推送到 origin/main 且没有已跟踪改动。脚本从 CHANGELOG.md 提取对应版本，创建草稿并回下载三个附件核对 SHA-256。检查通过后再人工发布，已有版本不覆盖。分发文件如需签名，应在生成校验清单之前完成并检查签名状态。
 
 ## 第三方组件
 

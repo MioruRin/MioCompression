@@ -96,7 +96,9 @@ pub(super) fn bar(app: &mut App, ui: &mut egui::Ui) {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(Vec2::new(68., 30.), Sense::hover());
-                    let clicked = widgets::ghost_action_at(ui, r, &pal, Ic::Plus, "打开", false, can).clicked();
+                    let clicked =
+                        widgets::ghost_action_at(ui, r, &pal, Ic::Plus, "打开", false, can)
+                            .clicked();
                     if clicked {
                         app.pick(PendingPick::PreviewOpen);
                     }

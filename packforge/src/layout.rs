@@ -402,10 +402,10 @@ impl<'a, 'b> Sk<'a, 'b> {
             / self.k
     }
 
-    pub fn icon(&self, cx: f32, cy: f32, size: f32, ic: Ic, color: Color32, sw: f32, bg: Color32) {
+    pub fn icon(&self, center: Pos2, size: f32, ic: Ic, color: Color32, sw: f32, bg: Color32) {
         widgets::icon(
             &self.painter(),
-            Pos2::new(self.x(cx), self.y(cy)),
+            Pos2::new(self.x(center.x), self.y(center.y)),
             size,
             ic,
             color,
@@ -684,16 +684,14 @@ impl<'a, 'b> Sk<'a, 'b> {
     /// 返回被点的动作按钮下标。
     pub fn addr_field(
         &mut self,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
+        bounds: Rect,
         text: &mut String,
         placeholder: &str,
         dim: bool,
         acts: &[&str],
     ) -> Option<usize> {
-        let r = self.rect(x, y, w, h);
+        let (x, y) = (bounds.left(), bounds.top());
+        let r = self.rect(x, y, bounds.width(), bounds.height());
         // id 跨帧稳定：跟着设计坐标走，不跟绘制顺序
         let fid = self.ui.id().with(("adr", x.to_bits(), y.to_bits()));
         let focused = self.ui.memory(|m| m.has_focus(fid));
@@ -766,16 +764,14 @@ impl<'a, 'b> Sk<'a, 'b> {
     /// 返回被点的动作按钮下标。
     pub fn edit_field(
         &mut self,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
+        bounds: Rect,
         text: &mut String,
         placeholder: &str,
         reveal: bool,
         acts: &[&str],
     ) -> Option<usize> {
-        let r = self.rect(x, y, w, h);
+        let (x, y) = (bounds.left(), bounds.top());
+        let r = self.rect(x, y, bounds.width(), bounds.height());
         // id 必须跨帧稳定：跟着设计坐标走，而不是跟着绘制顺序
         let fid = self.ui.id().with(("edf", x.to_bits(), y.to_bits()));
         // 焦点查的是上一帧的状态：晚一帧看不出，但能避免本帧改描边导致重排

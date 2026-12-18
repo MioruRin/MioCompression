@@ -197,8 +197,7 @@ pub const KPID_ENCRYPTED: u32 = 15;
 pub type CreateObjectFn =
     unsafe extern "system" fn(*const Guid, *const Guid, *mut *mut c_void) -> Hresult;
 pub type GetNumberOfFormatsFn = unsafe extern "system" fn(*mut u32) -> Hresult;
-pub type GetHandlerProperty2Fn =
-    unsafe extern "system" fn(u32, u32, *mut PropVariant) -> Hresult;
+pub type GetHandlerProperty2Fn = unsafe extern "system" fn(u32, u32, *mut PropVariant) -> Hresult;
 
 /// IInArchive 的前七个槽位。后面的 Extract / GetArchiveProperty 等
 /// 排在更后面，不声明也不会影响调用（vtable 布局是固定顺序）。
@@ -208,22 +207,13 @@ pub struct InArchiveVtbl {
         unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> Hresult,
     pub add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
     pub release: unsafe extern "system" fn(*mut c_void) -> u32,
-    pub open: unsafe extern "system" fn(
-        *mut c_void,
-        *mut c_void,
-        *const u64,
-        *mut c_void,
-    ) -> Hresult,
+    pub open:
+        unsafe extern "system" fn(*mut c_void, *mut c_void, *const u64, *mut c_void) -> Hresult,
     pub close: unsafe extern "system" fn(*mut c_void) -> Hresult,
     pub get_number_of_items: unsafe extern "system" fn(*mut c_void, *mut u32) -> Hresult,
     pub get_property: unsafe extern "system" fn(*mut c_void, u32, u32, *mut PropVariant) -> Hresult,
-    pub extract: unsafe extern "system" fn(
-        *mut c_void,
-        *const u32,
-        u32,
-        i32,
-        *mut c_void,
-    ) -> Hresult,
+    pub extract:
+        unsafe extern "system" fn(*mut c_void, *const u32, u32, i32, *mut c_void) -> Hresult,
 }
 
 #[repr(C)]

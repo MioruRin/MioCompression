@@ -1,8 +1,8 @@
 //! 任务生命周期：开始、轮询、收尾、取消、同名冲突应答
 
 use super::*;
-use view::desk::Record;
 use engine::conflicts::Route;
+use view::desk::Record;
 
 impl App {
     /// 取消当前任务：普通任务置取消标志，提权子进程写 `.cancel` 文件
@@ -62,10 +62,7 @@ impl App {
                         .file_name()
                         .map(|s| s.to_string_lossy().to_string())
                         .unwrap_or_else(|| p.display().to_string());
-                    self.toast(
-                        format!("「{name}」不是压缩包；要压缩它请切到压缩页"),
-                        true,
-                    );
+                    self.toast(format!("「{name}」不是压缩包；要压缩它请切到压缩页"), true);
                     return;
                 }
             }
@@ -94,7 +91,11 @@ impl App {
             },
             // 压缩读压缩页自己的密码框；解压才用解压页那个，两页不串
             password: {
-                let src = if mode == Mode::Compress { &self.pw.comp_pw } else { &self.pw.password };
+                let src = if mode == Mode::Compress {
+                    &self.pw.comp_pw
+                } else {
+                    &self.pw.password
+                };
                 if src.is_empty() {
                     None
                 } else {
@@ -105,10 +106,15 @@ impl App {
         };
         let mut record = self.prepare_job(opts);
         record.same_dir = self.opt.same_dir;
-        if self.desk.queue.waiting.is_empty() && !self.busy() { self.desk.queue.hold=false; }
+        if self.desk.queue.waiting.is_empty() && !self.busy() {
+            self.desk.queue.hold = false;
+        }
         if self.enqueueing() {
             self.desk.queue.waiting.push_back(record);
-            self.toast(format!("已加入队列，等待中 {} 项",self.desk.queue.waiting.len()),false);
+            self.toast(
+                format!("已加入队列，等待中 {} 项", self.desk.queue.waiting.len()),
+                false,
+            );
             return;
         }
         self.desk.failed = None;
@@ -134,11 +140,7 @@ impl App {
             inputs: vec![src],
             out_dir: self.resolve_out(),
             out_name: None,
-            password: if pw.is_empty() {
-                None
-            } else {
-                Some(pw)
-            },
+            password: if pw.is_empty() { None } else { Some(pw) },
             entries: None,
         };
         self.begin_job(opts, Mode::Verify);
@@ -147,7 +149,9 @@ impl App {
     /// 起一个任务并把界面切到进度页。`start` 与预览窗口的「解压选中项」共用这一条：
     /// 两条路都要弹同一扇任务窗口，界面状态（横幅、结果、冲突闸门）必须一致。
     pub(super) fn begin_job(&mut self, opts: JobOptions, mode: Mode) {
-        if self.busy() { return; }
+        if self.busy() {
+            return;
+        }
         self.desk.failed = None;
         debug_assert_eq!(opts.mode, mode);
         let record = self.prepare_job(opts);
@@ -164,7 +168,7 @@ impl App {
             Record::new(opts, Route::Smart, None)
         };
         record.open_after = self.opt.open_after;
-        record.save_note = self.pw.save_pw.then(||self.pw.save_note.clone());
+        record.save_note = self.pw.save_pw.then(|| self.pw.save_note.clone());
         record
     }
 
@@ -199,7 +203,7 @@ impl App {
         self.task.job = Some(job);
         // 新任务开始：上一次的结果只留着显示，不能再当成本次结果去「打开文件夹」
         self.task.last_ok = false;
-        self.task.last=None;
+        self.task.last = None;
         self.task.banner_t0 = Some(Instant::now());
         // 任务一开就弹自己的窗口：主界面可以继续用来加下一批文件
         self.taskwin.open = true;
@@ -269,7 +273,9 @@ impl App {
         if self.busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(80));
         }
-        let expired = self.ui.toast
+        let expired = self
+            .ui
+            .toast
             .as_ref()
             .map(|(_, t, _)| t.elapsed().as_secs_f32() > 4.0)
             .unwrap_or(false);
@@ -295,36 +301,60 @@ impl App {
             s.seconds,
             widgets::human_bytes((s.in_bytes as f64 / s.seconds.max(0.001)) as u64)
         ));
-        let pw = self.desk.current.as_ref().and_then(|r| r.opts.password.clone()).unwrap_or_default();
-        let open_after = self.desk.current.as_ref().is_some_and(|r|r.open_after);
-        let save_note = self.desk.current.as_ref().and_then(|r|r.save_note.clone());
-        let name = self.desk.current.as_ref().map(|r|r.name.clone()).unwrap_or_default();
-        self.desk.finish(format!("已完成   ·   {:.1} 秒",s.seconds));
+        let pw = self
+            .desk
+            .current
+            .as_ref()
+            .and_then(|r| r.opts.password.clone())
+            .unwrap_or_default();
+        let open_after = self.desk.current.as_ref().is_some_and(|r| r.open_after);
+        let save_note = self.desk.current.as_ref().and_then(|r| r.save_note.clone());
+        let name = self
+            .desk
+            .current
+            .as_ref()
+            .map(|r| r.name.clone())
+            .unwrap_or_default();
+        self.desk
+            .finish(format!("已完成   ·   {:.1} 秒", s.seconds));
         self.persist_history();
         self.task.last = Some(s);
         self.task.last_ok = true;
+        let mut vault_error = None;
         // 密码只有在解压真正成功后才证明是对的，此时才入库
         if let Some(saved) = save_note.filter(|_| !pw.is_empty() && self.task.run_is_extract) {
             // 备注默认取归档文件名：自动收集时也要保证库里的每一条都能认出来
             let note = if saved.trim().is_empty() {
-                self.task.src.as_ref()
+                self.task
+                    .src
+                    .as_ref()
                     .and_then(|p| p.file_name())
                     .map(|s| s.to_string_lossy().into_owned())
                     .unwrap_or_else(|| "解压密码".into())
             } else {
                 saved.trim().to_string()
             };
-            if self.pw.vault.remember(&pw, &note) {
-                self.task.log.push(format!(
-                    "已存入常用密码库（{} 个）",
-                    self.pw.vault.entries.len()
-                ));
-                self.toast_job("操作完成 · 密码已存入常用库", false);
-            } else {
-                self.task.log.push("该密码已在常用密码库中，已刷新使用记录".into());
+            match self.pw.vault.remember(&pw, &note) {
+                Ok(true) => {
+                    self.task.log.push(format!(
+                        "已存入常用密码库（{} 个）",
+                        self.pw.vault.entries.len()
+                    ));
+                    self.toast_job("操作完成 · 密码已存入常用库", false);
+                }
+                Ok(false) => self
+                    .task
+                    .log
+                    .push("该密码已在常用密码库中，已刷新使用记录".into()),
+                Err(e) => {
+                    self.task.log.push(e.clone());
+                    vault_error = Some(e);
+                }
             }
             // 备注是这次归档的用途；下一次换归档要重新写，避免张冠李戴
-            if self.pw.save_note == saved { self.pw.save_note.clear(); }
+            if vault_error.is_none() && self.pw.save_note == saved {
+                self.pw.save_note.clear();
+            }
         }
         // 勾了「完成后打开所在目录」就自动定位过去。
         // 解压进的是新建的那个文件夹，不是输出根目录。
@@ -336,6 +366,9 @@ impl App {
         if self.desk.failed.is_none() {
             self.toast(format!("已完成 · {name}"), false);
             self.ask_attention();
+        }
+        if let Some(e) = vault_error {
+            self.toast_job(format!("解压完成，密码未保存：{e}"), true);
         }
         if open_after && self.desk.failed.is_none() {
             let target = self.open_target();
@@ -350,10 +383,14 @@ impl App {
         let source = record.opts.inputs.first();
         let suggested = source.and_then(|path| self.pw.vault.matching_archive(path));
         let attempted = record.opts.password.as_deref().unwrap_or_default();
-        let pw = suggested.filter(|e| e.password != attempted)
-            .map(|e| e.password.clone()).unwrap_or_else(|| attempted.to_owned());
+        let pw = suggested
+            .filter(|e| e.password != attempted)
+            .map(|e| e.password.clone())
+            .unwrap_or_else(|| attempted.to_owned());
         let note = if self.pw.save_note.is_empty() || self.desk.failed.is_some() {
-            source.map(|path| engine::archive::base_stem(path)).unwrap_or_default()
+            source
+                .map(|path| engine::archive::base_stem(path))
+                .unwrap_or_default()
         } else {
             self.pw.save_note.clone()
         };
@@ -379,8 +416,14 @@ impl App {
             let mut items = items.clone();
             items.retain(|(index, _)| *index < total);
             let count = items.len();
-            self.desk.failed = Some(view::desk::FailedBatch { record: current.clone(), items });
-            format!("共 {total} 个归档，成功 {} 个，未解压 {count} 个", total.saturating_sub(count))
+            self.desk.failed = Some(view::desk::FailedBatch {
+                record: current.clone(),
+                items,
+            });
+            format!(
+                "共 {total} 个归档，成功 {} 个，未解压 {count} 个",
+                total.saturating_sub(count)
+            )
         } else {
             if let (Some(batch), Some(current)) = (&mut self.desk.failed, &self.desk.current) {
                 if !fail.is_cancel() && current.opts.inputs.len() == 1 {
@@ -394,10 +437,16 @@ impl App {
             fail.to_string()
         };
         let cancelled = fail.is_cancel();
-        if !self.desk.queue.waiting.is_empty() { self.desk.queue.hold=true; }
+        if !self.desk.queue.waiting.is_empty() {
+            self.desk.queue.hold = true;
+        }
         let retry = self.desk.current.clone();
-        self.desk.details=true;
-        self.desk.finish(if cancelled{"已取消".into()}else{format!("失败   ·   {msg}")});
+        self.desk.details = true;
+        self.desk.finish(if cancelled {
+            "已取消".into()
+        } else {
+            format!("失败   ·   {msg}")
+        });
         self.persist_history();
         // 任务窗口把它顶在列表上方：用户先看到原因，再看清单
         self.taskwin.err = Some(if cancelled {
@@ -417,7 +466,9 @@ impl App {
         // 不如就地弹窗补输，确认后直接重跑
         let mut hint: Option<String> = None;
         match &fail {
-            engine::Fail::NeedPassword | engine::Fail::WrongPassword if self.task.run_is_extract => {
+            engine::Fail::NeedPassword | engine::Fail::WrongPassword
+                if self.task.run_is_extract =>
+            {
                 let empty = matches!(fail, engine::Fail::NeedPassword);
                 self.task.log.push(
                     if empty {
@@ -436,7 +487,9 @@ impl App {
                 // 说明失败的是读取输入（文件被别的程序独占、或没有读权限）：
                 // 这时候弹 UAC 解决不了问题，重跑一次还是同一处失败。
                 if let Some(mut record) = retry.filter(|r| {
-                    r.opts.entries.is_none() && r.opts.mode != Mode::Verify && Self::out_needs_admin(r)
+                    r.opts.entries.is_none()
+                        && r.opts.mode != Mode::Verify
+                        && Self::out_needs_admin(r)
                 }) {
                     record.elevated = true;
                     self.task.elev_pending = Some(record);
@@ -444,9 +497,7 @@ impl App {
                     self.task
                         .log
                         .push("输出目录可写，失败发生在读取输入：文件可能正被其他程序占用".into());
-                    hint = Some(
-                        "读取失败：文件可能正被其他程序占用，关掉占用它的程序再试".into(),
-                    );
+                    hint = Some("读取失败：文件可能正被其他程序占用，关掉占用它的程序再试".into());
                 }
             }
             _ => {}
@@ -502,9 +553,21 @@ pub(super) mod tests {
 
     pub(in crate::app) fn extraction(inputs: Vec<PathBuf>, out_dir: PathBuf) -> Record {
         let opts = JobOptions {
-            mode: Mode::Extract, format: Format::Zip, algo: Algo::Deflate, level: 5,
-            block_mb: 4, volume_mb: 0, head_encrypt: false, solid: true, dict_mb: 16,
-            threads: 1, verify: false, inputs, out_dir, out_name: None, password: None,
+            mode: Mode::Extract,
+            format: Format::Zip,
+            algo: Algo::Deflate,
+            level: 5,
+            block_mb: 4,
+            volume_mb: 0,
+            head_encrypt: false,
+            solid: true,
+            dict_mb: 16,
+            threads: 1,
+            verify: false,
+            inputs,
+            out_dir,
+            out_name: None,
+            password: None,
             entries: None,
         };
         Record::new(opts, Route::Direct, Some(ConflictAct::Skip))
@@ -514,15 +577,21 @@ pub(super) mod tests {
     fn batch_passwords_are_applied_to_individual_archives() {
         let root = std::env::temp_dir().join(format!("mio-passwords-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
-        let inputs: Vec<_> = ["one.zip", "two.zip", "three.zip"].map(|n| root.join(n)).into();
+        let inputs: Vec<_> = ["one.zip", "two.zip", "three.zip"]
+            .map(|n| root.join(n))
+            .into();
         for (src, pw) in inputs.iter().zip(["one", "two", "three"]) {
             archive(src, pw);
         }
         let mut record = extraction(inputs, root.clone()).with_password("one".into());
         record.route = Route::SourceSmart;
-        let Err(engine::Fail::Batch(items)) = run(&record) else { panic!("expected partial failure") };
+        let Err(engine::Fail::Batch(items)) = run(&record) else {
+            panic!("expected partial failure")
+        };
         assert_eq!(items.len(), 2);
-        assert!(items.iter().all(|(_, e)| matches!(e, engine::Fail::WrongPassword)));
+        assert!(items
+            .iter()
+            .all(|(_, e)| matches!(e, engine::Fail::WrongPassword)));
         let mut batch = view::desk::FailedBatch { record, items };
         for (index, pw) in [(2, "three"), (1, "two")] {
             let retry = batch.retry(Some(index)).unwrap().with_password(pw.into());
@@ -541,7 +610,8 @@ pub(super) mod tests {
 
     #[test]
     fn history_restores_settings_without_password_or_once_only_overwrite() {
-        let mut record = extraction(vec!["a.zip".into()], "output".into()).with_password("pw".into());
+        let mut record =
+            extraction(vec!["a.zip".into()], "output".into()).with_password("pw".into());
         record.route = Route::SourceFolders;
         record.policy = Some(ConflictAct::Overwrite);
         let mut desk = view::desk::Desk::default();
@@ -566,7 +636,10 @@ pub(super) mod tests {
         let restored = saved.restore_compression(true);
         assert_eq!(restored.format, Format::SevenZ);
         assert_eq!(restored.algo, Algo::Xz);
-        assert_eq!((restored.level, restored.vol_mb, restored.dict_mb), (7, 123, 64));
+        assert_eq!(
+            (restored.level, restored.vol_mb, restored.dict_mb),
+            (7, 123, 64)
+        );
         assert!(restored.head_encrypt && restored.open_after);
         assert_eq!(restored.out_dir, "output");
         assert_eq!(restored.out_name, "backup.7z");
@@ -600,9 +673,12 @@ pub(super) mod tests {
         let out = root.join("out");
         fs::write(&bad, b"PK malformed").unwrap();
         archive(&good, "pw");
-        let mut record = extraction(vec![bad.clone(), good], out.clone()).with_password("pw".into());
+        let mut record =
+            extraction(vec![bad.clone(), good], out.clone()).with_password("pw".into());
         record.route = Route::Folders;
-        let Err(engine::Fail::Batch(items)) = run(&record) else { panic!("expected partial failure") };
+        let Err(engine::Fail::Batch(items)) = run(&record) else {
+            panic!("expected partial failure")
+        };
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].0, 0);
         assert!(out.join("good/selected.txt").is_file());

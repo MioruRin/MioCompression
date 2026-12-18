@@ -16,7 +16,11 @@ pub(super) fn modal<R>(
 ) -> R {
     let screen = ctx.screen_rect();
     let dt = t0.map(|t| t.elapsed().as_secs_f32()).unwrap_or(1.0);
-    let t = if widgets::noanim() { 1.0 } else { (dt / 0.16).clamp(0.0, 1.0) };
+    let t = if widgets::noanim() {
+        1.0
+    } else {
+        (dt / 0.16).clamp(0.0, 1.0)
+    };
     let a = t * t * (3.0 - 2.0 * t);
     // 淡入是时间驱动的，得自己催帧，不然一帧之后就停在半透明上
     if a < 1.0 {
@@ -53,7 +57,7 @@ pub(super) fn pw_add_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
         Vec2::new(420.0, 296.0),
         Some(app.ui.dlg_t0),
         |sk| {
-            let title = if ed.idx.is_some() {
+            let title = if ed.original.is_some() {
                 "编辑密码"
             } else {
                 "添加密码"
@@ -168,7 +172,7 @@ pub(super) fn pw_add_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
     );
 
     if save {
-        match app.pw.vault.upsert(ed.idx, &ed.pw, &ed.note) {
+        match app.pw.vault.upsert(ed.original.as_ref(), &ed.pw, &ed.note) {
             Ok(()) => {
                 app.pw.vault_reveal = None;
                 app.toast("密码已保存", false);
@@ -225,7 +229,10 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 43.0,
                 Align2::LEFT_CENTER,
                 sk.ellipsis(
-                    ask.retry.as_ref().map(|r| r.name.as_str()).unwrap_or("输入后会接着解压。"),
+                    ask.retry
+                        .as_ref()
+                        .map(|r| r.name.as_str())
+                        .unwrap_or("输入后会接着解压。"),
                     &theme::ui(12.0),
                     380.,
                 ),
@@ -439,7 +446,11 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
 }
 
 fn picker_entries(app: &App) -> &[crate::vault::Entry] {
-    if app.ui.demo_vault_empty { &[] } else { &app.pw.vault.entries }
+    if app.ui.demo_vault_empty {
+        &[]
+    } else {
+        &app.pw.vault.entries
+    }
 }
 
 fn password_rows(
@@ -455,13 +466,21 @@ fn password_rows(
     let eye = Rect::from_min_size(list.min - Vec2::new(0., 34.), Vec2::new(list.width(), 34.));
     widgets::reveal(sk.ui, p, eye, &mut visible);
     sk.ui.data_mut(|d| {
-        if visible { d.insert_temp(key, opened); } else { d.remove::<Instant>(key); }
+        if visible {
+            d.insert_temp(key, opened);
+        } else {
+            d.remove::<Instant>(key);
+        }
     });
-    let painter = sk.painter().with_clip_rect(list.intersect(sk.ui.clip_rect()));
+    let painter = sk
+        .painter()
+        .with_clip_rect(list.intersect(sk.ui.clip_rect()));
     let mut picked = None;
     for (i, r) in sk.scroll_rows(list, entries.len(), ROW_H, id) {
         let e = &entries[i];
-        let resp = sk.ui.interact(r.intersect(list), egui::Id::new((id, i)), Sense::click())
+        let resp = sk
+            .ui
+            .interact(r.intersect(list), egui::Id::new((id, i)), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         let hot = resp.hovered() || resp.has_focus();
         if hot {
@@ -471,21 +490,57 @@ fn password_rows(
         let y = r.center().y;
         let left = r.left() + 8.;
         let note = e.note.trim();
-        let label = if note.is_empty() { format!("密码 {:02}", i + 1) } else { note.to_owned() };
+        let label = if note.is_empty() {
+            format!("密码 {:02}", i + 1)
+        } else {
+            note.to_owned()
+        };
         let font = theme::semibold(13.);
         let label = widgets::ellipsize(sk.ui, &label, &font, r.width() - 94.);
-        let clip = painter.with_clip_rect(r.shrink2(Vec2::new(0., 2.)).intersect(
-            Rect::from_min_max(r.min, r.max - Vec2::new(84., 0.))));
-        clip.text(Pos2::new(left, y - 8.), Align2::LEFT_CENTER, label, font, p.text);
-        let pw = if visible { &e.password } else { "••••••••" };
+        let clip = painter.with_clip_rect(
+            r.shrink2(Vec2::new(0., 2.))
+                .intersect(Rect::from_min_max(r.min, r.max - Vec2::new(84., 0.))),
+        );
+        clip.text(
+            Pos2::new(left, y - 8.),
+            Align2::LEFT_CENTER,
+            label,
+            font,
+            p.text,
+        );
+        let pw = if visible {
+            &e.password
+        } else {
+            "••••••••"
+        };
         let font = theme::mono(11.5);
         let value = widgets::ellipsize(sk.ui, pw, &font, r.width() - 94.);
-        clip.text(Pos2::new(left, y + 9.), Align2::LEFT_CENTER, value, font, p.text3);
-        painter.text(Pos2::new(r.right() - 32., y), Align2::RIGHT_CENTER,
-            format!("{} 次", e.uses), theme::ui(11.5), p.text3);
-        widgets::icon(&painter, Pos2::new(r.right() - 13., y), 14., Ic::ChevronRight,
-            if hot { p.text } else { p.text3 }, 1.5, p.card);
-        if resp.clicked() { picked = Some(i); }
+        clip.text(
+            Pos2::new(left, y + 9.),
+            Align2::LEFT_CENTER,
+            value,
+            font,
+            p.text3,
+        );
+        painter.text(
+            Pos2::new(r.right() - 32., y),
+            Align2::RIGHT_CENTER,
+            format!("{} 次", e.uses),
+            theme::ui(11.5),
+            p.text3,
+        );
+        widgets::icon(
+            &painter,
+            Pos2::new(r.right() - 13., y),
+            14.,
+            Ic::ChevronRight,
+            if hot { p.text } else { p.text3 },
+            1.5,
+            p.card,
+        );
+        if resp.clicked() {
+            picked = Some(i);
+        }
     }
     picked
 }
@@ -500,23 +555,55 @@ pub(super) fn pw_pick_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
     let mut chosen = None;
     let mut close = false;
     modal(ctx, p, "pw_pick", size, Some(app.ui.dlg_t0), |sk| {
-        sk.icon(9., 11., 18., Ic::Key, p.text, 1.6, p.card);
-        sk.text(28., 11., Align2::LEFT_CENTER, "选择常用密码", theme::semibold(16.), p.text);
+        sk.icon(egui::pos2(9., 11.), 18., Ic::Key, p.text, 1.6, p.card);
+        sk.text(
+            28.,
+            11.,
+            Align2::LEFT_CENTER,
+            "选择常用密码",
+            theme::semibold(16.),
+            p.text,
+        );
         close = widgets::icon_button(sk, sk.rect(348., -5., 32., 32.), Ic::Close, false, "关闭");
         if rows.is_empty() {
-            sk.text(0., 49., Align2::LEFT_CENTER, "还没有常用密码", theme::semibold(13.), p.text2);
-            sk.text(0., 73., Align2::LEFT_CENTER, "解压时勾选「记住密码」，成功后即可在这里选择。", theme::ui(12.), p.text3);
+            sk.text(
+                0.,
+                49.,
+                Align2::LEFT_CENTER,
+                "还没有常用密码",
+                theme::semibold(13.),
+                p.text2,
+            );
+            sk.text(
+                0.,
+                73.,
+                Align2::LEFT_CENTER,
+                "解压时勾选「记住密码」，成功后即可在这里选择。",
+                theme::ui(12.),
+                p.text3,
+            );
             return;
         }
-        sk.text(0., 43., Align2::LEFT_CENTER, format!("共 {} 项  ·  选择后填入解压密码", rows.len()), theme::ui(11.5), p.text3);
+        sk.text(
+            0.,
+            43.,
+            Align2::LEFT_CENTER,
+            format!("共 {} 项  ·  选择后填入解压密码", rows.len()),
+            theme::ui(11.5),
+            p.text3,
+        );
         let list = sk.rect(0., 60., 380., list_h);
         chosen = password_rows(sk, rows, list, "pw-pick", app.ui.dlg_t0);
     });
 
     if let Some(i) = chosen {
         let pw = rows[i].password.clone();
-        app.pw.password = pw.clone();
-        app.pw.vault.touch(&pw);
+        if let Err(e) = app.pw.vault.touch(&pw) {
+            app.pw.picker = false;
+            app.toast(e, true);
+            return;
+        }
+        app.pw.password = pw;
         app.pw.picker = false;
         app.toast("已填入密码", false);
         return;

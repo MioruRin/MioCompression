@@ -28,9 +28,17 @@ pub(super) fn toast(ctx: &egui::Context, p: &Pal, msg: &str, err: bool, t0: Inst
     // galley 必须直接用 fg 排版：已排好版的 galley 再传 tint 给 painter.galley 不生效，
     // 之前浅底白字的根因就是这里。
     let (bg, fg, icbg) = if err {
-        (p.err, Color32::WHITE, Color32::from_rgba_unmultiplied(255, 255, 255, 40))
+        (
+            p.err,
+            Color32::WHITE,
+            Color32::from_rgba_unmultiplied(255, 255, 255, 40),
+        )
     } else {
-        (p.ok, Color32::WHITE, Color32::from_rgba_unmultiplied(255, 255, 255, 34))
+        (
+            p.ok,
+            Color32::WHITE,
+            Color32::from_rgba_unmultiplied(255, 255, 255, 34),
+        )
     };
     let mut text = msg.to_string();
     let mut galley = ctx.fonts(|f| f.layout(text.clone(), font.clone(), fg, text_w));
@@ -55,7 +63,8 @@ pub(super) fn toast(ctx: &egui::Context, p: &Pal, msg: &str, err: bool, t0: Inst
             let (r, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
             let painter = ui.painter().clone();
             painter.rect_filled(r, CornerRadius::same(theme::RADIUS), bg);
-            let cr = Rect::from_center_size(Pos2::new(r.left() + 20.0, r.center().y), Vec2::splat(18.0));
+            let cr =
+                Rect::from_center_size(Pos2::new(r.left() + 20.0, r.center().y), Vec2::splat(18.0));
             painter.circle_filled(cr.center(), 9.0, icbg);
             widgets::icon(
                 &painter,
@@ -104,18 +113,28 @@ pub(super) fn drop_overlay(app: &mut App, ctx: &egui::Context, p: &Pal) {
             painter.rect_filled(
                 card,
                 CornerRadius::same(theme::RADIUS),
-                theme::alpha(p.bg,245),
+                theme::alpha(p.bg, 245),
             );
-            dashed(&painter, card, theme::RADIUS as f32, Stroke::new(2.0, p.accent));
+            dashed(
+                &painter,
+                card,
+                theme::RADIUS as f32,
+                Stroke::new(2.0, p.accent),
+            );
 
-            let archives = !app.quick && app.files.comp_inputs.is_empty() && ctx.input(|i| {
-                !i.raw.hovered_files.is_empty() && i.raw.hovered_files.iter().all(|file| {
-                    file.path.as_ref().is_some_and(|path| matches!(
-                        crate::preview::kind_of(&path.to_string_lossy(), false),
-                        crate::preview::Kind::Archive
-                    ))
-                })
-            });
+            let archives = !app.quick
+                && app.files.comp_inputs.is_empty()
+                && ctx.input(|i| {
+                    !i.raw.hovered_files.is_empty()
+                        && i.raw.hovered_files.iter().all(|file| {
+                            file.path.as_ref().is_some_and(|path| {
+                                matches!(
+                                    crate::preview::kind_of(&path.to_string_lossy(), false),
+                                    crate::preview::Kind::Archive
+                                )
+                            })
+                        })
+                });
             let (action, hint) = if app.ui.page == Page::Extract {
                 ("松开添加到解压列表", "添加后可以浏览归档或选择解压位置")
             } else if archives {
@@ -127,7 +146,15 @@ pub(super) fn drop_overlay(app: &mut App, ctx: &egui::Context, p: &Pal) {
             let cy = mid;
             let tile = Rect::from_center_size(Pos2::new(cx, cy - 64.0), Vec2::splat(56.0));
             painter.rect_filled(tile, CornerRadius::same(theme::RADIUS), p.accent);
-            widgets::icon(&painter, tile.center(), 26.0, Ic::FilePlus, p.on_accent, 1.8, p.accent);
+            widgets::icon(
+                &painter,
+                tile.center(),
+                26.0,
+                Ic::FilePlus,
+                p.on_accent,
+                1.8,
+                p.accent,
+            );
             painter.text(
                 Pos2::new(cx, cy + 20.0),
                 Align2::CENTER_CENTER,

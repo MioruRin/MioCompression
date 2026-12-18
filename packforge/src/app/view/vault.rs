@@ -4,13 +4,22 @@ use super::*;
 
 pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
     let p = *sk.pal;
-    sk.head("密码库", "仅在勾选记住密码后保存。密码库仅做混淆，共用电脑请勿保存敏感密码。");
+    if let Some(error) = app.pw.vault.error.take() {
+        app.toast(error, true);
+    }
+    sk.head(
+        "密码库",
+        "仅在勾选记住密码后保存。密码库仅做混淆，共用电脑请勿保存敏感密码。",
+    );
 
     let bw = sk.btn_w("添加密码", true, Btn::Primary);
     let br = sk.rect(DW - bw, 0.0, bw, 38.0);
-    if sk.button(br, "添加密码", Some(Ic::Plus), Btn::Primary).clicked() {
+    if sk
+        .button(br, "添加密码", Some(Ic::Plus), Btn::Primary)
+        .clicked()
+    {
         app.pw.pw_edit = Some(super::PwEdit {
-            idx: None,
+            original: None,
             pw: String::new(),
             note: String::new(),
             reveal: true,
@@ -40,16 +49,32 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
         let tw = sk.measure(tip, &tf);
         let total = 26.0 + 8.0 + lw + 8.0 + tw;
         let x0 = (DW - total) / 2.0;
-        sk.icon(x0 + 11.0, cy, 18.0, Ic::Key, p.text3, 1.7, p.card);
+        sk.icon(
+            egui::pos2(x0 + 11.0, cy),
+            18.0,
+            Ic::Key,
+            p.text3,
+            1.7,
+            p.card,
+        );
         sk.text(x0 + 30.0, cy, Align2::LEFT_CENTER, label, lf, p.text2);
-        sk.text(x0 + 30.0 + lw + 8.0, cy, Align2::LEFT_CENTER, tip, tf, p.text3);
-        let hit = sk.ui.interact(r, egui::Id::new("vault-empty"), Sense::click());
+        sk.text(
+            x0 + 30.0 + lw + 8.0,
+            cy,
+            Align2::LEFT_CENTER,
+            tip,
+            tf,
+            p.text3,
+        );
+        let hit = sk
+            .ui
+            .interact(r, egui::Id::new("vault-empty"), Sense::click());
         if hit.hovered() {
             sk.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if hit.clicked() {
             app.pw.pw_edit = Some(super::PwEdit {
-                idx: None,
+                original: None,
                 pw: String::new(),
                 note: String::new(),
                 reveal: true,
@@ -64,13 +89,23 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
             // scroll_rows 返回屏幕坐标；sk.text/sk.rect 还会加一次页原点 o.y，
             // 不换回设计坐标的话文字和图标会落到卡片外面。
             let ry = r.top() - sk.o.y;
-            let resp = sk.ui.interact(r, egui::Id::new(("vrow", i)), Sense::click());
+            let resp = sk
+                .ui
+                .interact(r, egui::Id::new(("vrow", i)), Sense::click());
             let ir = Rect::from_center_size(
                 Pos2::new(sk.x(18.0 + 14.0), sk.y(ry + ROW_H / 2.0)),
                 Vec2::splat(28.0),
             );
             sk.fill(ir, theme::RADIUS as f32, p.card_alt);
-            widgets::icon(&sk.painter(), ir.center(), 15.0, Ic::Key, p.text3, 1.7, p.card_alt);
+            widgets::icon(
+                &sk.painter(),
+                ir.center(),
+                15.0,
+                Ic::Key,
+                p.text3,
+                1.7,
+                p.card_alt,
+            );
 
             let reveal = app.pw.vault_reveal.as_deref() == Some(e.password.as_str());
             let shown = if reveal {
@@ -78,20 +113,41 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
             } else {
                 "•".repeat(e.password.chars().count().min(14))
             };
-            sk.text_clip(64.0, ry + ROW_H / 2.0, 174.0, &shown, theme::mono(12.5), if reveal { p.accent } else { p.text2 });
+            sk.text_clip(
+                64.0,
+                ry + ROW_H / 2.0,
+                174.0,
+                &shown,
+                theme::mono(12.5),
+                if reveal { p.accent } else { p.text2 },
+            );
 
             let note = if e.note.trim().is_empty() {
                 "未备注".to_string()
             } else {
                 e.note.clone()
             };
-            sk.text_clip(250.0, ry + ROW_H / 2.0, 350.0, &note, theme::ui(11.5), p.text3);
+            sk.text_clip(
+                250.0,
+                ry + ROW_H / 2.0,
+                350.0,
+                &note,
+                theme::ui(11.5),
+                p.text3,
+            );
             let used = if e.uses == 0 {
                 "从未".to_string()
             } else {
                 format!("{} 次", e.uses)
             };
-            sk.text(700.0, ry + ROW_H / 2.0, Align2::RIGHT_CENTER, used, theme::ui(11.5), p.text3);
+            sk.text(
+                700.0,
+                ry + ROW_H / 2.0,
+                Align2::RIGHT_CENTER,
+                used,
+                theme::ui(11.5),
+                p.text3,
+            );
 
             // 四个动作：填入 / 显示 / 编辑 / 删除。
             // 统一走设计规范里的行内动作，别再内联一套 hover 逻辑
@@ -126,7 +182,9 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
         let f = theme::ui(11.5);
         let w = sk.measure("清空密码库", &f);
         let r = sk.rect(DW - w - 4.0, y - 10.0, w + 8.0, 20.0);
-        let resp = sk.ui.interact(r, egui::Id::new("vault-wipe"), Sense::click());
+        let resp = sk
+            .ui
+            .interact(r, egui::Id::new("vault-wipe"), Sense::click());
         if resp.hovered() {
             sk.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -146,8 +204,14 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
     let row0 = y + TAIL_DY;
     for (i, (k, v)) in [
         ("保存位置", loc.as_str()),
-        ("保护方式", "字节混淆，不是加密——能挡住随意一瞥，挡不住有意读取。"),
-        ("适用场景", "只放解压密码这类一次性信息，不要保存网银与常用账号。"),
+        (
+            "保护方式",
+            "字节混淆，不是加密——能挡住随意一瞥，挡不住有意读取。",
+        ),
+        (
+            "适用场景",
+            "只放解压密码这类一次性信息，不要保存网银与常用账号。",
+        ),
     ]
     .iter()
     .enumerate()
@@ -201,34 +265,56 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
     .enumerate()
     {
         let line = rule0 + i as f32 * 30.0;
-        sk.text(18., line, Align2::LEFT_CENTER, *title, theme::ui(12.0), p.text2);
-        sk.text(172., line, Align2::LEFT_CENTER, *body, theme::ui(11.5), p.text3);
+        sk.text(
+            18.,
+            line,
+            Align2::LEFT_CENTER,
+            *title,
+            theme::ui(12.0),
+            p.text2,
+        );
+        sk.text(
+            172.,
+            line,
+            Align2::LEFT_CENTER,
+            *body,
+            theme::ui(11.5),
+            p.text3,
+        );
     }
 
     if wipe {
-        app.pw.vault.clear();
-        app.pw.vault_reveal = None;
-        app.toast("密码库已清空", false);
+        match app.pw.vault.clear() {
+            Ok(()) => {
+                app.pw.vault_reveal = None;
+                app.toast("密码库已清空", false);
+            }
+            Err(e) => app.toast(e, true),
+        }
     }
     if let Some((i, k)) = act {
         if let Some(e) = app.pw.vault.entries.get(i).cloned() {
             match k {
                 0 => {
+                    if let Err(err) = app.pw.vault.touch(&e.password) {
+                        app.toast(err, true);
+                        return rule_last + TAIL_DY;
+                    }
                     app.pw.password = e.password.clone();
-                    app.pw.vault.touch(&e.password);
                     app.ui.page = Page::Extract;
                     app.toast("已填入解压页的密码框", false);
                 }
                 1 => {
-                    app.pw.vault_reveal = if app.pw.vault_reveal.as_deref() == Some(e.password.as_str()) {
-                        None
-                    } else {
-                        Some(e.password.clone())
-                    };
+                    app.pw.vault_reveal =
+                        if app.pw.vault_reveal.as_deref() == Some(e.password.as_str()) {
+                            None
+                        } else {
+                            Some(e.password.clone())
+                        };
                 }
                 2 => {
                     app.pw.pw_edit = Some(super::PwEdit {
-                        idx: Some(i),
+                        original: Some(e.clone()),
                         pw: e.password.clone(),
                         note: e.note.clone(),
                         reveal: true,
@@ -237,7 +323,10 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
                     app.ui.dlg_t0 = Instant::now();
                 }
                 _ => {
-                    app.pw.vault.remove(&e.password);
+                    if let Err(err) = app.pw.vault.remove(&e.password) {
+                        app.toast(err, true);
+                        return rule_last + TAIL_DY;
+                    }
                     if app.pw.vault_reveal.as_deref() == Some(e.password.as_str()) {
                         app.pw.vault_reveal = None;
                     }

@@ -82,8 +82,15 @@ impl TempFile {
     pub fn beside(dst: &Path) -> Self {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let p = dst.with_file_name(format!(".mio-{}-{}-{seq}.part", std::process::id(), unique_suffix()));
-        Self { path: p, keep: false }
+        let p = dst.with_file_name(format!(
+            ".mio-{}-{}-{seq}.part",
+            std::process::id(),
+            unique_suffix()
+        ));
+        Self {
+            path: p,
+            keep: false,
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -177,9 +184,7 @@ pub fn long_path(p: PathBuf) -> PathBuf {
     let abs = if p.is_absolute() {
         p
     } else {
-        std::env::current_dir()
-            .map(|c| c.join(&p))
-            .unwrap_or(p)
+        std::env::current_dir().map(|c| c.join(&p)).unwrap_or(p)
     };
     let s = abs.to_string_lossy().to_string();
     if s.starts_with(r"\\?\") {
@@ -235,7 +240,11 @@ mod replacement_tests {
         use std::os::windows::fs::OpenOptionsExt;
         let dst = TempFile::new("locked");
         fs::write(dst.path(), b"old").unwrap();
-        let lock = File::options().read(true).share_mode(0).open(dst.path()).unwrap();
+        let lock = File::options()
+            .read(true)
+            .share_mode(0)
+            .open(dst.path())
+            .unwrap();
         let tmp = TempFile::beside(dst.path());
         let staged = tmp.path().to_owned();
         fs::write(&staged, b"new").unwrap();

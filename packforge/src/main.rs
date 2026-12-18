@@ -10,19 +10,19 @@ mod assoc;
 mod cli;
 mod engine;
 mod icons;
+mod layout;
 mod menu;
 mod prefs;
 mod preview;
-mod theme;
-mod vault;
-mod layout;
 mod shellicon;
 mod shellthumb;
-mod sysdlg;
 mod syscolor;
+mod sysdlg;
+mod theme;
 mod update;
-mod widgets;
 mod userchoice;
+mod vault;
+mod widgets;
 mod winfx;
 
 use eframe::egui;
@@ -46,7 +46,10 @@ fn main() -> eframe::Result<()> {
 
     // 视觉回归测试用：允许通过环境变量指定窗口尺寸（仅在 shot 特性下编译）
     #[cfg(feature = "shot")]
-    let (w, h) = (env_f32("MIO_W").unwrap_or(1180.0), env_f32("MIO_H").unwrap_or(820.0));
+    let (w, h) = (
+        env_f32("MIO_W").unwrap_or(1180.0),
+        env_f32("MIO_H").unwrap_or(820.0),
+    );
     #[cfg(not(feature = "shot"))]
     let (w, h) = (1180.0, 820.0);
 

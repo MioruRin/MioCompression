@@ -55,15 +55,7 @@ extern "system" {
     fn SetWindowLongW(hwnd: Hwnd, index: i32, value: i32) -> i32;
     fn FindWindowExW(parent: Hwnd, after: Hwnd, class: *const u16, title: *const u16) -> Hwnd;
     fn IsWindow(hwnd: Hwnd) -> i32;
-    fn SetWindowPos(
-        hwnd: Hwnd,
-        after: Hwnd,
-        x: i32,
-        y: i32,
-        cx: i32,
-        cy: i32,
-        flags: u32,
-    ) -> i32;
+    fn SetWindowPos(hwnd: Hwnd, after: Hwnd, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
     fn SetWindowTextW(hwnd: Hwnd, text: *const u16) -> i32;
     fn GetForegroundWindow() -> Hwnd;
     fn GetWindowThreadProcessId(hwnd: Hwnd, pid: *mut u32) -> u32;
@@ -114,7 +106,12 @@ struct StyleChange {
 
 // 只管理应用自绘窗口。文件对话框和其他系统窗口由 Windows 自己绘制。
 unsafe extern "system" fn nc_proc(
-    hwnd: Hwnd, msg: u32, wp: usize, lp: isize, id: usize, _data: usize,
+    hwnd: Hwnd,
+    msg: u32,
+    wp: usize,
+    lp: isize,
+    id: usize,
+    _data: usize,
 ) -> isize {
     match msg {
         WM_STYLECHANGING if wp as i32 == GWL_STYLE && lp != 0 => {
@@ -164,12 +161,27 @@ pub fn decode_oem(bytes: &[u8]) -> Option<String> {
     // SAFETY: 纯计算，指针与长度都来自同一个切片
     unsafe {
         let cp = GetOEMCP();
-        let n = MultiByteToWideChar(cp, 0, bytes.as_ptr(), bytes.len() as i32, std::ptr::null_mut(), 0);
+        let n = MultiByteToWideChar(
+            cp,
+            0,
+            bytes.as_ptr(),
+            bytes.len() as i32,
+            std::ptr::null_mut(),
+            0,
+        );
         if n <= 0 {
             return None;
         }
         let mut buf = vec![0u16; n as usize];
-        if MultiByteToWideChar(cp, 0, bytes.as_ptr(), bytes.len() as i32, buf.as_mut_ptr(), n) != n {
+        if MultiByteToWideChar(
+            cp,
+            0,
+            bytes.as_ptr(),
+            bytes.len() as i32,
+            buf.as_mut_ptr(),
+            n,
+        ) != n
+        {
             return None;
         }
         String::from_utf16(&buf).ok()
@@ -197,9 +209,21 @@ pub fn prepare(hwnd: Hwnd, dark: bool) -> bool {
             SetWindowLongW(hwnd, GWL_STYLE, wanted);
         }
         let corner = DWMWCP_ROUNDSMALL;
-        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const i32 as *const c_void, 4);
-        SetWindowPos(hwnd, 0, 0, 0, 0, 0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner as *const i32 as *const c_void,
+            4,
+        );
+        SetWindowPos(
+            hwnd,
+            0,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
     }
     set_dark_title(hwnd, dark);
     true
@@ -267,10 +291,16 @@ fn find_window(title: &str) -> Option<Hwnd> {
     let mut h = 0;
     loop {
         h = unsafe { FindWindowExW(0, h, std::ptr::null(), wide.as_ptr()) };
-        if h == 0 { return None; }
+        if h == 0 {
+            return None;
+        }
         let mut pid = 0;
-        unsafe { GetWindowThreadProcessId(h, &mut pid); }
-        if pid == std::process::id() { return Some(h); }
+        unsafe {
+            GetWindowThreadProcessId(h, &mut pid);
+        }
+        if pid == std::process::id() {
+            return Some(h);
+        }
     }
 }
 

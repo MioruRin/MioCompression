@@ -6,18 +6,25 @@ impl App {
     /// 探测输出目录是否可写。失败返回 true 表示需要管理员权限。
     pub(super) fn out_needs_admin(record: &view::desk::Record) -> bool {
         if record.route.per_source() {
-            return record.opts.inputs.iter().filter_map(|x| x.parent()).any(Self::check_output);
+            return record
+                .opts
+                .inputs
+                .iter()
+                .filter_map(|x| x.parent())
+                .any(Self::check_output);
         }
         Self::check_output(&record.opts.out_dir)
     }
-    fn check_output(out:&std::path::Path)->bool{
+    fn check_output(out: &std::path::Path) -> bool {
         if std::fs::create_dir_all(out).is_err() {
             return true;
         }
         let probe = out.join(format!(".mio-uac-{}.tmp", std::process::id()));
         let need = match std::fs::write(&probe, b"") {
             Ok(()) => false,
-            Err(e) => e.kind() == std::io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(5),
+            Err(e) => {
+                e.kind() == std::io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(5)
+            }
         };
         let _ = std::fs::remove_file(&probe);
         need
@@ -77,7 +84,7 @@ impl App {
         // 所以先记下来：窗口一变成进度页，就没有「当前页」可看了。
         self.task.src = spec.inputs.first().cloned();
         self.task.elev_extract = !compress;
-        self.desk.output=spec.out_name.as_ref().map(|n|spec.out_dir.join(n));
+        self.desk.output = spec.out_name.as_ref().map(|n| spec.out_dir.join(n));
         self.desk.current = Some(record);
         let args = vec![
             "--extract-job".into(),
@@ -106,7 +113,10 @@ impl App {
         match rx.try_recv() {
             Ok(Ok(proc_)) => {
                 let report = engine::elevate::Report::new(
-                    self.task.pending_report.take().unwrap_or_else(std::env::temp_dir),
+                    self.task
+                        .pending_report
+                        .take()
+                        .unwrap_or_else(std::env::temp_dir),
                 );
                 self.begin_elevated(proc_, report);
                 ctx.request_repaint();
@@ -142,7 +152,9 @@ impl App {
     pub(super) fn begin_elevated(&mut self, proc_: isize, report: engine::elevate::Report) {
         let extract = self.task.elev_extract;
         self.task.run_is_extract = extract;
-        self.desk.details=self.quick;self.task.run_is_verify=false;self.task.last=None;
+        self.desk.details = self.quick;
+        self.task.run_is_verify = false;
+        self.task.last = None;
         self.taskwin.setup = false;
         self.task.prog = Some(Progress::new());
         // 窗口换成进度页的**这一帧**就把子进程已经写下的快照读进来。
@@ -268,7 +280,12 @@ impl App {
             Some(fail) => self.finish_fail(fail, true),
             None => {
                 let (in_bytes, out_bytes, files, seconds) = fin.stats.unwrap_or_else(|| {
-                    let s = self.task.prog.as_ref().map(|p| p.snapshot()).unwrap_or_default();
+                    let s = self
+                        .task
+                        .prog
+                        .as_ref()
+                        .map(|p| p.snapshot())
+                        .unwrap_or_default();
                     (s.total, s.done, s.files_done, seconds)
                 });
                 self.finish_ok(Summary {

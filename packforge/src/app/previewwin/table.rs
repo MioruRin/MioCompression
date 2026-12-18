@@ -130,8 +130,7 @@ pub(super) fn paint_entry(
     }
 
     s.icon(
-        row.left() + 20.0,
-        cy,
+        egui::pos2(row.left() + 20.0, cy),
         15.0,
         widgets::file_icon(name, is_dir),
         if on { p.accent } else { p.text3 },

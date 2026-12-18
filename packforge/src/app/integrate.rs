@@ -67,7 +67,9 @@ impl App {
     /// 做完一件不清缓存——面板上的勾选是乐观更新的，清掉会闪回旧状态。
     pub(super) fn expire_assoc_cache(&mut self) {
         if let Some(c) = self.ui.assoc_cache.as_mut() {
-            c.4 = Instant::now() - crate::app::view::integrate::ASSOC_TTL - std::time::Duration::from_secs(1);
+            c.4 = Instant::now()
+                - crate::app::view::integrate::ASSOC_TTL
+                - std::time::Duration::from_secs(1);
         }
     }
 
@@ -82,7 +84,9 @@ impl App {
         if self.ui.assoc_job.is_some() {
             return;
         }
-        let Some(op) = self.ui.assoc_queue.pop_front() else { return };
+        let Some(op) = self.ui.assoc_queue.pop_front() else {
+            return;
+        };
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx2 = ctx.clone();
         let paint = self.ui.paint_icons;

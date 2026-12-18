@@ -155,7 +155,11 @@ unsafe fn hicon_to_rgba(icon: Hicon) -> Option<(Vec<u8>, u32, u32)> {
     if GetIconInfo(icon, &mut ii) == 0 {
         return None;
     }
-    let bmp = if ii.hbm_color != 0 { ii.hbm_color } else { ii.hbm_mask };
+    let bmp = if ii.hbm_color != 0 {
+        ii.hbm_color
+    } else {
+        ii.hbm_mask
+    };
     if bmp == 0 {
         return None;
     }

@@ -218,8 +218,7 @@ unsafe fn exchange(req: *mut c_void, headers: *const u16) -> Result<String, Stri
     if !(300..400).contains(&status) {
         return Err(format!("GitHub 返回 HTTP {status}"));
     }
-    query_header(req, WINHTTP_QUERY_LOCATION)
-        .ok_or_else(|| "重定向响应里没有 Location".to_string())
+    query_header(req, WINHTTP_QUERY_LOCATION).ok_or_else(|| "重定向响应里没有 Location".to_string())
 }
 
 /// 读一个字符串响应头：先问长度，再取内容（两次调用是 WinHTTP 的标准用法）。
@@ -300,7 +299,10 @@ mod tests {
         match latest_release() {
             Ok((tag, url)) => {
                 assert!(!tag.is_empty());
-                assert!(url.contains("/releases/tag/"), "Release 页面不像个链接：{url}");
+                assert!(
+                    url.contains("/releases/tag/"),
+                    "Release 页面不像个链接：{url}"
+                );
             }
             // 仓库一个发行版都没发时，这个接口本来就没有答案
             Err(e) => assert!(e.contains("还没有发布版本"), "网络或 TLS 层面失败：{e}"),

@@ -55,8 +55,8 @@ pub struct JobSpec {
     pub out_dir: PathBuf,
     pub password: Option<String>,
     pub skip: bool,
-    pub route:super::conflicts::Route,
-    pub overwrite:bool,
+    pub route: super::conflicts::Route,
+    pub overwrite: bool,
 }
 
 impl Default for JobSpec {
@@ -77,7 +77,9 @@ impl Default for JobSpec {
             inputs: Vec::new(),
             out_dir: PathBuf::new(),
             password: None,
-            skip: false, route:Default::default(), overwrite:false,
+            skip: false,
+            route: Default::default(),
+            overwrite: false,
         }
     }
 }
@@ -121,8 +123,10 @@ impl JobSpec {
             line("in", &i.to_string_lossy());
         }
         line("out", &self.out_dir.to_string_lossy());
-        line("route",&format!("{:?}",self.route));
-        if self.overwrite {line("overwrite","1");}
+        line("route", &format!("{:?}", self.route));
+        if self.overwrite {
+            line("overwrite", "1");
+        }
         if let Some(p) = &self.password {
             if !p.is_empty() {
                 line("pw", p);
@@ -190,8 +194,19 @@ impl JobSpec {
                 Some(("vrf", v)) => spec.verify = v != "0",
                 Some(("name", v)) => spec.out_name = Some(v.to_string()),
                 Some(("in", v)) => spec.inputs.push(PathBuf::from(v)),
-                Some(("route",v))=>{use super::conflicts::Route;spec.route=match v{"Direct"=>Route::Direct,"Folders"=>Route::Folders,"Sources"=>Route::Sources,"SourceFolders"=>Route::SourceFolders,"Smart"=>Route::Smart,"SourceSmart"=>Route::SourceSmart,_=>Route::Direct};},
-                Some(("overwrite","1"))=>spec.overwrite=true,
+                Some(("route", v)) => {
+                    use super::conflicts::Route;
+                    spec.route = match v {
+                        "Direct" => Route::Direct,
+                        "Folders" => Route::Folders,
+                        "Sources" => Route::Sources,
+                        "SourceFolders" => Route::SourceFolders,
+                        "Smart" => Route::Smart,
+                        "SourceSmart" => Route::SourceSmart,
+                        _ => Route::Direct,
+                    };
+                }
+                Some(("overwrite", "1")) => spec.overwrite = true,
                 Some(("out", v)) => spec.out_dir = PathBuf::from(v),
                 Some(("pw", v)) => spec.password = Some(v.to_string()),
                 _ => {
@@ -267,12 +282,17 @@ impl Report {
             tops
         );
         if let Some((input, output, files, seconds)) = fin.stats {
-            out.push_str(&format!("T{SEP}{input}{SEP}{output}{SEP}{files}{SEP}{seconds}\n"));
+            out.push_str(&format!(
+                "T{SEP}{input}{SEP}{output}{SEP}{files}{SEP}{seconds}\n"
+            ));
         }
         if let Some(Fail::Batch(items)) = &fin.fail {
             for (index, cause) in items {
                 let detail = detail_of(cause).replace([SEP, '\n', '\r'], " ");
-                out.push_str(&format!("B{SEP}{index}{SEP}{}{SEP}{detail}\n", cause.code()));
+                out.push_str(&format!(
+                    "B{SEP}{index}{SEP}{}{SEP}{detail}\n",
+                    cause.code()
+                ));
             }
         }
         if let Some(p) = prog {
@@ -282,7 +302,13 @@ impl Report {
     }
 
     /// 登记一条冲突请求，等父进程回答。`None` = 任务被取消。
-    pub fn ask(&self, id: u64, path: &Path, compress: bool, prog: &Progress) -> Option<(ConflictAct, bool)> {
+    pub fn ask(
+        &self,
+        id: u64,
+        path: &Path,
+        compress: bool,
+        prog: &Progress,
+    ) -> Option<(ConflictAct, bool)> {
         let _ = write_atomic(
             &self.ask_path(),
             format!("{id}{SEP}{}{SEP}{}", compress as u8, path.to_string_lossy()).as_bytes(),
@@ -345,15 +371,24 @@ impl Report {
                     });
                 }
                 Some("T") if f.len() == 5 => {
-                    if let (Some(end), Ok(input), Ok(output), Ok(files), Ok(seconds)) =
-                        (&mut fin, f[1].parse(), f[2].parse(), f[3].parse(), f[4].parse())
-                    {
+                    if let (Some(end), Ok(input), Ok(output), Ok(files), Ok(seconds)) = (
+                        &mut fin,
+                        f[1].parse(),
+                        f[2].parse(),
+                        f[3].parse(),
+                        f[4].parse(),
+                    ) {
                         end.stats = Some((input, output, files, seconds));
                     }
                 }
                 Some("B") if f.len() == 4 && f[2] != "B" => {
-                    if let (Some(Final { fail: Some(Fail::Batch(items)), .. }), Ok(index)) =
-                        (&mut fin, f[1].parse::<usize>())
+                    if let (
+                        Some(Final {
+                            fail: Some(Fail::Batch(items)),
+                            ..
+                        }),
+                        Ok(index),
+                    ) = (&mut fin, f[1].parse::<usize>())
                     {
                         items.push((index, Fail::from_code(f[2], f[3])));
                     }
@@ -371,7 +406,11 @@ impl Report {
                     }
                 }
                 Some("C") if f.len() >= 4 => {
-                    snap.cur = Some((f[3].to_string(), f[1].parse().unwrap_or(0), f[2].parse().unwrap_or(0)));
+                    snap.cur = Some((
+                        f[3].to_string(),
+                        f[1].parse().unwrap_or(0),
+                        f[2].parse().unwrap_or(0),
+                    ));
                 }
                 Some("R") if f.len() >= 6 => {
                     snap.rows.push(Row {
@@ -405,7 +444,10 @@ impl Report {
             ConflictAct::Skip => 1,
             ConflictAct::Cancel => 2,
         };
-        let _ = write_atomic(&self.ans_path(), format!("{id}{SEP}{a}{SEP}{}", all as u8).as_bytes());
+        let _ = write_atomic(
+            &self.ans_path(),
+            format!("{id}{SEP}{a}{SEP}{}", all as u8).as_bytes(),
+        );
     }
 
     /// 父进程要求取消
@@ -415,7 +457,12 @@ impl Report {
 
     /// 清掉全部协议文件
     pub fn cleanup(&self) {
-        for p in [&self.path, &self.ask_path(), &self.ans_path(), &self.cancel_path()] {
+        for p in [
+            &self.path,
+            &self.ask_path(),
+            &self.ans_path(),
+            &self.cancel_path(),
+        ] {
             let _ = fs::remove_file(p);
         }
     }
@@ -486,7 +533,11 @@ pub fn run_job_file(job_path: &Path, report_path: &Path) -> bool {
     // 冲突转交父进程：工作线程在钩子里阻塞等答复。
     // 进度句柄由 start_with 创建，这里用 OnceLock 事后塞进去给钩子用。
     let conflicts = Conflicts::routed(spec.route);
-    if spec.skip{conflicts.set_policy(Some(ConflictAct::Skip));}else if spec.overwrite{conflicts.set_policy(Some(ConflictAct::Overwrite));}
+    if spec.skip {
+        conflicts.set_policy(Some(ConflictAct::Skip));
+    } else if spec.overwrite {
+        conflicts.set_policy(Some(ConflictAct::Overwrite));
+    }
     let prog_slot: Arc<OnceLock<Arc<Progress>>> = Arc::new(OnceLock::new());
     {
         let rep = report.clone();
@@ -534,7 +585,10 @@ pub fn run_job_file(job_path: &Path, report_path: &Path) -> bool {
     report.finish(
         &Final {
             fail: result.as_ref().err().cloned(),
-            stats: result.as_ref().ok().map(|s| (s.in_bytes, s.out_bytes, s.files, s.seconds)),
+            stats: result
+                .as_ref()
+                .ok()
+                .map(|s| (s.in_bytes, s.out_bytes, s.files, s.seconds)),
             dest: result.as_ref().map(|s| s.dest.clone()).unwrap_or(dest),
             tops: result.as_ref().map(|s| s.tops.clone()).unwrap_or_default(),
         },
@@ -574,7 +628,6 @@ fn opts_of(spec: &JobSpec) -> super::JobOptions {
     }
 }
 
-
 #[cfg(test)]
 mod spec_tests {
     use super::*;
@@ -606,7 +659,9 @@ mod spec_tests {
             inputs: vec![PathBuf::from(r"C:\a\b.txt"), PathBuf::from(r"C:\a\c")],
             out_dir: PathBuf::from(r"C:\out"),
             password: Some(" pw-123 ".into()),
-            skip: false, route:Default::default(), overwrite:false,
+            skip: false,
+            route: Default::default(),
+            overwrite: false,
         };
         spec.write(&p).unwrap();
         let got = JobSpec::read(&p).unwrap();
@@ -669,8 +724,19 @@ mod spec_tests {
     #[test]
     fn batch_report_keeps_archive_indexes_and_password_errors() {
         let rep = Report::new(tmp("batch"));
-        let fail = Fail::Batch(vec![(1, Fail::WrongPassword), (3, Fail::Other("坏包".into()))]);
-        rep.finish(&Final { fail: Some(fail.clone()), dest: PathBuf::new(), tops: vec![], stats: None }, None);
+        let fail = Fail::Batch(vec![
+            (1, Fail::WrongPassword),
+            (3, Fail::Other("坏包".into())),
+        ]);
+        rep.finish(
+            &Final {
+                fail: Some(fail.clone()),
+                dest: PathBuf::new(),
+                tops: vec![],
+                stats: None,
+            },
+            None,
+        );
         assert_eq!(rep.read().1.unwrap().fail, Some(fail));
         rep.cleanup();
     }

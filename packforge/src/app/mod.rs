@@ -8,40 +8,39 @@ use std::time::Instant;
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Vec2};
 
 use crate::assoc;
-use crate::sysdlg;
-use crate::prefs::Prefs;
-use crate::preview;
-use crate::winfx;
 use crate::engine::{
     self,
     algo::Algo,
     sys::{self, HwInfo},
     ConflictAct, Conflicts, Event, Format, Job, JobOptions, Mode, Progress, Summary,
 };
+use crate::prefs::Prefs;
+use crate::preview;
+use crate::sysdlg;
+use crate::winfx;
 
 use crate::theme::{self, Pal};
 use crate::vault::Vault;
 use crate::widgets::{self, Ic};
 
-mod view;
-pub(crate) mod taskwin;
-pub(crate) mod previewwin;
 pub(crate) mod dragout;
-pub(crate) mod hooks;
-mod job;
-mod queue;
-mod tools;
 mod elevate;
+pub(crate) mod hooks;
 mod inputs;
 mod integrate;
-mod update;
+mod job;
 mod paint;
+pub(crate) mod previewwin;
+mod queue;
+pub(crate) mod taskwin;
+mod tools;
+mod update;
+mod view;
 
 // paint 里的自由函数（logo、窗口按钮、边缘拖拽）原本就和 app 同层，
 // taskwin / view 通过 `super::` 直呼，并回来保持原样。
 // 其余子模块只有 `impl App` 的方法：方法挂在类型上，不需要并回。
 use paint::*;
-
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Page {
@@ -61,8 +60,8 @@ type AssociationSnapshot = (assoc::State, usize, Vec<bool>, Vec<bool>, Instant);
 
 /// 密码库「新增/编辑」弹窗的状态
 pub(crate) struct PwEdit {
-    /// None = 新增，Some(i) = 编辑第 i 条
-    idx: Option<usize>,
+    /// 保留编辑前的记录，防止跨窗口重排后改错条目。
+    original: Option<crate::vault::Entry>,
     pw: String,
     note: String,
     reveal: bool,
@@ -103,7 +102,6 @@ pub(crate) enum PendingPick {
     PreviewOpen,
     ToolFiles(usize),
 }
-
 
 /// 压缩 / 解压参数（会随偏好落盘）
 pub(crate) struct Opt {
@@ -288,7 +286,11 @@ pub(crate) struct Ui {
     /// 排队中的系统对话框请求：下一帧开头执行，避免绘制中途弹窗
     pub pickq: Option<PendingPick>,
     /// 正在等结果的系统对话框（对话框跑在工作线程，主线程继续出帧）
-    pub pick_job: Option<(PendingPick, isize, std::sync::mpsc::Receiver<sysdlg::Picked>)>,
+    pub pick_job: Option<(
+        PendingPick,
+        isize,
+        std::sync::mpsc::Receiver<sysdlg::Picked>,
+    )>,
     /// 右键菜单安装/卸载在后台跑（`Add-AppxPackage -Register` 要几秒，
     /// 同步执行会让主窗口被系统判为「未响应」）。值：(是否安装, 结果通道)
     pub menu_job: Option<(bool, std::sync::mpsc::Receiver<Result<String, String>>)>,
@@ -364,7 +366,6 @@ pub struct App {
     pub(crate) sys: Sys,
 }
 
-
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::install_fonts(&cc.egui_ctx);
@@ -403,7 +404,9 @@ impl App {
                 .ok()
                 .and_then(|h| winfx::hwnd_from_raw(h.as_raw()))
         };
-        let mut page = hooks::page().or_else(hooks::quick).unwrap_or(Page::Compress);
+        let mut page = hooks::page()
+            .or_else(hooks::quick)
+            .unwrap_or(Page::Compress);
 
         // 命令行/右键菜单进来的预填：--open <归档> 或 --compress <路径>
         // 资源管理器右键、双击关联文件都是这条路径。
@@ -422,7 +425,8 @@ impl App {
             task_root: hooks::task_root(),
             pv_root: hooks::pv_root(),
             opt: Opt {
-                format: format_from_code(&prefs.format),                algo,
+                format: format_from_code(&prefs.format),
+                algo,
                 level,
                 block_mb: if matches!(prefs.block_mb, 1 | 2 | 4 | 8 | 16) {
                     prefs.block_mb
@@ -588,7 +592,11 @@ impl App {
         // 视觉回归：`MIO_PREVIEW=<归档路径>` 启动即打开操作窗口
         #[cfg(feature = "shot")]
         if let Some(p) = hooks::env("MIO_PREVIEW") {
-            if let Some(name)=hooks::env("MIO_ENTRY"){previewwin::open_entry(&mut app,p.into(),name)}else{previewwin::open(&mut app,p.into())}
+            if let Some(name) = hooks::env("MIO_ENTRY") {
+                previewwin::open_entry(&mut app, p.into(), name)
+            } else {
+                previewwin::open(&mut app, p.into())
+            }
             // `MIO_PV_STAGE=<n>`：顺手铺几条暂存改动，供截图比对
             if let Some(n) = hooks::env("MIO_PV_STAGE").and_then(|v| v.parse::<usize>().ok()) {
                 previewwin::stage_demo(&mut app, n);
@@ -621,7 +629,10 @@ impl App {
     }
 
     pub(super) fn busy(&self) -> bool {
-        self.pw.pw_ask.is_some() || self.task.job.is_some() || self.task.elev.is_some() || self.task.elev_rx.is_some()
+        self.pw.pw_ask.is_some()
+            || self.task.job.is_some()
+            || self.task.elev.is_some()
+            || self.task.elev_rx.is_some()
     }
 
     /// 界面上的「运行中」= 真的有任务，或截图用的伪运行。
@@ -683,8 +694,8 @@ impl App {
             });
         }
         if self.ui.page == Page::Compress && self.opt.format == Format::Raw {
-            let multi = self.list().len() > 1
-                || self.list().first().map(|p| p.is_dir()).unwrap_or(false);
+            let multi =
+                self.list().len() > 1 || self.list().first().map(|p| p.is_dir()).unwrap_or(false);
             if multi {
                 return Some("单文件流只支持单个文件；文件夹请选 TAR 归档或 .csa");
             }
@@ -710,9 +721,13 @@ impl App {
             }
             // 头加密必须有密码，否则 7-Zip 会写出一个没加密的头
             if self.opt.format == Format::SevenZ && self.opt.head_encrypt && pw.is_empty() {
-                return Some("头加密需要先设置密码：在「压缩密码」里输入密码，或关闭「加密文件名」");
+                return Some(
+                    "头加密需要先设置密码：在「压缩密码」里输入密码，或关闭「加密文件名」",
+                );
             }
-            if (self.desk.encrypt || !pw2.is_empty()) && pw.is_empty() { return Some("请输入加密密码，或关闭文件加密"); }
+            if (self.desk.encrypt || !pw2.is_empty()) && pw.is_empty() {
+                return Some("请输入加密密码，或关闭文件加密");
+            }
             if self.pw.comp_pw != self.pw.comp_pw2 {
                 return Some("两次输入的密码不一致");
             }
@@ -735,7 +750,7 @@ impl App {
             } else {
                 self.ui.dark
             },
-            pink:self.ui.prefs.pink,
+            pink: self.ui.prefs.pink,
             follow_dark: self.ui.prefs.follow_dark,
             nav_collapsed: self.ui.nav_collapsed,
             route: self.desk.route(true),
@@ -746,7 +761,7 @@ impl App {
             open_after: self.opt.open_after,
             update_check: self.ui.prefs.update_check,
             format: format_code(self.opt.format).to_string(),
-            profiles:self.ui.prefs.profiles.clone(),
+            profiles: self.ui.prefs.profiles.clone(),
             algo: algo_code(self.opt.algo).to_string(),
             level: self.opt.level,
             block_mb: self.opt.block_mb,
@@ -763,7 +778,11 @@ impl App {
             task_geom: self.taskwin.geom.map(|g| g.map(|v| v.round() as i32)),
             pv_side: self.pv.side,
             pv_panel: self.pv.panel,
-            pv_view: if self.pv.grid { "grid".into() } else { "list".into() },
+            pv_view: if self.pv.grid {
+                "grid".into()
+            } else {
+                "list".into()
+            },
             pv_geom: self.pv.geom.map(|g| g.map(|v| v.round() as i32)),
             main_geom: self.ui.main_geom.map(|g| g.map(|v| v.round() as i32)),
         }
@@ -781,8 +800,10 @@ impl App {
     }
 
     pub(super) fn resolve_out(&self) -> PathBuf {
-        if self.ui.page==Page::Extract && self.desk.route(self.list().len() > 1).per_source(){
-            if let Some(p)=self.list().first().and_then(|x|x.parent()){return p.to_path_buf();}
+        if self.ui.page == Page::Extract && self.desk.route(self.list().len() > 1).per_source() {
+            if let Some(p) = self.list().first().and_then(|x| x.parent()) {
+                return p.to_path_buf();
+            }
         }
         if self.quick {
             // 快捷模式的输出目录是准备页里那个，不碰主界面的「存到源目录」开关
@@ -914,7 +935,7 @@ impl App {
     /// 任务进行中点主窗口的关闭：拦下来弹确认框，避免一关了之丢掉正在跑的任务。
     /// 没有任务在跑时不打扰，照常关闭。
     pub(super) fn guard_close(&mut self, ctx: &egui::Context) {
-        let pending=self.running()||self.tools.busy()||!self.desk.queue.waiting.is_empty();
+        let pending = self.running() || self.tools.busy() || !self.desk.queue.waiting.is_empty();
         if self.ui.confirm_close && !pending {
             // 任务在确认框开着的时候自己结束了：没必要再问
             self.ui.confirm_close = false;
@@ -922,7 +943,10 @@ impl App {
         if !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
-        if previewwin::protect(self, true) {ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose); return;}
+        if previewwin::protect(self, true) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            return;
+        }
         if !pending && self.task.elev.is_none() {
             return;
         }
@@ -1034,7 +1058,11 @@ pub(crate) fn startup_args() -> (Option<Page>, Vec<PathBuf>) {
                         && crate::engine::archive::sniff(&p)
                             .map(|d| d.container != crate::engine::archive::Container::Unknown)
                             .unwrap_or(false);
-                    page = Some(if archive { Page::Extract } else { Page::Compress });
+                    page = Some(if archive {
+                        Page::Extract
+                    } else {
+                        Page::Compress
+                    });
                     paths.push(p);
                     i += 2;
                     continue;
@@ -1060,7 +1088,11 @@ pub(crate) fn startup_args() -> (Option<Page>, Vec<PathBuf>) {
                     && crate::engine::archive::sniff(&p)
                         .map(|d| d.container != crate::engine::archive::Container::Unknown)
                         .unwrap_or(false);
-                page.get_or_insert(if archive { Page::Extract } else { Page::Compress });
+                page.get_or_insert(if archive {
+                    Page::Extract
+                } else {
+                    Page::Compress
+                });
                 paths.push(p);
             }
             _ => {}
@@ -1069,7 +1101,6 @@ pub(crate) fn startup_args() -> (Option<Page>, Vec<PathBuf>) {
     }
     (page, paths)
 }
-
 
 impl eframe::App for App {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -1084,7 +1115,11 @@ impl eframe::App for App {
         hooks::capture_popup(ctx);
         if self.task.quit_confirmed {
             self.tools.poll();
-            if self.tools.busy() { self.tools.cancel(); ctx.request_repaint_after(std::time::Duration::from_millis(100)); return; }
+            if self.tools.busy() {
+                self.tools.cancel();
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                return;
+            }
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
@@ -1117,7 +1152,9 @@ impl eframe::App for App {
         // 跟随系统：系统的深浅 / 强调色变了就跟着换（注册表 1s 节流）
         self.sync_sys_theme(ctx);
         // 主题过渡：过渡中每帧用插值色板刷样式并请求重绘，直到完成。
-        let fading = self.ui.theme_fade
+        let fading = self
+            .ui
+            .theme_fade
             .as_ref()
             .map(|(_, _, start)| start.elapsed().as_secs_f32() < self.ui.fade_secs + 0.01)
             .unwrap_or(false);
@@ -1173,7 +1210,10 @@ impl eframe::App for App {
             previewwin::show(self, ctx, &p);
         }
 
-        if self.desk.quit && !self.pv.open{self.desk.quit=false;ctx.send_viewport_cmd(egui::ViewportCommand::Close);}
+        if self.desk.quit && !self.pv.open {
+            self.desk.quit = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         edge_resize(ctx);
 
         // 状态持久化：主题、参数、输出目录等，下次启动原样恢复

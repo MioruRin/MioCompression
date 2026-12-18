@@ -15,7 +15,7 @@ use std::path::PathBuf;
 const MAGIC: &str = "PFV1";
 /// 混淆密钥（固定值，只做「防误看」用途）
 const KEY: &[u8] = b"PackForge.vault.v1";
-/// 上限：超过就淘汰最久未用的
+/// 满额时先移除原有记录中最久未使用的一条
 const MAX_ENTRIES: usize = 40;
 
 #[derive(Clone, Debug)]
@@ -47,54 +47,98 @@ impl Vault {
     }
 
     pub fn load() -> Self {
+        Self::read_locked(&Self::path()).unwrap_or_else(|error| Self {
+            error: Some(error),
+            ..Self::default()
+        })
+    }
+
+    fn lock(path: &std::path::Path) -> Result<fs::File, String> {
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path.with_extension("lock"))
+            .map_err(|e| format!("打开密码库锁失败：{e}"))?;
+        file.try_lock()
+            .map_err(|_| "密码库正忙，请重试".to_owned())?;
+        Ok(file)
+    }
+
+    fn read_locked(path: &std::path::Path) -> Result<Self, String> {
+        let _guard = Self::lock(path)?;
+        Self::read(path)
+    }
+
+    fn read(path: &std::path::Path) -> Result<Self, String> {
         let mut v = Self::default();
-        let p = Self::path();
-        // 改名前的密码库不能丢：首次启动时整份拷过来（密钥没变，直接可读）
-        if !p.exists() {
-            if let Ok(old) = std::env::var("APPDATA") {
-                let old = PathBuf::from(old).join("PackForge").join("vault.dat");
-                if old.exists() {
-                    let _ = fs::copy(old, &p);
+        if !path.try_exists().map_err(|e| e.to_string())? {
+            if let Some(dir) = path.parent().and_then(|p| p.parent()) {
+                let old = dir.join("PackForge/vault.dat");
+                if old.try_exists().map_err(|e| e.to_string())? {
+                    let bytes = fs::read(old).map_err(|e| e.to_string())?;
+                    crate::engine::fsutil::write_atomic(path, &bytes)
+                        .map_err(|e| format!("迁移密码库失败：{e}"))?;
                 }
             }
         }
-        let text = match fs::read_to_string(&p) {
+        let text = match fs::read_to_string(path) {
             Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return v,
-            Err(e) => {
-                v.error = Some(format!("读取密码库失败：{e}"));
-                return v;
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(v),
+            Err(e) => return Err(format!("读取密码库失败：{e}")),
         };
         let mut lines = text.lines();
-        match lines.next() {
-            Some(MAGIC) => {}
-            _ => {
-                v.error = Some("密码库文件格式不识别，已忽略".into());
-                return v;
-            }
+        if lines.next() != Some(MAGIC) {
+            return Err("密码库格式不识别，已停止写入".into());
         }
-        for line in lines {
+        for line in lines.filter(|l| !l.is_empty()) {
+            let invalid = "密码库记录损坏，已停止写入";
             let mut it = line.split('\t');
-            let (h, uses, last) = match (it.next(), it.next(), it.next()) {
-                (Some(a), Some(b), Some(c)) => (a, b, c),
-                _ => continue,
+            let password = it
+                .next()
+                .and_then(deobf)
+                .filter(|s| !s.is_empty())
+                .ok_or(invalid)?;
+            let uses = it.next().and_then(|s| s.parse().ok()).ok_or(invalid)?;
+            let last_used = it.next().and_then(|s| s.parse().ok()).ok_or(invalid)?;
+            let note = match it.next() {
+                Some(s) => deobf(s).ok_or(invalid)?,
+                None => String::new(),
             };
-            let pw = match deobf(h) {
-                Some(s) if !s.is_empty() => s,
-                _ => continue,
-            };
-            // 旧版本只有三列，没有备注；保持为空，编辑时再补
-            let note = it.next().and_then(deobf).unwrap_or_default();
+            if it.next().is_some() {
+                return Err(invalid.into());
+            }
             v.entries.push(Entry {
-                password: pw,
+                password,
                 note,
-                uses: uses.parse().unwrap_or(1),
-                last_used: last.parse().unwrap_or(0),
+                uses,
+                last_used,
             });
         }
         v.sort();
-        v
+        Ok(v)
+    }
+
+    // 锁住完整的读、改、写周期。只有文件替换成功，界面才采用新快照。
+    fn change<T>(
+        &mut self,
+        edit: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let path = Self::path();
+        let _guard = Self::lock(&path)?;
+        let mut latest = Self::read(&path)?;
+        let result = match edit(&mut latest) {
+            Ok(v) => v,
+            Err(e) => {
+                *self = Self::read(&path)?;
+                return Err(e);
+            }
+        };
+        latest.sort();
+        crate::engine::fsutil::write_atomic(&path, latest.encode().as_bytes())
+            .map_err(|e| format!("写入密码库失败：{e}"))?;
+        *self = latest;
+        Ok(result)
     }
 
     fn sort(&mut self) {
@@ -102,7 +146,7 @@ impl Vault {
             .sort_by(|a, b| b.last_used.cmp(&a.last_used).then(b.uses.cmp(&a.uses)));
     }
 
-    pub fn save(&mut self) {
+    fn encode(&self) -> String {
         let mut out = String::with_capacity(256);
         out.push_str(MAGIC);
         out.push('\n');
@@ -117,16 +161,7 @@ impl Vault {
             out.push_str(&obf(&e.note));
             out.push('\n');
         }
-        let p = Self::path();
-        let tmp = p.with_extension("tmp");
-        let r = fs::write(&tmp, out).and_then(|_| fs::rename(&tmp, &p));
-        match r {
-            Ok(()) => self.error = None,
-            Err(e) => {
-                let _ = fs::remove_file(&tmp);
-                self.error = Some(format!("写入密码库失败：{e}"));
-            }
-        }
+        out
     }
 
     /// 优先完整文件名，再匹配去掉复合后缀的包名。同名备注有多条时留给用户选。
@@ -134,7 +169,9 @@ impl Vault {
         let name = path.file_name()?.to_str()?;
         let stem = crate::engine::archive::base_stem(path);
         for candidate in [name, stem.as_str()] {
-            let mut matches = self.entries.iter()
+            let mut matches = self
+                .entries
+                .iter()
                 .filter(|entry| entry.note.trim().eq_ignore_ascii_case(candidate));
             if let Some(entry) = matches.next() {
                 return matches.next().is_none().then_some(entry);
@@ -147,50 +184,41 @@ impl Vault {
         self.entries.iter().any(|e| e.password == pw)
     }
 
-    /// 记住一个密码。返回 true 表示是**新条目**，false 表示已存在（仅刷新使用记录）。
-    ///
-    /// 备注是必填项：空备注直接拒绝，避免库里出现认不出的条目。
-    pub fn remember(&mut self, pw: &str, note: &str) -> bool {
-        let note = note.trim();
-        if pw.is_empty() || note.is_empty() {
-            return false;
-        }
-        let now = now_secs();
-        if let Some(e) = self.entries.iter_mut().find(|e| e.password == pw) {
-            e.uses = e.uses.saturating_add(1);
-            e.last_used = now;
-            // 已有备注不覆盖：自动收集只补空备注，改名走密码库的「编辑」
-            if e.note.trim().is_empty() {
-                e.note = note.to_string();
-            }
-            let empty = self.entries.len() <= 1;
-            if !empty {
-                self.sort();
-            }
-            self.save();
-            return false;
-        }
-        self.entries.push(Entry {
-            password: pw.to_string(),
-            note: note.to_string(),
-            uses: 1,
-            last_used: now,
-        });
-        while self.entries.len() > MAX_ENTRIES {
-            // 淘汰最久未使用的（排序后位于末尾）
-            self.sort();
-            self.entries.pop();
-        }
-        self.sort();
-        self.save();
-        true
+    fn insert(&mut self, password: &str, note: &str, uses: u32) {
+        // 在旧记录里淘汰，避免同一秒新增的零次使用条目被立刻移除。
+        self.entries.truncate(MAX_ENTRIES - 1);
+        self.entries.insert(
+            0,
+            Entry {
+                password: password.into(),
+                note: note.into(),
+                uses,
+                last_used: now_secs(),
+            },
+        );
     }
 
-    /// 新增或修改一条，供密码库页面使用。返回 Err 时带着可读的原因。
-    ///
-    /// 与 `remember` 的区别：这条路是用户主动编辑，不累加使用次数，也不静默去重
-    /// ——重复了要明确告诉用户，否则「保存成功但库里还是老条数」很费解。
-    pub fn upsert(&mut self, idx: Option<usize>, pw: &str, note: &str) -> Result<(), String> {
+    pub fn remember(&mut self, pw: &str, note: &str) -> Result<bool, String> {
+        let note = note.trim();
+        if pw.is_empty() || note.is_empty() {
+            return Err("密码和备注不能为空".into());
+        }
+        self.change(|v| {
+            if let Some(e) = v.entries.iter_mut().find(|e| e.password == pw) {
+                e.uses = e.uses.saturating_add(1);
+                e.last_used = now_secs();
+                if e.note.trim().is_empty() {
+                    e.note = note.into();
+                }
+                Ok(false)
+            } else {
+                v.insert(pw, note, 1);
+                Ok(true)
+            }
+        })
+    }
+
+    pub fn upsert(&mut self, original: Option<&Entry>, pw: &str, note: &str) -> Result<(), String> {
         let note = note.trim();
         if pw.is_empty() {
             return Err("密码不能为空".into());
@@ -198,61 +226,61 @@ impl Vault {
         if note.is_empty() {
             return Err("备注不能为空".into());
         }
-        if self
-            .entries
-            .iter()
-            .enumerate()
-            .any(|(i, e)| e.password == pw && Some(i) != idx)
-        {
-            return Err("这个密码已经在库里了".into());
-        }
-        match idx {
-            Some(i) if i < self.entries.len() => {
-                self.entries[i].password = pw.to_string();
-                self.entries[i].note = note.to_string();
+        self.change(|v| {
+            let target = original
+                .map(|old| {
+                    v.entries
+                        .iter()
+                        .position(|e| e.password == old.password && e.note == old.note)
+                        .ok_or("记录已变更，请重新打开")
+                })
+                .transpose()?;
+            if v.entries
+                .iter()
+                .enumerate()
+                .any(|(i, e)| e.password == pw && Some(i) != target)
+            {
+                return Err("这个密码已经在库里了".into());
             }
-            _ => {
-                self.entries.push(Entry {
-                    password: pw.to_string(),
-                    note: note.to_string(),
-                    uses: 0,
-                    last_used: now_secs(),
-                });
-                while self.entries.len() > MAX_ENTRIES {
-                    self.sort();
-                    self.entries.pop();
-                }
+            if let Some(i) = target {
+                v.entries[i].password = pw.into();
+                v.entries[i].note = note.into();
+            } else {
+                v.insert(pw, note, 0);
             }
-        }
-        self.sort();
-        self.save();
-        Ok(())
+            Ok(())
+        })
     }
 
-    /// 点「填入」时刷新使用次数与时间
-    pub fn touch(&mut self, pw: &str) {
-        let now = now_secs();
-        if let Some(e) = self.entries.iter_mut().find(|e| e.password == pw) {
+    pub fn touch(&mut self, pw: &str) -> Result<(), String> {
+        self.change(|v| {
+            let e = v
+                .entries
+                .iter_mut()
+                .find(|e| e.password == pw)
+                .ok_or("记录已被修改或移除，请重新选择")?;
+            e.last_used = now_secs();
             e.uses = e.uses.saturating_add(1);
-            e.last_used = now;
-            self.save();
-        }
+            Ok(())
+        })
     }
 
-    pub fn remove(&mut self, pw: &str) {
-        let before = self.entries.len();
-        self.entries.retain(|e| e.password != pw);
-        if self.entries.len() != before {
-            self.save();
-        }
+    pub fn remove(&mut self, pw: &str) -> Result<(), String> {
+        self.change(|v| {
+            v.entries.retain(|e| e.password != pw);
+            Ok(())
+        })
     }
 
-    pub fn clear(&mut self) {
-        if self.entries.is_empty() {
-            return;
-        }
-        self.entries.clear();
-        self.save();
+    pub fn clear(&mut self) -> Result<(), String> {
+        let known: Vec<_> = self.entries.iter().map(|e| e.password.clone()).collect();
+        self.change(|v| {
+            if v.entries.iter().any(|e| !known.contains(&e.password)) {
+                return Err("密码库已更新，请核对后再清空".into());
+            }
+            v.entries.clear();
+            Ok(())
+        })
     }
 }
 
@@ -318,20 +346,26 @@ fn password_whitespace_roundtrips() {
     // 独立进程避免读写用户的密码库。
     if std::env::var_os(CHILD).is_some() {
         let mut vault = Vault::default();
-        assert!(vault.remember(" pw ", "  测试  "));
+        assert!(vault.remember(" pw ", "  测试  ").unwrap());
         vault.upsert(None, "pw", "另一项").unwrap();
         let loaded = Vault::load();
         assert!(loaded.contains(" pw ") && loaded.contains("pw"));
         assert!(loaded.entries.iter().any(|e| e.note == "测试"));
+        check_vault_transactions();
         return;
     }
     let dir = std::env::temp_dir().join(format!("mio-vault-test-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "vault::password_whitespace_roundtrips", "--quiet"])
+        .args([
+            "--exact",
+            "vault::password_whitespace_roundtrips",
+            "--quiet",
+        ])
         .env("APPDATA", &dir)
         .env(CHILD, "1")
-        .status().unwrap();
+        .status()
+        .unwrap();
     assert!(status.success() && dir.join("MioCompression/vault.dat").is_file());
     fs::remove_dir_all(dir).unwrap();
 }
@@ -339,7 +373,10 @@ fn password_whitespace_roundtrips() {
 fn matching_archive_prefers_filename_and_avoids_ambiguous_notes() {
     let mut vault = Vault::default();
     let item = |note: &str| Entry {
-        password: format!("pw-{note}"), note: note.into(), uses: 1, last_used: 0,
+        password: format!("pw-{note}"),
+        note: note.into(),
+        uses: 1,
+        last_used: 0,
     };
     let path = std::path::Path::new("资料/Backup.tar.gz");
     vault.entries.push(item("backup"));
@@ -348,5 +385,63 @@ fn matching_archive_prefers_filename_and_avoids_ambiguous_notes() {
     assert_eq!(vault.matching_archive(path).unwrap().note, "Backup.tar.gz");
     vault.entries.push(item("BACKUP.TAR.GZ"));
     assert!(vault.matching_archive(path).is_none());
-    assert!(vault.matching_archive(std::path::Path::new("back.zip")).is_none());
+    assert!(vault
+        .matching_archive(std::path::Path::new("back.zip"))
+        .is_none());
+}
+
+#[cfg(test)]
+fn check_vault_transactions() {
+    let mut first = Vault::load();
+    let mut second = Vault::load();
+    let old = second.entries[0].clone();
+    first.clear().unwrap();
+    assert!(second.touch(&old.password).is_err());
+    assert!(second.upsert(Some(&old), "changed", "new").is_err());
+    assert!(Vault::load().entries.is_empty());
+    first.upsert(None, "one", "A").unwrap();
+    second.upsert(None, "two", "B").unwrap();
+    assert_eq!(Vault::load().entries.len(), 2);
+    assert!(first.clear().is_err());
+    let lock = Vault::lock(&Vault::path()).unwrap();
+    assert!(second.upsert(None, "three", "C").is_err());
+    assert!(second.clear().is_err());
+    assert_eq!(second.entries.len(), 2);
+    drop(lock);
+    assert_eq!(Vault::load().entries.len(), 2);
+    second.clear().unwrap();
+    for i in 0..MAX_ENTRIES {
+        second.remember(&format!("sample{i}"), "note").unwrap();
+    }
+    second.upsert(None, "new", "note").unwrap();
+    let saved = Vault::load();
+    assert_eq!(saved.entries.len(), MAX_ENTRIES);
+    assert!(saved.contains("new"));
+    let path = Vault::path();
+    #[cfg(windows)]
+    {
+        // 允许读取但拒绝替换，模拟落盘最后一步失败。
+        use std::os::windows::fs::OpenOptionsExt;
+        let _reader = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&path)
+            .unwrap();
+        assert!(second.upsert(None, "blocked", "test").is_err());
+        assert!(!second.contains("blocked"));
+        assert!(second.clear().is_err());
+        assert!(second.contains("new"));
+        assert!(Vault::load().contains("new"));
+    }
+    let backup = path.with_extension("backup");
+    fs::rename(&path, &backup).unwrap();
+    fs::create_dir(&path).unwrap();
+    assert!(second.clear().is_err());
+    assert!(second.contains("new"));
+    fs::remove_dir(&path).unwrap();
+    fs::rename(backup, &path).unwrap();
+    assert!(Vault::load().contains("new"));
+    fs::write(&path, "PFV1\nbroken").unwrap();
+    assert!(second.upsert(None, "another", "test").is_err());
+    assert_eq!(fs::read_to_string(path).unwrap(), "PFV1\nbroken");
 }

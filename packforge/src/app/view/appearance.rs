@@ -57,7 +57,14 @@ pub(super) fn appearance(app: &mut App, sk: &mut Sk) -> f32 {
             );
         }
         if selected {
-            sk.icon(x + 455., 108., 20., Ic::Check, sw.accent, 1.6, sw.surface);
+            sk.icon(
+                egui::pos2(x + 455., 108.),
+                20.,
+                Ic::Check,
+                sw.accent,
+                1.6,
+                sw.surface,
+            );
         }
         if hit.clicked() && !selected {
             app.ui.prefs.pink = pink;

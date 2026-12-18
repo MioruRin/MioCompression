@@ -101,7 +101,9 @@ pub fn zip_stream(path: &Path, tx: &Sender<LoadMsg>) {
         out.alive()
     }) {
         Ok(()) => out.finish(),
-        Err(e) => { let _ = tx.send(LoadMsg::Failed(format!("读取 ZIP 失败：{e}"))); }
+        Err(e) => {
+            let _ = tx.send(LoadMsg::Failed(format!("读取 ZIP 失败：{e}")));
+        }
     }
 }
 
@@ -140,7 +142,9 @@ pub(super) fn visit_zip(
                 )
             }),
         };
-        if !visit(item) { break; }
+        if !visit(item) {
+            break;
+        }
     }
     Ok(())
 }
@@ -476,7 +480,13 @@ pub fn rar_dir(path: &Path, dir: &str, offset: usize, tx: &Sender<DirMsg>) {
     scan_dir(entries, dir, offset, tx);
 }
 
-pub fn sevenz_dir(path: &Path, dir: &str, offset: usize, password: Option<&str>, tx: &Sender<DirMsg>) {
+pub fn sevenz_dir(
+    path: &Path,
+    dir: &str,
+    offset: usize,
+    password: Option<&str>,
+    tx: &Sender<DirMsg>,
+) {
     let reader = match sevenz_rust2::ArchiveReader::open(
         path,
         sevenz_rust2::Password::from(password.unwrap_or("")),
@@ -520,10 +530,7 @@ mod tests {
     #[test]
     fn zip_stream_batches_and_totals() {
         let n = CAP + 500;
-        let path = std::env::temp_dir().join(format!(
-            "mio-pv-stream-{}.zip",
-            std::process::id()
-        ));
+        let path = std::env::temp_dir().join(format!("mio-pv-stream-{}.zip", std::process::id()));
         {
             let f = std::fs::File::create(&path).unwrap();
             let mut w = zip::ZipWriter::new(f);
@@ -561,24 +568,27 @@ mod tests {
         assert!(batches >= 2, "只收到 {batches} 批，流式分批没生效");
         assert_eq!(items, CAP);
         let mut count = 0;
-        visit_zip(&path, None, |_| { count += 1; true }).unwrap();
+        visit_zip(&path, None, |_| {
+            count += 1;
+            true
+        })
+        .unwrap();
         assert_eq!(count, n);
         let mut matches = Vec::new();
-        visit_zip(&path, Some(&format!("f{}.bin",n-1)), |item| {
+        visit_zip(&path, Some(&format!("f{}.bin", n - 1)), |item| {
             matches.push(item.index);
             true
-        }).unwrap();
-        assert_eq!(matches, [n-1]);
+        })
+        .unwrap();
+        assert_eq!(matches, [n - 1]);
         assert_eq!(files, n);
         assert!(done, "没有收到 Done");
         let _ = std::fs::remove_file(path);
     }
 
     fn make_zip(tag: &str, names: &[&str]) -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "mio-pv-dir-{}-{tag}.zip",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("mio-pv-dir-{}-{tag}.zip", std::process::id()));
         let f = std::fs::File::create(&path).unwrap();
         let mut w = zip::ZipWriter::new(f);
         let opt = zip::write::SimpleFileOptions::default()
@@ -591,7 +601,11 @@ mod tests {
         path
     }
 
-    fn page(path: &std::path::Path, dir: &str, offset: usize) -> (Vec<Item>, Vec<String>, Vec<String>, usize, bool) {
+    fn page(
+        path: &std::path::Path,
+        dir: &str,
+        offset: usize,
+    ) -> (Vec<Item>, Vec<String>, Vec<String>, usize, bool) {
         let (tx, rx) = std::sync::mpsc::channel();
         zip_dir(path, dir, offset, &tx);
         drop(tx);

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle,
-    RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle, WindowHandle,
+    RawWindowHandle, Win32WindowHandle, WindowHandle, WindowsDisplayHandle,
 };
 
 /// 对话框的结果：一次只会是其中一种。
@@ -31,7 +31,11 @@ impl HasWindowHandle for Owner {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
         let h = NonZeroIsize::new(self.0).ok_or(HandleError::Unavailable)?;
         // SAFETY: 句柄来自 eframe 里活着的窗口，借用期不超过这次调用
-        unsafe { Ok(WindowHandle::borrow_raw(RawWindowHandle::Win32(Win32WindowHandle::new(h)))) }
+        unsafe {
+            Ok(WindowHandle::borrow_raw(RawWindowHandle::Win32(
+                Win32WindowHandle::new(h),
+            )))
+        }
     }
 }
 
@@ -64,7 +68,9 @@ pub fn pick_files(owner: isize, start: &Path, title: &str) -> Vec<PathBuf> {
         d = d.set_directory(start);
     }
     d = owned(owner, d);
-    d.add_filter("所有文件", &["*"]).pick_files().unwrap_or_default()
+    d.add_filter("所有文件", &["*"])
+        .pick_files()
+        .unwrap_or_default()
 }
 
 pub fn pick_file(owner: isize, start: &Path, title: &str) -> Option<PathBuf> {
@@ -99,7 +105,9 @@ pub fn reveal_dir(path: &Path) {
     let target = if path.is_dir() {
         path.to_path_buf()
     } else {
-        path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| path.to_path_buf())
+        path.parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| path.to_path_buf())
     };
     let _ = std::process::Command::new("explorer").arg(target).spawn();
 }
