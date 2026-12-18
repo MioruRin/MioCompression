@@ -11,17 +11,17 @@
 
 ## 下载与安装
 
-**[v0.3.7 · 修复压缩等级滑杆跳动](https://github.com/MioruRin/MioCompression/releases/tag/v0.3.7)** 适用于 Windows 10 / 11 x64，处理器需支持 x86-64-v3 指令集基线（包括 AVX2、BMI2 和 FMA）。
+**[v0.5.0 · 任务中心、智能解压与多标签归档管理](https://github.com/MioruRin/MioCompression/releases/tag/v0.5.0)** 适用于 Windows 10 / 11 x64，处理器需支持 x86-64-v3 指令集基线（包括 AVX2、BMI2 和 FMA）。
 
 | 下载 | 使用方法 |
 | --- | --- |
-| [安装版 EXE](https://github.com/MioruRin/MioCompression/releases/download/v0.3.7/MioCompression-Setup.exe) | 日常使用推荐。按当前用户安装，默认目录为 `%LOCALAPPDATA%\Programs\MioCompression`。 |
-| [便携版 ZIP](https://github.com/MioruRin/MioCompression/releases/download/v0.3.7/MioCompression-Portable.zip) | 完整解压后运行 `MioCompression.exe`。保留同目录的 `7z.dll`、`menu` 和 `res`，移动时一起移动。 |
-| [SHA256SUMS.txt](https://github.com/MioruRin/MioCompression/releases/download/v0.3.7/SHA256SUMS.txt) | 用 PowerShell 的 `Get-FileHash` 计算下载文件的 SHA-256，与同名记录核对。 |
+| [安装版 EXE](https://github.com/MioruRin/MioCompression/releases/download/v0.5.0/MioCompression-Setup.exe) | 日常使用推荐。按当前用户安装，默认目录为 `%LOCALAPPDATA%\Programs\MioCompression`。 |
+| [便携版 ZIP](https://github.com/MioruRin/MioCompression/releases/download/v0.5.0/MioCompression-Portable.zip) | 完整解压后运行 `MioCompression.exe`。保留同目录的 `7z.dll`、`menu` 和 `res`，移动时一起移动。 |
+| [SHA256SUMS.txt](https://github.com/MioruRin/MioCompression/releases/download/v0.5.0/SHA256SUMS.txt) | 用 PowerShell 的 `Get-FileHash` 计算下载文件的 SHA-256，与同名记录核对。 |
 
 两种版本都能在「设置 → 系统集成」管理文件关联与右键菜单。便携版也会把偏好和密码库保存在当前 Windows 用户的应用数据目录。
 
-> 以下操作说明对应当前开发分支。0.5.0 开发版的任务中心、归档工具、智能解压等功能尚未包含在 v0.3.7 发行包中。[查看开发计划](ROADMAP.md)
+[查看 0.5.0 更新记录](CHANGELOG.md) · [界面规范](DEVELOPMENT.md#界面规范) · [开发计划](ROADMAP.md)
 
 ## 压缩文件
 
