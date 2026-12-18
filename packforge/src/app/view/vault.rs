@@ -19,17 +19,19 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
         app.ui.dlg_t0 = Instant::now();
     }
 
+    // 段标题中心线到卡片顶统一 24（与下方两段同一节奏）：段线落在 74，卡片从 98 起。
+    const TOP: f32 = 98.0;
     let n = app.pw.vault.entries.len();
     let tail = format!("{} 条 · 最多 40 条", n);
-    sk.sec(62.0, "常用密码", Some((&tail, p.text3)));
+    sk.sec(74.0, "常用密码", Some((&tail, p.text3)));
     let ch = list_h(n);
-    sk.card(0.0, 86.0, DW, ch);
+    sk.card(0.0, TOP, DW, ch);
 
     let mut act: Option<(usize, u8)> = None;
     if n == 0 {
         // 空态就是一行，和「只有一条密码」时等高：图标 + 提示，整条可点
-        let r = sk.rect(0.0, 86.0, DW, ch);
-        let cy = 86.0 + ch / 2.0;
+        let r = sk.rect(0.0, TOP, DW, ch);
+        let cy = TOP + ch / 2.0;
         let label = "还没有保存的密码";
         let lf = theme::ui(12.5);
         let lw = sk.measure(label, &lf);
@@ -56,7 +58,7 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
             app.ui.dlg_t0 = Instant::now();
         }
     } else {
-        let list = sk.rect(0.0, 86.0 + LIST_PAD, DW, ch - LIST_PAD * 2.0);
+        let list = sk.rect(0.0, TOP + LIST_PAD, DW, ch - LIST_PAD * 2.0);
         for (i, r) in sk.scroll_rows(list, n, ROW_H, "v-rows") {
             let e = &app.pw.vault.entries[i];
             // scroll_rows 返回屏幕坐标；sk.text/sk.rect 还会加一次页原点 o.y，
@@ -118,7 +120,7 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
     }
 
     // 保存位置说明
-    let mut y = 86.0 + ch + 24.0;
+    let mut y = TOP + ch + 24.0;
     sk.sec(y, "这些密码保存在哪里", Some(("清空密码库", p.err)));
     let wipe = {
         let f = theme::ui(11.5);
@@ -131,7 +133,7 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
         resp.clicked()
     };
 
-    y += 18.0;
+    y += theme::GAP_6;
     let info_last = y + TAIL_DY + 2.0 * 30.0;
     sk.card_auto(0.0, y, DW, info_last);
     let loc = {
@@ -183,9 +185,9 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
         theme::mix(p.warn, p.text, 0.25),
     );
 
-    y += 44.0 + 24.0;
+    y += 44.0 + theme::GAP_6;
     sk.sec(y, "自动收集规则", None);
-    y += 18.0;
+    y += theme::GAP_6;
     let rule0 = y + TAIL_DY;
     let rule_last = rule0 + 60.0;
     sk.card_auto(0.0, y, DW, rule_last);

@@ -56,7 +56,7 @@ pub(super) fn menu(app: &mut App, ctx: &egui::Context, p: &Pal) {
     match chosen {
         Some(0) => app.pv_extract_here(),
         Some(1) => {
-            app.ui.pickq = Some(PendingPick::PreviewExtract);
+            app.pick(PendingPick::PreviewExtract);
         }
         Some(2) => {
             if let Some(n) = app.pv.sel.first().cloned() {
@@ -114,7 +114,7 @@ pub(super) fn drag_out(app: &mut App, ctx: &egui::Context, names: Vec<String>) {
         app.pv.toast = Some(("拖出失败：临时目录不可写".into(), Instant::now(), true));
         return;
     }
-    let pw = (!app.pw.password.trim().is_empty()).then(|| app.pw.password.clone());
+    let pw = (!app.pw.password.is_empty()).then(|| app.pw.password.clone());
     let prog = crate::engine::Progress::new();
     let conflicts = crate::engine::conflicts::Conflicts::with_policy(
         crate::engine::conflicts::ConflictAct::Overwrite,
@@ -152,6 +152,7 @@ pub(super) fn drag_out(app: &mut App, ctx: &egui::Context, names: Vec<String>) {
 
 /// 把选中项标成待删除。目录按前缀整棵删，和重写时的口径一致。
 pub(super) fn stage_selected_delete(app: &mut App) {
+    if !app.pv.editable { return; }
     let names = app.pv.ordered_sel();
     if names.is_empty() {
         app.pv.toast = Some(("先选中要删除的文件".into(), Instant::now(), true));
@@ -284,6 +285,37 @@ pub(super) fn rename_dialog(app: &mut App, ctx: &egui::Context, p: &Pal) {
     }
 }
 
+/// 在同一目录创建备份，复制成功后再替换旧备份。
+fn backup_archive(path: &std::path::Path) -> anyhow::Result<()> {
+    use crate::engine::{fsutil::TempFile, space};
+    let mut bak = path.as_os_str().to_os_string();
+    bak.push(".bak");
+    let dest = PathBuf::from(bak);
+    let dir = dest.parent().unwrap_or(std::path::Path::new("."));
+    space::ensure(dir, std::fs::metadata(path)?.len(), "归档备份目录")?;
+    let tmp = TempFile::beside(&dest);
+    std::fs::copy(path, tmp.path())?;
+    tmp.commit(&dest)?;
+    Ok(())
+}
+
+#[test]
+fn backup_failure_leaves_source_and_existing_destination_intact() {
+    let dir = std::env::temp_dir().join(format!("mio-bak-test-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let src = dir.join("test.7z");
+    let bak = dir.join("test.7z.bak");
+    std::fs::write(&src, b"archive").unwrap();
+    std::fs::create_dir(&bak).unwrap();
+    assert!(backup_archive(&src).is_err());
+    assert!(bak.is_dir());
+    assert_eq!(std::fs::read(&src).unwrap(), b"archive");
+    std::fs::remove_dir(&bak).unwrap();
+    backup_archive(&src).unwrap();
+    assert_eq!(std::fs::read(&bak).unwrap(), b"archive");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// 「应用改动」：后台重写归档。成功才清空暂存，失败原文件不动。
 pub(super) fn apply_changes(app: &mut App, ctx: &egui::Context) {
     if app.pv.applying.is_some() {
@@ -318,7 +350,7 @@ pub(super) fn apply_changes(app: &mut App, ctx: &egui::Context) {
         ));
         return;
     }
-    let pw = (!app.pw.password.trim().is_empty()).then(|| app.pw.password.clone());
+    let pw = (!app.pw.password.is_empty()).then(|| app.pw.password.clone());
     let backup = app.ui.prefs.apply_backup;
     let (tx, rx) = std::sync::mpsc::channel();
     let ctx2 = ctx.clone();
@@ -326,9 +358,11 @@ pub(super) fn apply_changes(app: &mut App, ctx: &egui::Context) {
     app.pv.apply_rx = Some(rx);
     std::thread::spawn(move || {
         if backup {
-            let mut bak = path.clone().into_os_string();
-            bak.push(".bak");
-            let _ = std::fs::copy(&path, PathBuf::from(bak));
+            if let Err(e) = backup_archive(&path) {
+                let _ = tx.send(Err(format!("未能创建备份，已停止写回：{e:#}")));
+                ctx2.request_repaint();
+                return;
+            }
         }
         let prog = crate::engine::Progress::new();
         let r = crate::engine::rewrite::apply(&path, &changes, pw.as_deref(), &prog)
@@ -434,7 +468,7 @@ impl App {
             inputs: vec![path],
             out_dir: dest,
             out_name: None,
-            password: (!self.pw.password.trim().is_empty()).then(|| self.pw.password.clone()),
+            password: (!self.pw.password.is_empty()).then(|| self.pw.password.clone()),
             entries: Some(names),
         };
         self.begin_job(opts, crate::engine::Mode::Extract);
@@ -447,6 +481,7 @@ impl App {
             return;
         };
         let pw = self.pw.password.clone();
+        if matches!(preview::kind_of(&name,false),Kind::Archive){tabs::nested(self,path,name,ctx);return}
         let dest = std::env::temp_dir().join("MioCompression").join("preview");
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx2 = ctx.clone();
@@ -464,7 +499,7 @@ impl App {
                 &path,
                 &dest,
                 std::slice::from_ref(&name),
-                (!pw.trim().is_empty()).then_some(pw.as_str()),
+                (!pw.is_empty()).then_some(pw.as_str()),
                 &prog,
                 &conflicts,
             );

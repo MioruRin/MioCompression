@@ -111,7 +111,7 @@ if ($LASTEXITCODE -ne 0) { throw "解压失败，退出码 $LASTEXITCODE" }
 | `preset_<format>` | 空 | 每种输出格式独立保存参数。请在高级设置中生成。 |
 | `same_dir` / `out_dir` | `1` / 空 | 优先使用源目录，关闭时使用自定义输出位置。 |
 | `save_pw` / `apply_backup` | `0` / `1` | 默认记住解压密码、写回归档前备份。 |
-| `pv_side` / `pv_panel` | `1` / `1` | 目录树和内容栏偏好。窄窗口下可能交替显示。 |
+| `pv_side` / `pv_panel_manual` | `1` / `0` | 目录树和预览栏独立控制。首次升级忽略旧的自动预览标志，之后记住手动选择。 |
 | `pv_view` | `list` | 列表 `list` 或网格 `grid`。 |
 | `main_geom` / `task_geom` / `pv_geom` | 空 | 主窗口、任务窗口和归档窗口的 `x,y,w,h`。 |
 

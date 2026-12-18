@@ -1,6 +1,9 @@
-//! 自绘控件集：导航项、命令按钮、卡片、分段控件、开关、进度条、矢量图标。
+//! 统一控件库：全应用所有可复用控件只在这里定义一次外观与交互内核。
 //!
-//! 全部用 Painter 直接绘制，保证在任意 DPI 下清晰，且不依赖任何图标字体。
+//! 界面层（主窗口 desk/view、归档管理 previewwin、任务窗口 taskwin、弹层）只调用
+//! 这里的按钮、文字动作、页签、开关、复选框、输入框、下拉与图标开关，不再各自
+//! 手写一套绘制。`layout::Sk::button / mbtn` 只是设计坐标到 `paint_button` 的适配；
+//! 新增控件一律加在本文件，规范见 docs/DESIGN.md「控件库」一节。
 
 use egui::{
     Align2, Color32, Context, CornerRadius, FontId, Id, Pos2, Rect, Response, Sense, Stroke,
@@ -216,7 +219,7 @@ pub fn icon(
 pub fn dialog_frame(ctx: &Context, p: &Pal) -> egui::Frame {
     egui::Frame::new()
         .inner_margin(20)
-        .corner_radius(12)
+        .corner_radius(theme::RADIUS)
         .fill(p.card)
         .stroke(Stroke::new(1., p.border))
         .shadow(ctx.style().visuals.window_shadow)
@@ -248,12 +251,21 @@ pub fn dialog(
             ui.spacing_mut().item_spacing = egui::vec2(8., 10.);
             ui.label(
                 egui::RichText::new(title)
-                    .font(theme::semibold(16.))
+                    .font(theme::semibold(18.))
                     .color(p.text),
             );
             ui.visuals_mut().override_text_color = Some(p.text2);
             body(ui);
         })
+}
+
+/// 主操作先传入，固定在对话框右下方。
+pub fn dialog_actions(ui: &mut Ui, actions: impl FnOnce(&mut Ui)) {
+    ui.add_space(theme::GAP_2);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = theme::GAP_2;
+        actions(ui);
+    });
 }
 
 pub fn dialog_option(ui: &mut Ui, p: &Pal, ic: Ic, label: &str, detail: &str) -> Response {
@@ -266,7 +278,7 @@ pub fn dialog_option(ui: &mut Ui, p: &Pal, ic: Ic, label: &str, detail: &str) ->
     );
     let painter = ui.painter();
     let bg = theme::mix(p.card_alt, p.sel, t);
-    painter.rect_filled(r, 7, bg);
+    painter.rect_filled(r, theme::RADIUS, bg);
     let y = r.center().y;
     icon(
         painter,
@@ -303,6 +315,470 @@ pub fn dialog_option(ui: &mut Ui, p: &Pal, ic: Ic, label: &str, detail: &str) ->
     );
     res.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
+// ---------------------------------------------------------------------------
+// 统一控件内核：所有按钮 / 文字动作 / 图标开关只在这里定义一次外观
+// ---------------------------------------------------------------------------
+
+/// 按钮语义：唯一一套填充、描边、文字色规则。
+/// 主窗口（Sk::button / Sk::mbtn）与任务窗口（widgets::button）共用同一内核。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BtnKind {
+    /// 强调色实心：每个操作区最多一颗
+    Primary,
+    /// 浅底 + 描边：弹窗次键、卡片内次要按钮
+    Secondary,
+    /// 无底无框，悬停才浮底色：工具栏、行内动作
+    Ghost,
+    /// 危险确认：错误色实底，只用于确认后不可撤销的弹窗主键
+    Danger,
+}
+
+pub struct ButtonState {
+    pub hover: f32,
+    pub press: bool,
+    pub enabled: bool,
+}
+
+/// 按钮绘制内核。只画视觉，不处理交互与命中区。
+pub fn paint_button(
+    painter: &egui::Painter,
+    r: Rect,
+    p: &Pal,
+    label: &str,
+    ic: Option<Ic>,
+    kind: BtnKind,
+    state: ButtonState,
+) {
+    let ButtonState {
+        hover,
+        press,
+        enabled,
+    } = state;
+    let radius = theme::RADIUS;
+    let (bg, bd, fg) = if !enabled {
+        match kind {
+            BtnKind::Primary => (p.accent_dim, p.accent_dim, theme::alpha(p.text3, 170)),
+            BtnKind::Secondary => (p.card_alt, Color32::TRANSPARENT, theme::alpha(p.text3, 170)),
+            BtnKind::Ghost => (
+                Color32::TRANSPARENT,
+                Color32::TRANSPARENT,
+                theme::alpha(p.text3, 150),
+            ),
+            BtnKind::Danger => (
+                theme::alpha(p.err, 70),
+                theme::alpha(p.err, 70),
+                theme::alpha(p.text3, 170),
+            ),
+        }
+    } else {
+        match kind {
+            BtnKind::Primary => {
+                let fill = if press {
+                    theme::mix(p.accent, Color32::BLACK, 0.10)
+                } else {
+                    theme::mix(p.accent, p.accent_hover, hover)
+                };
+                (fill, fill, p.on_accent)
+            }
+            BtnKind::Secondary => {
+                let fill = theme::mix(p.card_alt, p.hover_strong, hover);
+                (fill, Color32::TRANSPARENT, p.text)
+            }
+            BtnKind::Ghost => {
+                let fill = p
+                    .hover
+                    .gamma_multiply((hover + if press { 0.25 } else { 0.0 }).min(1.0));
+                (
+                    fill,
+                    Color32::TRANSPARENT,
+                    theme::mix(p.text2, p.text, hover),
+                )
+            }
+            BtnKind::Danger => {
+                let fill = if press {
+                    theme::mix(p.err, Color32::BLACK, 0.14)
+                } else {
+                    theme::mix(p.err, Color32::WHITE, hover * 0.14)
+                };
+                (fill, fill, p.on_accent)
+            }
+        }
+    };
+    if bg != Color32::TRANSPARENT {
+        painter.rect_filled(r, radius, bg);
+    }
+    if bd != Color32::TRANSPARENT {
+        painter.rect_stroke(r, radius, Stroke::new(1.0, bd), StrokeKind::Inside);
+    }
+    let font = match kind {
+        BtnKind::Primary | BtnKind::Danger => theme::semibold(13.5),
+        _ => theme::ui(13.),
+    };
+    let galley = painter.layout_no_wrap(label.to_owned(), font, fg);
+    let tw = galley.size().x;
+    let iw = if ic.is_some() { 20.0 } else { 0.0 };
+    let left = r.center().x - (tw + iw) / 2.0;
+    if let Some(i) = ic {
+        let tint = match kind {
+            BtnKind::Primary | BtnKind::Danger => fg,
+            _ if enabled => p.accent,
+            _ => theme::alpha(p.text3, 160),
+        };
+        icon(
+            painter,
+            Pos2::new(left + 7.5, r.center().y),
+            15.0,
+            i,
+            tint,
+            1.8,
+            bg,
+        );
+    }
+    painter.galley(
+        Pos2::new(left + iw, r.center().y - galley.size().y / 2.0),
+        galley,
+        fg,
+    );
+}
+
+/// 图标 + 文字的行内 ghost 动作（工具栏 / 标签行 / 归档工具栏共用）。
+pub fn ghost_action_at(
+    ui: &mut Ui,
+    r: Rect,
+    p: &Pal,
+    ic: Ic,
+    label: &str,
+    danger: bool,
+    enabled: bool,
+) -> Response {
+    let id = ui
+        .id()
+        .with((r.left().to_bits(), r.top().to_bits(), r.width().to_bits()));
+    let resp = ui.interact(
+        r,
+        id,
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let h = motion(
+        ui.ctx(),
+        resp.id.with("hover"),
+        enabled && resp.hovered(),
+        0.12,
+    );
+    let color = if !enabled {
+        theme::alpha(p.text3, 140)
+    } else if danger {
+        theme::mix(p.text2, p.err, h)
+    } else {
+        theme::mix(p.text2, p.accent, h)
+    };
+    let bg = if danger {
+        theme::alpha(p.err, 28)
+    } else {
+        p.hover
+    };
+    ui.painter().rect_filled(r, theme::RADIUS, fade(bg, h));
+    icon(
+        ui.painter(),
+        r.left_center() + Vec2::new(18., 0.),
+        16.,
+        ic,
+        color,
+        1.5,
+        p.bg,
+    );
+    ui.painter().text(
+        r.left_center() + Vec2::new(32., 0.),
+        Align2::LEFT_CENTER,
+        label,
+        theme::ui(13.),
+        color,
+    );
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
+}
+
+/// 二级工具带 / 标签行上的文字切换钮：无底，选中用强调色文字 + 2px 下划线。
+pub fn text_toggle(ui: &mut Ui, p: &Pal, label: &str, on: bool) -> Response {
+    let font = if on {
+        theme::semibold(13.)
+    } else {
+        theme::ui(13.)
+    };
+    let tw = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), p.text)
+        .size()
+        .x;
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(tw + 20., 32.), Sense::click());
+    let h = motion(ui.ctx(), resp.id.with("hover"), resp.hovered(), 0.12);
+    let col = theme::mix(p.text2, p.text, if on { 1. } else { h });
+    if !on {
+        ui.painter().rect_filled(r, theme::RADIUS, fade(p.hover, h));
+    }
+    ui.painter().text(
+        r.center() - Vec2::new(0., if on { 1. } else { 0. }),
+        Align2::CENTER_CENTER,
+        label,
+        font,
+        col,
+    );
+    if on {
+        let mark =
+            Rect::from_center_size(Pos2::new(r.center().x, r.bottom() - 2.), Vec2::new(tw, 2.));
+        ui.painter().rect_filled(mark, theme::RADIUS, p.accent);
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// 窗口内的图标按钮（32 见方）：开启用强调短线，未开启悬停浮灰。
+pub fn icon_button(sk: &mut crate::layout::Sk, r: Rect, ic: Ic, on: bool, tip: &str) -> bool {
+    let id = sk
+        .ui
+        .id()
+        .with(("icon-btn", r.left().to_bits(), r.top().to_bits()));
+    let resp = sk.ui.interact(r, id, Sense::click()).on_hover_text(tip);
+    let hv = anim_bool(sk.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.1);
+    let p = sk.pal;
+    if on {
+        sk.fill(
+            Rect::from_center_size(Pos2::new(r.center().x, r.bottom() - 2.), Vec2::new(14., 2.)),
+            0.,
+            p.accent,
+        );
+    } else if hv > 0.001 {
+        sk.fill(
+            r,
+            theme::RADIUS as f32,
+            theme::alpha(p.text, (15.0 * hv) as u8),
+        );
+    }
+    let (color, bg) = if on {
+        (p.accent, p.bg)
+    } else {
+        (p.text3, p.bg)
+    };
+    icon(&sk.painter(), r.center(), 15.0, ic, color, 1.8, bg);
+    if resp.hovered() {
+        sk.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.clicked()
+}
+
+/// 分段控件格子（列表 / 网格视图切换）：只画图标，选中动画由外层滑块承担。
+pub fn seg_cell(sk: &mut crate::layout::Sk, r: Rect, ic: Ic, on: bool, tip: &str) -> bool {
+    let rr = r.shrink(2.0);
+    let id = sk
+        .ui
+        .id()
+        .with(("seg", r.left().to_bits(), r.top().to_bits()));
+    let resp = sk.ui.interact(rr, id, Sense::click()).on_hover_text(tip);
+    let hv = motion(sk.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+    let selected = motion(sk.ui.ctx(), resp.id.with("selected"), on, 0.16);
+    sk.fill(
+        rr,
+        theme::RADIUS as f32,
+        theme::alpha(sk.pal.text, (12. * hv * (1. - selected)) as u8),
+    );
+    sk.icon(
+        rr.center().x,
+        rr.center().y,
+        13.0,
+        ic,
+        theme::mix(sk.pal.text3, sk.pal.text, selected.max(hv)),
+        1.7,
+        sk.pal.card_alt,
+    );
+    if resp.hovered() {
+        sk.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.clicked()
+}
+
+/// 侧栏导航项：图标 + 文字，选中用卡片底 + 左侧强调竖条。
+pub fn nav_item(ui: &mut Ui, p: &Pal, label: &str, ic: Ic, on: bool, opacity: f32) -> bool {
+    let (r, res) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.), Sense::click());
+    let hover = motion(ui.ctx(), res.id.with("hover"), res.hovered(), 0.12);
+    let selected = motion(ui.ctx(), res.id.with("selected"), on, 0.16);
+    ui.painter()
+        .rect_filled(r, theme::RADIUS, fade(p.hover, hover * (1. - selected)));
+    ui.painter()
+        .rect_filled(r, theme::RADIUS, fade(p.card, selected));
+    ui.painter().rect_filled(
+        Rect::from_center_size(
+            Pos2::new(r.left() + 2., r.center().y),
+            Vec2::new(3., 18. * selected),
+        ),
+        theme::RADIUS,
+        fade(p.accent, selected),
+    );
+    let c = theme::mix(p.text2, p.accent, selected);
+    icon(
+        ui.painter(),
+        Pos2::new(r.left() + 22., r.center().y),
+        18.,
+        ic,
+        c,
+        1.6,
+        p.bg,
+    );
+    if opacity > 0. {
+        ui.painter().with_clip_rect(r).text(
+            Pos2::new(r.left() + 44., r.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            theme::semibold(14.),
+            fade(theme::mix(p.text2, p.text, selected), opacity),
+        );
+    }
+    res.on_hover_text(label)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
+/// 整行开关：标签左对齐、开关右对齐并贴齐输入框右缘。返回是否被点击。
+pub fn switch_row(ui: &mut Ui, p: &Pal, value: &mut bool, label: &str) -> bool {
+    let (r, res) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.), Sense::click());
+    let changed = res.clicked();
+    if changed {
+        *value = !*value;
+    }
+    let t = motion(ui.ctx(), res.id, *value, 0.16);
+    let hover = motion(ui.ctx(), res.id.with("hover"), res.hovered(), 0.12);
+    paint_switch(ui.painter(), r.right_center() - Vec2::new(14., 0.), p, t);
+    ui.painter().text(
+        r.left_center(),
+        Align2::LEFT_CENTER,
+        label,
+        theme::ui(13.),
+        theme::mix(p.text2, p.text, hover),
+    );
+    res.on_hover_cursor(egui::CursorIcon::PointingHand);
+    changed
+}
+
+/// 行内文字链接（表单里的「从密码库选择」「填入匹配密码」）：和 field_label 同字号，
+/// 只用强调色区分可点，悬停加深并浮出下划线。
+pub fn inline_link(ui: &mut Ui, p: &Pal, label: &str) -> Response {
+    let font = theme::ui(13.);
+    let w = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), p.accent)
+        .size()
+        .x;
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(w + 4., 24.), Sense::click());
+    let h = anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+    let x = r.left() + 2.;
+    let cy = r.center().y;
+    let painter = ui.painter();
+    painter.text(
+        Pos2::new(x, cy),
+        Align2::LEFT_CENTER,
+        label,
+        font,
+        theme::mix(p.accent, p.accent_hover, h),
+    );
+    if h > 0.01 {
+        painter.line_segment(
+            [Pos2::new(x, cy + 9.5), Pos2::new(x + w * h, cy + 9.5)],
+            egui::Stroke::new(1., fade(p.accent, h)),
+        );
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// 表单字段标签：全应用统一 13 号、次要色。
+pub fn field_label(ui: &mut Ui, p: &Pal, label: &str) {
+    ui.label(egui::RichText::new(label).size(13.).color(p.text2));
+}
+
+/// 参数选择与明暗模式共用的选中、悬停和键盘焦点样式。
+pub fn segment_surface(ui: &Ui, p: &Pal, resp: &Response, on: bool, h: f32) {
+    let cell = resp.rect;
+    let tile = cell.shrink(3.);
+    if on {
+        ui.painter().rect_filled(tile, 0, if p.dark { p.sel } else { p.card });
+        ui.painter().hline(tile.x_range(), tile.bottom() - 1., Stroke::new(2., p.accent));
+    } else if h > 0. {
+        ui.painter().rect_filled(tile, 0, theme::mix(p.card_alt, p.hover_strong, h));
+    }
+    if resp.has_focus() {
+        ui.painter().rect_stroke(tile, 0, Stroke::new(1., p.accent), StrokeKind::Inside);
+    }
+}
+
+pub fn segmented_ex(
+    ui: &mut Ui,
+    p: &Pal,
+    key: &str,
+    options: &[&str],
+    selected: usize,
+    cell_w: Option<f32>,
+) -> Option<usize> {
+    if options.is_empty() {
+        return None;
+    }
+    let avail = ui.available_width().max(0.);
+    let w = cell_w.map_or(avail, |c| (c * options.len() as f32).min(avail));
+    let (inner, _) = ui.allocate_exact_size(Vec2::new(w, 34.), Sense::hover());
+    let preference = matches!(key, "level" | "tool-format");
+    if preference {
+        ui.painter().rect_filled(inner, theme::RADIUS, p.card_alt);
+    }
+    let cell_w = inner.width() / options.len() as f32;
+    let mut out = None;
+    for (i, label) in options.iter().enumerate() {
+        let cell = Rect::from_min_size(
+            Pos2::new(inner.left() + i as f32 * cell_w, inner.top()),
+            Vec2::new(cell_w, inner.height()),
+        );
+        let id = ui.id().with((key, i));
+        let resp = ui.interact(cell, id, Sense::click());
+        let on = i == selected;
+        let h = motion(ui.ctx(), resp.id.with("h"), resp.hovered() && !on, 0.12);
+        if preference {
+            segment_surface(ui, p, &resp, on, h);
+        } else if key == "assoc-tab" {
+            let pos = Pos2::new(cell.left(), cell.center().y);
+            let font = if on { theme::semibold(12.5) } else { theme::ui(12.5) };
+            let color = if on { p.accent } else { theme::mix(p.text3, p.text, h) };
+            let text = ui.painter().text(pos, Align2::LEFT_CENTER, *label, font, color);
+            if on || resp.has_focus() {
+                ui.painter().hline(text.x_range(), cell.bottom()-2., Stroke::new(if on { 2. } else { 1. }, color));
+            }
+        } else if on || resp.has_focus() {
+            let mark = Rect::from_center_size(
+                Pos2::new(cell.center().x, cell.bottom() - 2.),
+                Vec2::new(cell.width().min(40.), if on { 2. } else { 1. }),
+            );
+            ui.painter()
+                .rect_filled(mark, 0, if on { p.accent } else { p.text2 });
+        }
+        let (font, col) = if on {
+            (theme::semibold(13.), p.text)
+        } else {
+            (theme::ui(13.), theme::mix(p.text2, p.text, h))
+        };
+        if key != "assoc-tab" {
+            ui.painter().text(cell.center(), Align2::CENTER_CENTER, *label, font, col);
+        }
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if resp.clicked() && !on {
+            out = Some(i);
+        }
+    }
+    out
+}
+
 pub fn button(
     ui: &mut Ui,
     p: &Pal,
@@ -312,95 +788,74 @@ pub fn button(
     enabled: bool,
     height: f32,
 ) -> Response {
-    let font = theme::ui(14.0);
+    let kind = if primary {
+        BtnKind::Primary
+    } else {
+        BtnKind::Ghost
+    };
+    button_ex(ui, p, label, ic, kind, enabled, height)
+}
+
+/// 指定语义的按钮入口：需要描边次键（Secondary）或危险确认（Danger）时用它。
+pub fn button_ex(
+    ui: &mut Ui,
+    p: &Pal,
+    label: &str,
+    ic: Option<Ic>,
+    kind: BtnKind,
+    enabled: bool,
+    height: f32,
+) -> Response {
+    let primary = kind == BtnKind::Primary;
+    let font = match kind {
+        BtnKind::Primary | BtnKind::Danger => theme::semibold(13.5),
+        _ => theme::ui(13.),
+    };
     let galley_w = ui
-        .fonts(|f| f.layout_no_wrap(label.to_owned(), font.clone(), Color32::WHITE))
+        .fonts(|f| f.layout_no_wrap(label.to_owned(), font, Color32::WHITE))
         .size()
         .x;
-    let icon_w = if ic.is_some() { 30.0 } else { 0.0 };
-    let w = (galley_w + icon_w + 28.0).max(if primary { 116.0 } else { 76.0 });
-    let (slot, resp) = ui.allocate_exact_size(Vec2::new(w, height), Sense::click());
+    let icon_w = if ic.is_some() { 20.0 } else { 0.0 };
+    let min_w = if primary {
+        112.0
+    } else if kind == BtnKind::Secondary {
+        84.0
+    } else {
+        72.0
+    };
+    let w = (galley_w + icon_w + 36.0).max(min_w);
+    let (slot, resp) = ui.allocate_exact_size(
+        Vec2::new(w, height),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
     let resp = if enabled {
         resp
     } else {
         resp.on_hover_text("当前不可用")
     };
-
-    let t = anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() && enabled, 0.14);
-    // 按下时整体下沉 1px 并压暗：比只换颜色更像「真的按到了」
-    let press = if resp.is_pointer_button_down_on() && enabled {
-        1.0
-    } else {
-        0.0
-    };
-    let rect = slot.translate(Vec2::new(0.0, press));
-    let radius = CornerRadius::same(theme::RADIUS);
-    let painter = ui.painter().clone();
-
-    let (fill, stroke, fg) = if !enabled {
-        (
-            if primary { p.accent_dim } else { p.card_alt },
-            Stroke::new(1.0, p.border),
-            p.text3,
-        )
-    } else if primary {
-        (
-            theme::mix(p.accent, p.accent_hover, t),
-            Stroke::new(0.0, p.accent),
-            p.on_accent,
-        )
-    } else {
-        (
-            theme::mix(p.card_alt, p.hover_strong, t),
-            Stroke::new(1.0, theme::mix(p.border, p.accent, t * 0.55)),
-            p.text,
-        )
-    };
-
-    painter.rect_filled(rect, radius, fill);
-    if stroke.width > 0.0 {
-        painter.rect_stroke(rect, radius, stroke, StrokeKind::Inside);
-    }
-    if press > 0.0 {
-        painter.rect_filled(rect, radius, Color32::from_black_alpha(18));
-    }
-
-    let total = galley_w + icon_w;
-    let mut x = rect.center().x - total / 2.0;
-    if let Some(i) = ic {
-        if primary {
-            // 主按钮整体已是强调色块，图标用前景色融入即可
-            icon(
-                &painter,
-                Pos2::new(x + 9.5, rect.center().y),
-                19.0,
-                i,
-                fg,
-                2.0,
-                fill,
-            );
-        } else {
-            icon(
-                &painter,
-                Pos2::new(x + 9.5, rect.center().y),
-                18.5,
-                i,
-                if enabled { p.accent } else { p.text3 },
-                2.05,
-                fill,
-            );
-        }
-        x += icon_w;
-    }
-    painter.text(
-        Pos2::new(x, rect.center().y),
-        Align2::LEFT_CENTER,
+    let t = anim_bool(ui.ctx(), resp.id.with("h"), (resp.hovered() || resp.has_focus()) && enabled, 0.14);
+    let press = enabled && resp.is_pointer_button_down_on();
+    paint_button(
+        ui.painter(),
+        slot,
+        p,
         label,
-        font,
-        fg,
+        ic,
+        kind,
+        ButtonState {
+            hover: t,
+            press,
+            enabled,
+        },
     );
-
     if enabled {
+        if resp.has_focus() {
+            ui.painter().hline(slot.x_range(), slot.bottom() - 1., Stroke::new(1., p.accent));
+        }
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
         resp
@@ -488,18 +943,11 @@ pub fn chip_button(ui: &mut Ui, p: &Pal, text: &str, color: Color32, on: bool) -
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(tw + 20.0, 22.0), Sense::click());
     let h = anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     let painter = ui.painter().clone();
-    let bg = if on {
-        theme::alpha(color, 0x2E)
-    } else {
-        fade(theme::alpha(p.text3, 0x1E), h)
-    };
-    painter.rect_filled(rect, CornerRadius::same(theme::RADIUS), bg);
-    if on {
-        painter.rect_stroke(
-            rect,
-            CornerRadius::same(theme::RADIUS),
-            Stroke::new(1.0, theme::alpha(color, 0x66)),
-            StrokeKind::Inside,
+    if on || resp.has_focus() {
+        painter.hline(
+            rect.shrink(8.).x_range(),
+            rect.bottom() - 1.,
+            Stroke::new(2., color),
         );
     }
     painter.text(
@@ -520,7 +968,7 @@ pub fn chip_button(ui: &mut Ui, p: &Pal, text: &str, color: Color32, on: bool) -
 // 右键菜单
 // ---------------------------------------------------------------------------
 
-const MENU_ROW: f32 = 36.0;
+pub(crate) const MENU_ROW: f32 = 34.0;
 
 /// Shared easing for feedback that must not affect layout.
 pub fn motion(ctx: &Context, id: Id, active: bool, duration: f32) -> f32 {
@@ -530,70 +978,244 @@ pub fn motion(ctx: &Context, id: Id, active: bool, duration: f32) -> f32 {
 
 pub fn toolbar_action(ui: &mut Ui, p: &Pal, ic: Ic, label: &str, compact: bool) -> Response {
     let font = theme::ui(13.);
-    let width = if compact {
-        32.
+    let (rect, slot) = if compact {
+        ui.allocate_exact_size(Vec2::new(32., 32.), Sense::click())
     } else {
-        42. + ui
+        let tw = ui
             .painter()
             .layout_no_wrap(label.to_owned(), font.clone(), p.text)
             .size()
-            .x
+            .x;
+        ui.allocate_exact_size(Vec2::new((44. + tw).max(44.), 32.), Sense::click())
     };
-    let (rect, res) = ui.allocate_exact_size(egui::vec2(width, 32.), Sense::click());
-    res.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
-    let hover = motion(
-        ui.ctx(),
-        res.id.with("hover"),
-        res.hovered() || res.has_focus(),
-        0.12,
-    );
-    let press = motion(
-        ui.ctx(),
-        res.id.with("press"),
-        res.is_pointer_button_down_on(),
-        0.07,
-    );
-    let danger = matches!(ic, Ic::Trash);
-    let color = theme::mix(p.text2, if danger { p.err } else { p.accent }, hover);
-    let bg = if danger {
-        theme::alpha(p.err, 28)
-    } else {
-        p.hover
-    };
-    let r = rect.translate(egui::vec2(0., press));
-    ui.painter().rect_filled(r, 6, fade(bg, hover));
-    let center = if compact {
-        r.center()
-    } else {
-        r.left_center() + egui::vec2(18., 0.)
-    };
-    icon(ui.painter(), center, 16., ic, color, 1.5, p.bg);
-    if !compact {
-        ui.painter().text(
-            r.left_center() + egui::vec2(32., 0.),
-            Align2::LEFT_CENTER,
-            label,
-            font,
-            color,
-        );
-    }
-    let res = res.on_hover_cursor(egui::CursorIcon::PointingHand);
     if compact {
-        res.on_hover_text(label)
+        let danger = matches!(ic, Ic::Trash);
+        let hover = motion(ui.ctx(), slot.id.with("hover"), slot.hovered(), 0.12);
+        let color = theme::mix(p.text2, if danger { p.err } else { p.accent }, hover);
+        let bg = if danger {
+            theme::alpha(p.err, 28)
+        } else {
+            p.hover
+        };
+        ui.painter()
+            .rect_filled(rect, theme::RADIUS, fade(bg, hover));
+        icon(ui.painter(), rect.center(), 16., ic, color, 1.5, p.bg);
+        return slot
+            .on_hover_text(label)
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+    let res = ghost_action_at(ui, rect, p, ic, label, matches!(ic, Ic::Trash), true);
+    res.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    res
+}
+
+/// 文字级轻量动作：平时无底无框，悬停才浮出底色并换色。
+/// `danger` 用错误色提示不可逆（清空、移除），其余用正文色。
+pub fn quiet_action(ui: &mut Ui, p: &Pal, label: &str, danger: bool) -> Response {
+    let font = theme::ui(13.);
+    let w = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), p.text)
+        .size()
+        .x
+        + 16.;
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 26.), Sense::click());
+    let h = motion(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+    ui.painter().rect_filled(r, theme::RADIUS, fade(p.hover, h));
+    ui.painter().text(
+        r.center(),
+        Align2::CENTER_CENTER,
+        label,
+        font,
+        if danger {
+            theme::mix(p.text3, p.err, h)
+        } else {
+            theme::mix(p.text3, p.text, h)
+        },
+    );
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// 列表行尾的文字入口（重新载入 / 载入重试）：比状态文字亮一档，
+/// 悬停染主题色，让「可点」和「只读状态」一眼分得开。
+pub fn link_action(ui: &mut Ui, p: &Pal, label: &str, enabled: bool) -> Response {
+    let font = theme::ui(13.);
+    let w = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), p.text)
+        .size()
+        .x
+        + 18.;
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 28.), Sense::click());
+    let h = motion(ui.ctx(), resp.id.with("h"), enabled && resp.hovered(), 0.12);
+    let tint = p.accent;
+    ui.painter()
+        .rect_filled(r, theme::RADIUS, fade(theme::alpha(tint, 26), h));
+    ui.painter().text(
+        r.center(),
+        Align2::CENTER_CENTER,
+        label,
+        font,
+        if enabled {
+            theme::mix(p.text2, p.accent, h)
+        } else {
+            fade(p.text3, 120.0 / 255.0)
+        },
+    );
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
-        res
+        resp
     }
 }
-pub fn file_row_hover(ui: &Ui, p: &Pal, height: f32) -> f32 {
-    let r = Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), height));
+
+pub fn file_kind(name: &str, folder: bool) -> String {
+    if folder {
+        return "文件夹".into();
+    }
+    let ext = crate::preview::ext_of(name);
+    if ext.is_empty() {
+        "文件".into()
+    } else {
+        ext.to_uppercase()
+    }
+}
+
+pub fn file_icon(name: &str, folder: bool) -> Ic {
+    use crate::preview::Kind;
+    match crate::preview::kind_of(name, folder) {
+        Kind::Folder => Ic::Folder,
+        Kind::Image => Ic::Image,
+        Kind::Text => Ic::Doc,
+        Kind::Video => Ic::Video,
+        Kind::Audio => Ic::Music,
+        Kind::Archive => Ic::Zip,
+        Kind::File => Ic::File,
+    }
+}
+
+// ---- 文件表：与归档管理列表（previewwin::table）同一款式 ----------------------
+/// 行高与表头高，和归档管理列表保持一致。
+pub const FILE_ROW_H: f32 = 39.0;
+pub const FILE_HEAD_H: f32 = 32.0;
+const FILE_KIND_W: f32 = 54.0;
+const FILE_SIZE_W: f32 = 76.0;
+/// 文件行默认列位：名称（含图标与动作区）。供表头与行共用，保证列线对齐。
+pub fn file_cols(right: f32, actions_w: f32) -> (f32, f32) {
+    let size_r = right - actions_w - 6.;
+    (size_r - FILE_SIZE_W - 14. - FILE_KIND_W, size_r)
+}
+
+/// 文件表表头：名称 / 类型 / 大小。底色、字号与列位都和归档管理表头一致。
+pub fn file_head(ui: &mut Ui, p: &Pal, actions_w: f32) {
+    let w = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, FILE_HEAD_H), Sense::hover());
+    paint_file_head(ui, p, rect, actions_w);
+}
+
+pub fn paint_file_head(ui: &Ui, p: &Pal, rect: Rect, actions_w: f32) {
+    let (kind_x, size_r) = file_cols(rect.right(), actions_w);
+    let painter = ui.painter();
+    painter.rect_filled(rect, theme::RADIUS, theme::mix(p.surface, p.bg, 0.3));
+    let cy = rect.center().y;
+    let font = theme::ui(11.5);
+    painter.text(
+        Pos2::new(rect.left() + 40., cy),
+        Align2::LEFT_CENTER,
+        "名称",
+        font.clone(),
+        p.text3,
+    );
+    painter.text(
+        Pos2::new(kind_x, cy),
+        Align2::LEFT_CENTER,
+        "类型",
+        font.clone(),
+        p.text3,
+    );
+    painter.text(
+        Pos2::new(size_r, cy),
+        Align2::RIGHT_CENTER,
+        "大小",
+        font,
+        p.text3,
+    );
+}
+
+/// 文件行底：悬停浅底 + 底部内缩 16 的发丝线（同归档管理列表），返回悬停进度。
+pub fn file_row_bg(ui: &Ui, p: &Pal, rect: Rect) -> f32 {
     let t = motion(
         ui.ctx(),
-        ui.next_auto_id().with("row"),
-        ui.rect_contains_pointer(r),
-        0.12,
+        ui.next_auto_id().with("frow"),
+        ui.rect_contains_pointer(rect),
+        0.1,
     );
-    ui.painter().rect_filled(r, 6, fade(p.hover, t * 0.65));
+    let painter = ui.painter();
+    if t > 0.001 {
+        painter.rect_filled(rect, theme::RADIUS, theme::alpha(p.text, (14.0 * t) as u8));
+    }
+    painter.rect_filled(
+        Rect::from_min_size(
+            rect.left_bottom() + egui::vec2(16., -1.),
+            egui::vec2(rect.width() - 32., 1.),
+        ),
+        theme::RADIUS,
+        theme::mix(p.bg, p.divider, 0.32),
+    );
     t
+}
+
+pub struct FileEntry<'a> {
+    pub icon: Ic,
+    pub name: &'a str,
+    pub kind: &'a str,
+    pub size: &'a str,
+}
+
+/// 与表头使用同一列宽，调用方只指定行尾操作区。
+pub fn file_cells(ui: &Ui, p: &Pal, rect: Rect, actions: f32, entry: FileEntry<'_>) {
+    let (kind_x, size_r) = file_cols(rect.right(), actions);
+    let FileEntry {
+        icon: ic,
+        name,
+        kind,
+        size,
+    } = entry;
+    let painter = ui.painter();
+    let cy = rect.center().y;
+    icon(
+        painter,
+        Pos2::new(rect.left() + 20., cy),
+        15.,
+        ic,
+        p.text3,
+        1.7,
+        p.bg,
+    );
+    let name_w = (kind_x - 12. - (rect.left() + 40.)).max(40.);
+    let nf = theme::ui(13.);
+    let shown = ellipsize(ui, name, &nf, name_w);
+    painter.text(
+        Pos2::new(rect.left() + 40., cy),
+        Align2::LEFT_CENTER,
+        shown,
+        nf,
+        p.text,
+    );
+    if !kind.is_empty() {
+        let kf = theme::ui(11.5);
+        let ks = ellipsize(ui, kind, &kf, FILE_KIND_W);
+        painter.text(Pos2::new(kind_x, cy), Align2::LEFT_CENTER, ks, kf, p.text2);
+    }
+    if !size.is_empty() {
+        painter.text(
+            Pos2::new(size_r, cy),
+            Align2::RIGHT_CENTER,
+            size,
+            theme::mono(11.5),
+            p.text2,
+        );
+    }
 }
 
 pub fn file_action(
@@ -619,7 +1241,7 @@ pub fn file_action(
     let color = theme::mix(idle, if remove { p.err } else { p.accent }, t);
     let bg = theme::alpha(if remove { p.err } else { p.accent }, 28);
     let r = r.translate(egui::vec2(0., down));
-    ui.painter().rect_filled(r, 6, fade(bg, t));
+    ui.painter().rect_filled(r, theme::RADIUS, fade(bg, t));
     if let Some(ic) = ic {
         icon(ui.painter(), r.center(), 16., ic, color, 1.5, p.surface);
     } else {
@@ -640,57 +1262,70 @@ fn paint_menu_row(
 ) {
     let (label, ic, hint) = item;
     let row = res.rect.shrink2(egui::vec2(0., 1.));
-    let hot = res.enabled() && (res.hovered() || res.has_focus());
+    let enabled = res.enabled();
+    let hot = enabled && (res.hovered() || res.has_focus());
     let t = motion(ui.ctx(), res.id.with("highlight"), hot, 0.12);
     let painter = ui.painter();
-    if selected {
-        painter.rect_filled(row, 5, p.sel);
-    }
-    painter.rect_filled(row, 5, p.hover.gamma_multiply(t));
     let y = row.center().y;
+    if selected {
+        painter.rect_filled(row, theme::RADIUS, theme::mix(p.card, p.sel, 0.68));
+    } else if t > 0.001 {
+        painter.rect_filled(row, theme::RADIUS, fade(p.hover, t * 0.7));
+    }
+    let fg = if !enabled {
+        theme::alpha(p.text3, 130)
+    } else if selected {
+        p.text
+    } else {
+        theme::mix(p.text2, p.text, t)
+    };
+    // 有图标的行留出图标槽；没有图标的取值列表文字直接贴左，不再空一列。
+    let text_x = if ic.is_some() {
+        row.left() + 36.
+    } else {
+        row.left() + 7.
+    };
     if let Some(ic) = ic {
         icon(
             painter,
             Pos2::new(row.left() + 18., y),
             16.,
             ic,
-            if selected {
+            if !enabled {
+                theme::alpha(p.text3, 120)
+            } else if selected {
                 p.accent
             } else {
                 theme::mix(p.text3, p.accent, t)
             },
             1.5,
-            p.surface,
+            p.card,
         );
     }
     let small = theme::ui(11.);
-    let reserve = if hint.is_empty() {
+    let reserve = if hint.is_empty() && selected && row.width() >= 100. {
+        icon(painter, Pos2::new(row.right() - 11., y), 14., Ic::Check, p.accent, 1.5, p.sel);
+        18.
+    } else if hint.is_empty() {
         0.
     } else {
         painter
             .text(
-                Pos2::new(row.right() - 10., y),
+                Pos2::new(row.right() - 12., y),
                 Align2::RIGHT_CENTER,
                 hint,
-                small,
-                p.text3,
+                small.clone(),
+                if enabled {
+                    p.text3
+                } else {
+                    theme::alpha(p.text3, 130)
+                },
             )
             .width()
-            + 10.
+            + 12.
     };
-    let font = theme::ui(13.);
-    let text = ellipsize(ui, label, &font, (row.width() - 46. - reserve).max(0.));
-    painter.text(
-        Pos2::new(row.left() + 36., y),
-        Align2::LEFT_CENTER,
-        text,
-        font,
-        if selected {
-            p.accent
-        } else {
-            theme::mix(p.text2, p.text, t)
-        },
-    );
+    let right = row.right() - 6. - reserve;
+    value_text(ui, p, label, Pos2::new(text_x, y), right, fg);
     if hot {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -702,6 +1337,64 @@ pub fn menu_item(ui: &mut Ui, p: &Pal, label: &str, ic: Option<Ic>, selected: bo
     paint_menu_row(ui, p, &res, (label, ic, ""), selected);
     res
 }
+
+/// 菜单 / 弹层里的分组线：两侧内缩 10，上下各留 5，节奏与行高一致。
+pub fn menu_separator(ui: &mut Ui, p: &Pal) {
+    let w = ui.available_width();
+    let (r, _) = ui.allocate_exact_size(Vec2::new(w, 11.), Sense::hover());
+    ui.painter().rect_filled(
+        Rect::from_min_max(
+            Pos2::new(r.left() + 10., r.center().y - 0.5),
+            Pos2::new(r.right() - 10., r.center().y + 0.5),
+        ),
+        CornerRadius::ZERO,
+        p.divider,
+    );
+}
+
+/// 菜单触发钮：次要文字 + 小下箭头，悬停浮浅底。用于「预设」这类带弹层的行内动作。
+pub fn menu_trigger(ui: &mut Ui, p: &Pal, label: &str, enabled: bool, open: bool) -> Response {
+    let font = theme::ui(13.);
+    let tw = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), p.text)
+        .size()
+        .x;
+    let (r, resp) = ui.allocate_exact_size(
+        Vec2::new(tw + 44., 28.),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let h = motion(
+        ui.ctx(),
+        resp.id.with("h"),
+        enabled && (resp.hovered() || resp.has_focus() || open),
+        0.12,
+    );
+    let fg = if !enabled {
+        theme::alpha(p.text3, 140)
+    } else {
+        theme::mix(p.text2, p.text, h)
+    };
+    ui.painter().rect_filled(r, theme::RADIUS, fade(p.hover, h));
+    ui.painter().text(
+        r.left_center() + Vec2::new(10., 0.),
+        Align2::LEFT_CENTER,
+        label,
+        font,
+        fg,
+    );
+    menu_arrow(ui, r, fg, open);
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
+}
+
 /// 通用右键菜单：在屏幕坐标 `at` 处弹出一列选项。
 ///
 /// 返回 `(是否还开着, 被点中的下标)`。调用方自己保存「开着」这件事——
@@ -826,6 +1519,395 @@ pub fn human_time(s: f64) -> String {
     }
 }
 
+#[test]
+fn segmented_options_share_available_width() {
+    let ctx = Context::default();
+    theme::install_fonts(&ctx);
+    for width in [228., 320., 502.] {
+        let frame = |events| {
+            let mut pos = Pos2::ZERO;
+            let mut picked = None;
+            let _ = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(
+                            Rect::from_min_size(ui.next_widget_position(), Vec2::new(width, 40.)),
+                        ));
+                        let ui = &mut child;
+                        pos = ui.next_widget_position();
+                        picked = segmented_ex(
+                            ui,
+                            &theme::pal(false),
+                            "level",
+                            &["快速", "平衡", "极限"],
+                            usize::MAX,
+                            None,
+                        );
+                        assert!(ui.min_rect().width() <= width + 0.5);
+                    });
+                },
+            );
+            (pos, picked)
+        };
+        let origin = frame(vec![]).0;
+        for i in 0..3 {
+            let pos = origin + Vec2::new(width * (i as f32 + 0.5) / 3., 17.);
+            let click = |pressed| egui::Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: Default::default(),
+            };
+            frame(vec![egui::Event::PointerMoved(pos), click(true)]);
+            assert_eq!(frame(vec![click(false)]).1, Some(i));
+        }
+    }
+}
+
+#[test]
+fn dropdown_selects_and_closes_without_moving() {
+    let ctx = Context::default();
+    theme::install_fonts(&ctx);
+    let mut selected = 0;
+    let mut frame = |events| {
+        let mut open = false;
+        let mut origin = Pos2::ZERO;
+        let _ = ctx.run(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    origin = ui.next_widget_position();
+                    let id = ui.make_persistent_id("formats-test").with("popup");
+                    choice(
+                        ui,
+                        &theme::pal(false),
+                        "formats-test",
+                        &mut selected,
+                        &[(0, "ZIP   ·   通用兼容"), (1, "7z   ·   高压缩率")],
+                    );
+                    open = ui.memory(|m| m.is_popup_open(id));
+                });
+            },
+        );
+        (origin, open, selected)
+    };
+    let origin = frame(vec![]).0;
+    let click = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let button = origin + Vec2::new(40., 16.);
+    frame(vec![egui::Event::PointerMoved(button), click(button, true)]);
+    assert!(frame(vec![click(button, false)]).1);
+    frame(vec![]);
+    let option = button + Vec2::new(0., theme::CONTROL_H + 9. + MENU_ROW);
+    frame(vec![egui::Event::PointerMoved(option), click(option, true)]);
+    assert_eq!(frame(vec![click(option, false)]), (origin, false, 1));
+    frame(vec![egui::Event::PointerMoved(button), click(button, true)]);
+    assert!(frame(vec![click(button, false)]).1);
+    let escape = egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    assert_eq!(frame(vec![escape]), (origin, false, 1));
+}
+
+#[test]
+fn numeric_edit_stays_fixed_and_uses_text_cursor() {
+    let ctx = Context::default();
+    let mut n = 0u32;
+    let mut frame = |events, focus| {
+        let mut rect = Rect::NOTHING;
+        let out = ctx.run(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let field = integer_field(ui, &theme::pal(false), &mut n, 0..=100, 64., "不限");
+                    rect = field.rect;
+                    if focus {
+                        field.request_focus();
+                    }
+                });
+            },
+        );
+        (rect, n, out.platform_output.cursor_icon)
+    };
+    let (rect, _, _) = frame(vec![], true);
+    for (input, expected) in [("1", 1), ("0", 10), ("0", 100), ("5", 100)] {
+        let (bounds, value, cursor) = frame(
+            vec![
+                egui::Event::PointerMoved(rect.center()),
+                egui::Event::Text(input.into()),
+            ],
+            false,
+        );
+        assert_eq!(bounds, rect);
+        assert_eq!(value, expected);
+        assert_eq!(cursor, egui::CursorIcon::Text);
+    }
+    ctx.memory_mut(|m| m.stop_text_input());
+    assert_eq!(frame(vec![], false).1, 100);
+}
+
+/// Keep a separate draft while editing so partial numbers never resize the field.
+pub fn integer_field<N: egui::emath::Numeric>(
+    ui: &mut Ui,
+    p: &Pal,
+    value: &mut N,
+    range: std::ops::RangeInclusive<N>,
+    width: f32,
+    zero_hint: &str,
+) -> Response {
+    let id = ui.next_auto_id().with("integer");
+    let focused = ui.memory(|m| m.has_focus(id));
+    let current = value.to_f64() as i64;
+    let mut draft = focused
+        .then(|| ui.data(|d| d.get_temp::<String>(id)))
+        .flatten()
+        .unwrap_or_else(|| {
+            if current == 0 && !zero_hint.is_empty() {
+                String::new()
+            } else {
+                current.to_string()
+            }
+        });
+    let bg = ui.painter().add(egui::Shape::Noop);
+    let resp = ui.add_sized(
+        [width, theme::CONTROL_H],
+        egui::TextEdit::singleline(&mut draft)
+            .frame(false)
+            .id(id)
+            .hint_text(zero_hint)
+            .margin(egui::Margin::symmetric(6, 6))
+            .desired_width(width - 12.)
+            .clip_text(true),
+    );
+    field_surface(ui, p, bg, &resp);
+    let lo = range.start().to_f64() as i64;
+    let hi = range.end().to_f64() as i64;
+    let number = if draft.is_empty() && !zero_hint.is_empty() {
+        Some(0)
+    } else {
+        draft.trim().parse::<i64>().ok()
+    };
+    if let Some(n) = number.filter(|n| (lo..=hi).contains(n)) {
+        if resp.changed() {
+            *value = N::from_f64(n as f64);
+        }
+    } else if resp.has_focus() {
+        ui.painter().rect_stroke(
+            resp.rect,
+            theme::RADIUS,
+            Stroke::new(1., p.err),
+            StrokeKind::Inside,
+        );
+    }
+    if resp.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, draft));
+    } else {
+        ui.data_mut(|d| d.remove::<String>(id));
+    }
+    resp.on_hover_text(format!("整数范围 {lo}–{hi}，无效输入失焦后恢复上次有效值"))
+}
+
+/// TextEdit 的 rect 只包含文字，交互区还包括左右留白和密码显示按钮。
+fn field_surface(ui: &Ui, p: &Pal, bg: egui::layers::ShapeIdx, resp: &Response) {
+    let rect = resp.interact_rect;
+    if !rect.is_positive() {
+        return;
+    }
+    let fill = if resp.hovered() {
+        theme::mix(p.card, p.hover_strong, 0.25)
+    } else {
+        p.card
+    };
+    ui.painter()
+        .set(bg, egui::Shape::rect_filled(rect, theme::RADIUS, fill));
+    ui.painter().hline(rect.x_range(), rect.bottom() - 0.5,
+        Stroke::new(1., if resp.hovered() { p.text3 } else { p.border }));
+    if resp.has_focus() {
+        ui.painter().hline(
+            rect.x_range(),
+            rect.bottom() - 1.,
+            Stroke::new(2., p.accent),
+        );
+    }
+}
+
+pub fn line_edit(ui: &mut Ui, p: &Pal, edit: egui::TextEdit<'_>) -> Response {
+    let bg = ui.painter().add(egui::Shape::Noop);
+    let resp = ui.add(edit.frame(false));
+    field_surface(ui, p, bg, &resp);
+    resp
+}
+
+// 触发框与列表共用首列宽度，格式说明不参与主标签的对齐。
+fn value_text(ui: &Ui, p: &Pal, label: &str, at: Pos2, right: f32, fg: Color32) {
+    let width = (right - at.x).max(0.);
+    let pair = label
+        .split_once('·')
+        .map(|(name, detail)| (name.trim(), detail.trim()));
+    let title = pair.map_or(label, |(name, _)| name);
+    let font = if pair.is_some() {
+        theme::semibold(13.)
+    } else {
+        theme::ui(13.)
+    };
+    let text = ellipsize(ui, title, &font, width);
+    ui.painter().text(at, Align2::LEFT_CENTER, text, font, fg);
+    if let Some((_, detail)) = pair {
+        let font = theme::ui(12.);
+        if width >= 100. {
+            let text = ellipsize(ui, detail, &font, width - 68.);
+            ui.painter().text(
+                at + Vec2::new(68., 0.),
+                Align2::LEFT_CENTER,
+                text,
+                font,
+                p.text3,
+            );
+        }
+    }
+}
+
+fn menu_arrow(ui: &Ui, r: Rect, color: Color32, open: bool) {
+    let c = r.right_center() - Vec2::new(16., 0.);
+    let dy = if open { -2. } else { 2. };
+    ui.painter().add(egui::Shape::line(
+        vec![
+            c + Vec2::new(-4., -dy),
+            c + Vec2::new(0., dy),
+            c + Vec2::new(4., -dy),
+        ],
+        Stroke::new(1.4, color),
+    ));
+}
+
+pub fn show_dropdown(
+    ui: &mut Ui,
+    p: &Pal,
+    key: &str,
+    width: f32,
+    title: &str,
+    height: f32,
+    menu: impl FnOnce(&mut Ui),
+) -> Response {
+    let id = ui.make_persistent_id(key).with("popup");
+    #[cfg(feature = "shot")]
+    if std::env::var("MIO_OPEN").is_ok_and(|v| v.split(',').any(|x| x.trim() == key)) {
+        ui.memory_mut(|m| m.open_popup(id));
+    }
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(width, theme::CONTROL_H), Sense::click());
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, ui.is_enabled(), title)
+    });
+    if resp.clicked() {
+        ui.memory_mut(|m| m.toggle_popup(id));
+    }
+    let open = ui.memory(|m| m.is_popup_open(id));
+    let hot = resp.hovered() || resp.has_focus();
+    let fill = if open {
+        p.sel
+    } else if hot {
+        p.hover_strong
+    } else {
+        p.card_alt
+    };
+    ui.painter().rect_filled(r, theme::RADIUS, fill);
+    value_text(
+        ui,
+        p,
+        title,
+        r.left_center() + Vec2::new(12., 0.),
+        r.right() - 30.,
+        p.text,
+    );
+    menu_arrow(ui, r, p.text2, open);
+    if resp.has_focus() && !open {
+        ui.painter()
+            .hline(r.x_range(), r.bottom() - 1., Stroke::new(1., p.accent));
+    }
+    if open && !ui.is_rect_visible(r) {
+        ui.memory_mut(|m| m.close_popup());
+    } else if open {
+        let screen = ui.ctx().screen_rect();
+        let below = screen.bottom() - r.bottom() - 8.;
+        let above = r.top() - screen.top() - 8.;
+        let up = below < height + 10. && above > below;
+        let side = if up {
+            egui::AboveOrBelow::Above
+        } else {
+            egui::AboveOrBelow::Below
+        };
+        let mut anchor = resp.clone();
+        anchor.rect = r.expand2(Vec2::new(0., 4.));
+        let margin = egui::Frame::popup(ui.style()).total_margin().sum();
+        let inner = (r.width() - margin.x).max(1.);
+        let limit = ((if up { above } else { below }) - margin.y).max(MENU_ROW);
+        egui::popup::popup_above_or_below_widget(
+            ui,
+            id,
+            &anchor,
+            side,
+            egui::PopupCloseBehavior::CloseOnClickOutside,
+            |ui| {
+                ui.set_width(inner);
+                ui.spacing_mut().item_spacing.y = 0.;
+                if key == "archive-extension" {
+                    menu(ui);
+                } else {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, true])
+                        .max_height(height.min(limit))
+                        .show(ui, menu);
+                }
+            },
+        );
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+pub fn choice<V: PartialEq + Copy>(ui: &mut Ui, p: &Pal, key: &str, v: &mut V, all: &[(V, &str)]) {
+    let title = all
+        .iter()
+        .find(|a| a.0 == *v)
+        .map(|a| a.1)
+        .unwrap_or("自定义");
+    let width = ui.available_width().min(204.);
+    let height = all.len().min(8) as f32 * MENU_ROW;
+    show_dropdown(ui, p, key, width, title, height, |ui| {
+        for (value, label) in all {
+            let row = menu_item(ui, p, label, None, *v == *value);
+            if row.clicked() {
+                *v = *value;
+                ui.memory_mut(|m| m.close_popup());
+            }
+        }
+    });
+}
+
+pub fn section_frame(p: &Pal) -> egui::Frame {
+    egui::Frame::new()
+        .fill(p.card)
+        .corner_radius(theme::RADIUS)
+        .inner_margin(egui::Margin::symmetric(18, 14))
+}
+
 pub fn paint_switch(painter: &egui::Painter, center: Pos2, p: &theme::Pal, t: f32) {
     let track = Rect::from_center_size(center, Vec2::new(28., 14.));
     painter.rect_filled(track, theme::RADIUS, theme::mix(p.card_alt, p.accent, t));
@@ -881,7 +1963,7 @@ fn sidebar_reverses_without_jumping() {
 pub fn check(ui: &mut Ui, p: &Pal, value: &mut bool, label: &str) -> Response {
     let w = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), theme::ui(13.), p.text)
+        .layout_no_wrap(label.to_owned(), theme::ui(13.), p.text2)
         .size()
         .x
         + 32.;
@@ -904,28 +1986,36 @@ pub fn check_cell(ui: &mut Ui, p: &Pal, value: &mut bool, label: &str, width: f3
         0.12,
     );
     let painter = ui.painter();
-    painter.rect_filled(r, theme::RADIUS, p.hover.gamma_multiply(h));
     let center = r.left_center() + Vec2::new(11., 0.);
-    let ink = theme::mix(p.text3, p.accent, t.max(h));
+    let square = Rect::from_center_size(center, Vec2::splat(15.));
+    let enabled = ui.is_enabled();
+    let accent = if enabled { p.accent } else { p.text3 };
+    let ink = theme::mix(p.text3, accent, t.max(h));
+    painter.rect_filled(r, theme::RADIUS, p.hover.gamma_multiply(h));
+    painter.rect_filled(square, theme::RADIUS, theme::mix(p.card, accent, t));
     painter.rect_stroke(
-        Rect::from_center_size(center, Vec2::splat(14.)),
+        square,
         theme::RADIUS,
         Stroke::new(1., ink),
         StrokeKind::Inside,
     );
     if t > 0. {
-        painter.rect_filled(
-            Rect::from_center_size(center, Vec2::splat(8. * t)),
-            1,
-            p.accent.gamma_multiply(t),
-        );
+        let tick = [
+            center + Vec2::new(-4., 0.),
+            center + Vec2::new(-1.25, 2.75),
+            center + Vec2::new(4., -3.),
+        ];
+        painter.add(egui::Shape::line(
+            tick.to_vec(),
+            Stroke::new(1.8, p.on_accent.gamma_multiply(t)),
+        ));
     }
-    painter.text(
+    painter.with_clip_rect(r.intersect(ui.clip_rect())).text(
         r.left_center() + Vec2::new(27., 0.),
         Align2::LEFT_CENTER,
         label,
         theme::ui(13.),
-        p.text,
+        if enabled { p.text2 } else { p.text3 },
     );
     if resp.has_focus() {
         painter.rect_stroke(

@@ -13,7 +13,8 @@ dist/
 
 # 视觉回归截图与它的宿主程序：docs/shots/run.py 每次跑都会重写，
 # 归档截图同理（生成口径随设计稿变，入库只会让 diff 一片红）
-docs/shots/
+docs/shots/*
+!docs/shots/matrix.py
 docs/screenshots/
 
 # ---- 本机环境 ----

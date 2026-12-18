@@ -5,7 +5,7 @@ use super::*;
 // ---------------------------------------------------------------------------
 
 pub(super) fn draw_panel(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
-    let Some(name) = app.pv.sel.first().cloned() else {
+    let Some(name) = app.pv.sel.first().filter(|_| app.pv.sel.len() == 1).cloned() else {
         let cy = r.center().y - 20.0;
         sk.icon(
             r.center().x,
@@ -20,7 +20,7 @@ pub(super) fn draw_panel(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
             r.center().x,
             cy + 42.0,
             Align2::CENTER_CENTER,
-            "选择一个文件查看预览",
+            if app.pv.sel.is_empty() { "选择一个文件查看预览" } else { "多选时不显示预览" },
             theme::ui(11.5),
             p.text3,
         );
@@ -37,7 +37,7 @@ pub(super) fn draw_panel(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         return;
     };
 
-    let pad = 14.0;
+    let pad = theme::PAGE_INSET;
     let stage = Rect::from_min_size(
         Pos2::new(r.left() + pad, r.top() + pad),
         Vec2::new(r.width() - pad * 2.0, (r.height() - 214.).clamp(82., 540.)),

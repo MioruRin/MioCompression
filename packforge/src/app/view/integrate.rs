@@ -50,37 +50,50 @@ pub(super) fn integrate(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     let defaults = ui
         .data(|d| d.get_temp::<bool>(egui::Id::new("assoc-tab")))
         .unwrap_or(false);
+    #[cfg(feature = "shot")]
+    let defaults = defaults || std::env::var_os("MIO_ASSOC_TAB").is_some();
     let mut tab = defaults;
-    ui.horizontal_wrapped(|ui| {
-        if desk::tab(ui, p, "文件关联与图标", !tab, 120.) {
-            tab = false;
-        }
-        if desk::tab(ui, p, "默认打开方式", tab, 110.) {
-            tab = true;
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let count = if tab { &def } else { &reg }.iter().filter(|x| **x).count();
-            ui.colored_label(
-                p.text2,
-                if assoc_busy {
-                    "正在应用…".into()
-                } else if loaded {
-                    format!("{count} / {n}")
-                } else {
-                    "读取中…".into()
-                },
-            );
-        });
-    });
+    // 二级导航与页面标题左对齐，计数靠右。
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), 34.),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 12.;
+            if let Some(i) = widgets::segmented_ex(
+                ui,
+                p,
+                "assoc-tab",
+                &["文件关联与图标", "默认打开方式"],
+                tab as usize,
+                Some(116.),
+            ) {
+                tab = i == 1;
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let count = if tab { &def } else { &reg }.iter().filter(|x| **x).count();
+                ui.colored_label(
+                    p.text2,
+                    if assoc_busy {
+                        "正在应用…".into()
+                    } else if loaded {
+                        format!("{count} / {n}")
+                    } else {
+                        "读取中…".into()
+                    },
+                );
+            });
+        },
+    );
     ui.data_mut(|d| d.insert_temp(egui::Id::new("assoc-tab"), tab));
-    ui.add_space(4.);
-    ui.colored_label(
-        p.text2,
-        if tab {
+    ui.add_space(8.);
+    ui.label(
+        egui::RichText::new(if tab {
             "双击所选格式时，用 MioCompression 打开。"
         } else {
             "勾选后立即加入 Windows「打开方式」。取消关联也会移除相应的默认设置。"
-        },
+        })
+        .size(13.5)
+        .color(p.text2),
     );
     ui.add_enabled_ui(loaded && !assoc_busy, |ui| {
         let cols = ((ui.available_width() / 84.) as usize).clamp(1, 6);
@@ -131,67 +144,126 @@ pub(super) fn integrate(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         if !tab {
             widgets::check(ui, p, &mut app.ui.paint_icons, "同时更新图标");
         }
-        ui.add_space(6.);
+        ui.add_space(theme::GAP_2);
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = theme::GAP_2;
             if tab {
-                set_all_default = ui.button("全部设为默认").clicked();
-                clear_all_default = ui.add(egui::Button::new("全部还原").frame(false)).clicked();
-                open_settings = ui.button("Windows 默认应用").clicked();
+                set_all_default = widgets::button_ex(
+                    ui,
+                    p,
+                    "全部设为默认",
+                    None,
+                    widgets::BtnKind::Secondary,
+                    true,
+                    32.,
+                )
+                .clicked();
+                clear_all_default = widgets::quiet_action(ui, p, "全部还原", false).clicked();
+                open_settings = widgets::button_ex(
+                    ui,
+                    p,
+                    "Windows 默认应用",
+                    None,
+                    widgets::BtnKind::Secondary,
+                    true,
+                    32.,
+                )
+                .clicked();
             } else {
-                do_register = ui
-                    .button(if reg.iter().any(|b| *b) {
+                do_register = widgets::button_ex(
+                    ui,
+                    p,
+                    if reg.iter().any(|b| *b) {
                         "修复已选关联"
                     } else {
                         "关联所有格式"
-                    })
-                    .clicked();
-                do_unregister = ui
-                    .add(egui::Button::new("移除全部关联").frame(false))
-                    .clicked();
+                    },
+                    None,
+                    widgets::BtnKind::Secondary,
+                    true,
+                    32.,
+                )
+                .clicked();
+                do_unregister = widgets::quiet_action(ui, p, "移除全部关联", true).clicked();
             }
         });
     });
-    ui.add_space(14.);
+    ui.add_space(theme::GAP_4);
     ui.separator();
+    ui.add_space(theme::GAP_3);
     ui.horizontal_wrapped(|ui| {
-        ui.label(egui::RichText::new("资源管理器右键菜单").size(16.));
+        ui.label(
+            egui::RichText::new("资源管理器右键菜单")
+                .font(theme::semibold(16.))
+                .color(p.text),
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.colored_label(
-                p.text2,
-                if menu_ok {
+            ui.label(
+                egui::RichText::new(if menu_ok {
                     "已安装"
                 } else if menu_ready {
                     "未安装"
                 } else {
                     "组件缺失"
-                },
+                })
+                .size(13.)
+                .color(if menu_ok { p.ok } else { p.text2 }),
             );
-            ui.colored_label(if menu_ok { p.accent } else { p.text3 }, "▪");
+            ui.label(egui::RichText::new("▪").size(13.).color(if menu_ok {
+                p.ok
+            } else {
+                p.text3
+            }));
         });
     });
-    ui.colored_label(
-        p.text2,
-        "在文件或文件夹的右键菜单中添加压缩和解压入口，仅对当前用户生效。",
+    ui.add_space(theme::GAP_1);
+    ui.label(
+        egui::RichText::new("在文件或文件夹的右键菜单中添加压缩和解压入口，仅对当前用户生效。")
+            .size(13.)
+            .color(p.text2),
     );
+    ui.add_space(theme::GAP_3);
     ui.horizontal(|ui| {
-        menu_install = ui
-            .add_enabled(
-                menu_ready,
-                egui::Button::new(if menu_ok {
-                    "修复菜单"
-                } else {
-                    "安装菜单"
-                }),
-            )
-            .clicked();
-        menu_uninstall = ui
-            .add_enabled(menu_ok, egui::Button::new("卸载").frame(false))
-            .clicked();
+        ui.spacing_mut().item_spacing.x = theme::GAP_2;
+        menu_install = widgets::button_ex(
+            ui,
+            p,
+            if menu_ok {
+                "修复菜单"
+            } else {
+                "安装菜单"
+            },
+            None,
+            widgets::BtnKind::Secondary,
+            menu_ready,
+            32.,
+        )
+        .clicked();
+        if menu_ok {
+            menu_uninstall = widgets::quiet_action(ui, p, "卸载", true).clicked();
+        }
     });
+    ui.add_space(theme::GAP_4);
     ui.separator();
-    ui.collapsing("命令行用法", |ui| {
-        ui.label("MioCompression.exe --extract <归档> [-o 目标目录] [-p 密码]");
-        ui.label("MioCompression.exe --list <归档> [-p 密码]");
+    ui.add_space(theme::GAP_2);
+    egui::CollapsingHeader::new(
+        egui::RichText::new("命令行用法")
+            .font(theme::semibold(14.))
+            .color(p.text),
+    )
+    .show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 6.;
+        ui.add_space(4.);
+        for line in [
+            "MioCompression.exe --extract <归档> [-o 目标目录] [-p 密码]",
+            "MioCompression.exe --list <归档> [-p 密码]",
+        ] {
+            ui.label(
+                egui::RichText::new(line)
+                    .font(theme::mono(12.5))
+                    .color(p.text2),
+            );
+        }
     });
     if do_register {
         // 一个都没勾时按全部处理（首次启用 / 图标丢失后的修复），否则只应用勾选

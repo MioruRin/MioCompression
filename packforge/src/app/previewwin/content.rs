@@ -158,12 +158,18 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
     } else {
         sk.icon(up.center().x, cy, 18., Ic::Zip, p.accent, 1.7, p.bg);
     }
-    let switch = Rect::from_center_size(Pos2::new(crumb.right() - 48., cy), Vec2::new(64., 30.));
-    sk.fill(switch, 6., p.card_alt);
+    let switch = Rect::from_center_size(Pos2::new(crumb.right() - 50., cy), Vec2::new(64., 30.));
     let first = Rect::from_min_size(switch.min, Vec2::new(32., 30.));
     let slide = widgets::motion(sk.ui.ctx(), sk.ui.id().with("view-mode"), app.pv.grid, 0.16);
-    sk.fill(first.shrink(2.).translate(Vec2::new(32. * slide, 0.)), 5., p.accent_dim);
-    if seg_cell(sk, first, Ic::List, !app.pv.grid, "pv-vl") {
+    sk.fill(
+        Rect::from_center_size(
+            Pos2::new(first.center().x + 32. * slide, first.bottom() - 2.),
+            Vec2::new(14., 2.),
+        ),
+        0.,
+        p.accent,
+    );
+    if seg_cell(sk, first, Ic::List, !app.pv.grid, "列表视图") {
         app.pv.grid = false;
     }
     if seg_cell(
@@ -171,7 +177,7 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
         first.translate(Vec2::new(32., 0.)),
         Ic::Grid,
         app.pv.grid,
-        "pv-vg",
+        "网格视图",
     ) {
         app.pv.grid = true;
     }
@@ -247,13 +253,7 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
 /// 虚线框：egui 只有实线描边，这里按 9 px 一段自己画。
 /// 搜索结果：整个归档的扁平列表（只列文件，单击选中、双击打开）。
 fn search_results(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
-    let hits: Vec<_> = app
-        .pv
-        .hits
-        .iter()
-        .flatten()
-        .map(|it| it.name.clone())
-        .collect();
+    let count = app.pv.hits.as_ref().map_or(0, Vec::len);
     let head = Rect::from_min_size(r.min, Vec2::new(r.width(), CRUMB_H));
     let q = app.pv.query.clone();
     // 关键词可能很长：给右侧「清除」留 84，文字按剩余宽度收口
@@ -261,7 +261,20 @@ fn search_results(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         head.left() + 16.0,
         head.center().y,
         (head.width() - 16.0 - 84.0).max(60.0),
-        &format!("搜索「{}」· {} 项", q, hits.len()),
+        &format!(
+            "{} · {} 项{}",
+            if q.is_empty() {
+                "筛选结果".into()
+            } else {
+                format!("搜索「{q}」")
+            },
+            count,
+            if count == SEARCH_CAP {
+                "（已达显示上限）"
+            } else {
+                ""
+            }
+        ),
         theme::ui(11.5),
         p.text2,
     );
@@ -271,13 +284,15 @@ fn search_results(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
     );
     if sk.button(cr, "清除", None, Btn::Ghost).clicked() {
         app.pv.query.clear();
+        app.pv.filters = Default::default();
+        app.pv.search_token = Default::default();
         app.pv.search_rx = None;
         app.pv.sel.clear();
         app.pv.hits = None;
         return;
     }
     let list = Rect::from_min_max(Pos2::new(r.left(), r.top() + CRUMB_H), r.max);
-    if hits.is_empty() {
+    if count == 0 {
         sk.text(
             list.center().x,
             list.center().y,
@@ -293,63 +308,79 @@ fn search_results(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         return;
     }
 
-    let s = sk.sub(list);
+    let header = list.with_max_y(list.top() + widgets::FILE_HEAD_H);
+    let list = list.with_min_y(header.bottom());
     let sp = crate::layout::scroll_begin(
-        s.ui,
+        sk.ui,
         list,
-        hits.len() as f32 * ROW_H,
+        count as f32 * ROW_H,
         "pv-hits",
         crate::layout::scroll_bar_x(list),
     );
     let list = sp.content_rect();
+    table::paint_header(sk, p, header, list);
+    // 仅搜索结果允许按列排序，目录列表保持目录优先和分页顺序。
+    let right = list.right();
+    let tall = list.width() >= 550.;
+    let end = right - if tall { 290. } else { 146. };
+    for (column, left, stop, arrow) in [
+        (0, list.left(), end, list.left() + 76.),
+        (2, end, right - 146., end + 58.),
+        (3, right - 146., right - 80., right - 110.),
+        (1, right - 80., right, right - 13.),
+    ] {
+        if stop <= left {
+            continue;
+        }
+        let cell = header.with_min_x(left).with_max_x(stop);
+        let resp = sk
+            .ui
+            .interact(cell, egui::Id::new(("pv-sort", column)), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("按此列排序，再次点击切换方向");
+        let f = &mut app.pv.filters;
+        if f.order == column || resp.hovered() {
+            let descending = if f.order == column {
+                f.reverse
+            } else {
+                matches!(column, 1 | 2)
+            };
+            sk.text(
+                arrow,
+                header.center().y,
+                Align2::CENTER_CENTER,
+                if descending { "↓" } else { "↑" },
+                theme::ui(12.),
+                p.accent,
+            );
+        }
+        if resp.clicked() {
+            f.sort_column(column);
+            start_search(app, &resp.ctx);
+            return;
+        }
+    }
+    let s = sk.sub(list);
     let off = sp.off;
     let first = (off / ROW_H).floor() as usize;
-    let last = (((off + list.height()) / ROW_H).ceil() as usize + 1).min(hits.len());
-    for (i, hit) in hits.iter().enumerate().take(last).skip(first) {
+    let last = (((off + list.height()) / ROW_H).ceil() as usize + 1).min(count);
+    for i in first..last {
         let row = Rect::from_min_size(
             Pos2::new(list.left(), list.top() + i as f32 * ROW_H - off),
             Vec2::new(list.width(), ROW_H),
         );
-        let cy = row.center().y;
-        let name = hit.clone();
+        let Some(file) = app.pv.hits.as_ref().and_then(|v| v.get(i)) else {
+            break;
+        };
+        let name = file.name.clone();
         let resp =
             s.ui.interact(row, egui::Id::new(("pv-hit", i)), Sense::click_and_drag());
-        let on = app.pv.sel.contains(&name);
-        let hv = widgets::anim_bool(
-            s.ui.ctx(),
-            resp.id.with("h"),
-            s.ui.rect_contains_pointer(row),
-            0.1,
-        );
-        if on {
-            s.fill(row, theme::RADIUS as f32, p.accent_dim);
-        } else if hv > 0.001 {
-            s.fill(
-                row,
-                theme::RADIUS as f32,
-                theme::alpha(p.text, (14.0 * hv) as u8),
-            );
-        }
-        s.icon(
-            row.left() + 20.0,
-            cy,
-            15.0,
-            kind_icon(preview::kind_of(&name, false)),
-            if on { p.accent } else { p.text3 },
-            1.7,
-            p.bg,
-        );
-        s.text_clip(
-            row.left() + 40.0,
-            cy,
-            row.width() - 80.0,
-            &name,
-            theme::ui(12.0),
-            if on { p.text } else { p.text2 },
-        );
-        if resp.hovered() {
-            s.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
+        table::paint_entry(app, &s, p, row, &name, Some((file.size, file.mtime)), &resp);
+        resp.clone().on_hover_text(format!(
+            "{name}\n{}   {}",
+            widgets::human_bytes(file.size),
+            preview::fmt_time(file.mtime)
+        ));
         if resp.clicked() {
             app.pv.sel = vec![name.clone()];
             app.pv.menu = None;

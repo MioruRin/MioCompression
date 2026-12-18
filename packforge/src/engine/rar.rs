@@ -41,10 +41,7 @@ pub fn extract(
         prog.set_phase("分卷：自动从首卷开始…");
     }
 
-    // 密码统一去掉首尾空白后再判断，避免用户多敲一个空格导致解密失败
-    let pw: Option<String> = password
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let pw = password.filter(|s| !s.is_empty()).map(str::to_owned);
 
     // 分卷必须在调用 unrar 之前分流：unrar 0.5.8 的跨卷回调在 Windows 上会
     // 拿着无效指针构造宽字符串（未定义行为，直接 abort），不能让它走到读卷。
@@ -87,7 +84,8 @@ pub fn extract(
     *out_dest = top_dir(out_dir, &layout, &target);
 
     // 只抬不降：多包连解时进度条才不会在第二个包开始时倒退
-    prog.set_total_floor(prog.done() + total);
+    super::space::ensure(&target, total, "RAR 解压目录")?;
+    prog.set_total_floor(prog.done().saturating_add(total));
     prog.set_phase("展开 RAR…");
 
     let mut open = opener(&src, pw.as_ref())
@@ -193,7 +191,7 @@ fn probe(p: &Path, pw: Option<&String>) -> Result<(Layout, u64, bool)> {
             items.push((e.filename.to_string_lossy().to_string(), e.is_directory()));
         }
         if !e.is_directory() {
-            total += e.unpacked_size;
+            total = total.saturating_add(e.unpacked_size);
         }
     }
     Ok((layout_of(items), total, more_volumes))

@@ -96,7 +96,7 @@ pub fn apply(
         bail!("分卷归档暂不支持应用改动，请先合并成一卷");
     }
     let det = super::archive::sniff(path)?;
-    let pw = password.map(str::trim).filter(|s| !s.is_empty());
+    let pw = password.filter(|s| !s.is_empty());
     match det.container {
         Container::Zip => apply_zip(path, changes, pw, prog),
         Container::SevenZ => apply_7z(path, changes, pw, prog),
@@ -259,6 +259,7 @@ fn apply_7z(
         .map_err(|e| anyhow!("读取 7z 失败：{e}"))?;
     let mut enc = false;
     let mut keep: Vec<String> = Vec::new();
+    let mut needed = 0u64;
     let mut del = 0usize;
     for (i, f) in arc.files.iter().enumerate() {
         if arc.is_file_encrypted(i) {
@@ -269,7 +270,10 @@ fn apply_7z(
         }
         let name = f.name.replace('\\', "/");
         match plan_name(changes, &name) {
-            Some(_) => keep.push(name),
+            Some(_) => {
+                needed = needed.saturating_add(f.size());
+                keep.push(name);
+            }
             None => del += 1,
         }
     }
@@ -279,6 +283,13 @@ fn apply_7z(
     }
     let out_pw = (enc || hdr).then_some(password).flatten();
 
+    for change in changes {
+        if let Change::Add { src, .. } = change {
+            super::error::check(prog)?;
+            needed = needed.saturating_add(super::fsutil::tree_size(src));
+        }
+    }
+    super::space::ensure(&std::env::temp_dir(), needed, "重建 7z 的临时目录")?;
     let work = WorkDir::new()?;
     let raw = work.path.join("raw");
     let out = work.path.join("out");
@@ -333,7 +344,18 @@ fn apply_7z(
     }
 
     let tmp = TempFile::beside(path);
-    prog.set_phase("重新打包 7z…");
+    // 临时文件已占用空间，此时再查输出卷。新包大小无法从原包准确推算。
+    let dest = path.parent().unwrap_or(Path::new("."));
+    if let Some(free) = super::space::available(dest) {
+        let previous = fs::metadata(path)?.len();
+        if free < previous {
+            anyhow::bail!(
+                "7z 重建输出空间可能不足：{}，可用 {} MiB。请至少预留原压缩包大小（{} MiB），实际大小取决于压缩率。",
+                dest.display(), free >> 20, previous.div_ceil(1 << 20)
+            );
+        }
+    }
+    prog.set_phase("重新打包 7z（最终大小取决于压缩率）…");
     super::archive::create_7z(
         &inputs,
         tmp.path(),

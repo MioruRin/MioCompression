@@ -29,6 +29,9 @@ use super::algo::{compress_block, decompress_block, Algo};
 use super::error::{bail_cancel, check};
 use super::progress::Progress;
 
+mod verify;
+pub use verify::verify;
+
 pub const MAGIC: &[u8; 8] = b"PFARC\0\0\x01";
 const HEADER_LEN: u64 = 32;
 const ENTRY_LEN: usize = 12;
@@ -215,6 +218,10 @@ pub fn peek(path: &Path) -> Result<(CsaInfo, Vec<BlockEntry>)> {
     let orig = u64::from_le_bytes(hdr[16..24].try_into().unwrap());
     let n = u32::from_le_bytes(hdr[24..28].try_into().unwrap());
 
+    if !(65536..=268435456).contains(&bs) || orig.div_ceil(bs as u64)!=n as u64 || flags & !(FLAG_HASH|FLAG_TAR)!=0
+        || HEADER_LEN + u64::from(n)*ENTRY_LEN as u64 > f.metadata()?.len() {
+        bail!("CSA 块大小或索引异常");
+    }
     let mut idx = vec![0u8; n as usize * ENTRY_LEN];
     if !idx.is_empty() {
         f.read_exact(&mut idx)?;
@@ -229,6 +236,17 @@ pub fn peek(path: &Path) -> Result<(CsaInfo, Vec<BlockEntry>)> {
     }
 
     let file_len = f.metadata()?.len();
+    let mut expected = HEADER_LEN + u64::from(n)*ENTRY_LEN as u64;
+    for (i,e) in entries.iter().enumerate() {
+        if e.raw_len as u64 != (orig-i as u64*bs as u64).min(bs as u64)
+            || e.comp_len == 0 || e.comp_len > bs*2 {
+            bail!("CSA 块长度异常");
+        }
+        expected += e.comp_len as u64;
+    }
+    if expected + if flags & FLAG_HASH != 0 {32} else {0} != file_len {
+        bail!("CSA 文件长度与索引不符");
+    }
     let hash = if flags & FLAG_HASH != 0 && file_len >= 32 {
         let mut h = [0u8; 32];
         f.seek(SeekFrom::Start(file_len - 32))?;
@@ -260,6 +278,9 @@ pub fn decompress(
     prog: &Progress,
 ) -> Result<(u64, bool)> {
     let (info, entries) = peek(src)?;
+    if let Some(parent) = dst.parent() {
+        super::space::ensure(parent, info.orig_size, "CSA 展开目录")?;
+    }
 
     let f = File::open(src)?;
     let mm = unsafe { Mmap::map(&f)? };

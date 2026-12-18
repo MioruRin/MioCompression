@@ -26,16 +26,16 @@ use super::Outcome;
 
 type SzResult<T> = std::result::Result<T, sevenz_rust2::Error>;
 
-/// 密码统一去掉首尾空白后再判断，避免用户多敲一个空格导致解密失败
+/// 空白也是密码的一部分。
 fn pw_of(password: Option<&str>) -> Password {
-    match password.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+    match password.filter(|s| !s.is_empty()) {
         Some(s) => Password::new(s),
         None => Password::empty(),
     }
 }
 
 /// 把 sevenz-rust2 的错误归类：密码问题类型化，权限问题带上下文
-fn map_err(e: sevenz_rust2::Error, had_pw: bool) -> anyhow::Error {
+pub(super) fn map_err(e: sevenz_rust2::Error, had_pw: bool) -> anyhow::Error {
     use sevenz_rust2::Error as E;
     match e {
         E::PasswordRequired => anyhow::Error::new(Fail::NeedPassword),
@@ -89,7 +89,7 @@ pub fn extract(
         // 有些打包工具把分隔符写成反斜杠，统一归一
         items.push((f.name.replace('\\', "/"), f.is_directory()));
         if !f.is_directory() {
-            total += f.size();
+            total = total.saturating_add(f.size());
         }
         if arc.is_file_encrypted(i) {
             encrypted = true;
@@ -101,7 +101,8 @@ pub fn extract(
     let layout = layout_of(items);
     let target = target_for(out_dir, &layout, path, conflicts.route);
     *top = top_dir(out_dir, &layout, &target);
-    prog.set_total_floor(prog.done() + total);
+    super::space::ensure(&target, total, "7z 解压目录")?;
+    prog.set_total_floor(prog.done().saturating_add(total));
     prog.set_phase("展开 7z…");
 
     let mut reader = sevenz_rust2::ArchiveReader::from_archive(arc, File::open(path)?, pw);

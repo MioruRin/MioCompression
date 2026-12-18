@@ -29,42 +29,48 @@ use super::{winfx, App, PendingPick};
 mod actions;
 mod content;
 mod drawing;
+mod filters;
 mod grid;
 mod loader;
 mod panel;
 mod panes;
 mod selection;
 mod table;
+mod tabs;
 mod toolbar;
+pub(crate) use tabs::Tabs;
 mod tree;
 
-use actions::{apply_changes, drag_out, menu, rename_dialog, stage_selected_delete, staged_mark, toast};
+use crate::widgets::{icon_button, seg_cell};
+pub(super) use actions::stage_adds;
+use actions::{
+    apply_changes, drag_out, menu, rename_dialog, stage_selected_delete, staged_mark, toast,
+};
 use content::draw_content;
-use drawing::{icon_button, pv_tex, seg_cell, sys_tex, wrap_lines};
+use drawing::{pv_tex, sys_tex, wrap_lines};
 use grid::grid;
 #[cfg(test)]
-use grid::{GRID_PAD, grid_metrics};
+use grid::{grid_metrics, GRID_PAD};
 use loader::{enqueue, pump, start_search};
 use panel::{draw_panel, fit_image, kind_icon};
 use panes::body;
 use selection::handle_row;
 use table::table;
 use toolbar::{actions, footer, titlebar, toolbar};
-use tree::{draw_side, rows_of};
 #[cfg(test)]
 use tree::tree_rows;
-pub(super) use actions::stage_adds;
-
+use tree::{draw_side, rows_of};
 
 const TITLE_H: f32 = 44.0;
-const TOOL_H: f32 = 64.0;
+const TOOL_H: f32 = 52.0;
 const FOOT_H: f32 = 30.0;
 /// 暂存操作条：有改动时出现在状态栏上方
 const ACTION_H: f32 = 44.0;
 const SIDE_W: f32 = 226.0;
 const PANEL_W: f32 = 356.0;
-const CRUMB_H: f32 = 54.0;
-const ROW_H: f32 = 39.0;
+/// 三栏共用同一条栏头：标题落在 24 的中线，48 处一条发丝线，内容从 48 起。
+const CRUMB_H: f32 = 40.0;
+const ROW_H: f32 = widgets::FILE_ROW_H;
 const CELL_W: f32 = 126.0;
 const CELL_GAP: f32 = 10.0;
 /// 搜索最多收这么多条结果、扫这么多页：够用，又不会在巨型归档上跑太久
@@ -150,6 +156,11 @@ pub struct PvWin {
     menu: Option<Pos2>,
     /// 归档内搜索：输入框内容与后台结果
     pub query: String,
+    temp: Option<tempfile::TempDir>,
+    nested_rx: Option<std::sync::mpsc::Receiver<Result<(tempfile::TempDir, PathBuf), String>>>,
+    filters: filters::Filters,
+    extensions: filters::Extensions,
+    search_token: std::sync::Arc<()>,
     search_rx: Option<Receiver<Vec<preview::Item>>>,
     /// 搜索结果（Some = 内容区正显示扁平结果列表）
     hits: Option<Vec<preview::Item>>,
@@ -220,6 +231,11 @@ impl PvWin {
             open_rx: None,
             menu: None,
             query: String::new(),
+            temp: None,
+            nested_rx: None,
+            filters: Default::default(),
+            extensions: Default::default(),
+            search_token: Default::default(),
             search_rx: None,
             hits: None,
             toast: None,
@@ -287,11 +303,15 @@ fn open_at(app: &mut App, path: PathBuf, target: Option<String>) {
         return;
     }
     let was = app.pv.open;
+    if tabs::prepare(app, &path) && target.is_none() {
+        return;
+    }
     app.pv.focus_requested = was;
-    app.pv.editable = path
-        .extension()
-        .and_then(|x| x.to_str())
-        .is_some_and(|s| s.eq_ignore_ascii_case("zip") || s.eq_ignore_ascii_case("7z"))
+    app.pv.editable = app.pv.temp.is_none()
+        && path
+            .extension()
+            .and_then(|x| x.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("zip") || s.eq_ignore_ascii_case("7z"))
         && crate::engine::archive::volume_set(&path).is_none()
         && path.metadata().is_ok_and(|m| !m.permissions().readonly());
     app.pv.enter_wrapper = target.is_none();
@@ -340,12 +360,14 @@ fn open_at(app: &mut App, path: PathBuf, target: Option<String>) {
     app.pv.applying = None;
     app.pv.rename = None;
     app.pv.query.clear();
+    app.pv.filters = Default::default();
+    app.pv.extensions = Default::default();
+    app.pv.search_token = Default::default();
     app.pv.search_rx = None;
     app.pv.hits = None;
     app.pv.open = true;
     if let Some(name) = app.pv.target.as_ref() {
         let parent = name.rsplit_once('/').map(|x| x.0).unwrap_or("").to_owned();
-        app.pv.panel = true;
         enter_dir(app, parent);
     } else {
         request_dir(app, 0);
@@ -363,7 +385,7 @@ fn request_dir(app: &mut App, offset: usize) {
     };
     let dir = app.pv.dir.clone();
     // 头加密 7z 必须带密码才能读到文件表；空密码就让后台回 Locked
-    let pw = (!app.pw.password.trim().is_empty()).then(|| app.pw.password.clone());
+    let pw = (!app.pw.password.is_empty()).then(|| app.pw.password.clone());
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || preview::load_dir(path, dir, offset, pw, tx));
     app.pv.dir_rx = Some(rx);
@@ -391,7 +413,9 @@ fn enter_dir(app: &mut App, dir: String) {
     app.pv.menu = None;
     // 换目录就退出搜索：结果列表是整棵树的扁平视图，留在上面会和目录内容打架
     app.pv.query.clear();
+    app.pv.filters = Default::default();
     app.pv.hits = None;
+    app.pv.search_token = Default::default();
     app.pv.search_rx = None;
     app.pv.subdirs.clear();
     app.pv.rows.clear();
@@ -472,6 +496,9 @@ pub fn show(app: &mut App, ctx: &egui::Context, p: &Pal) {
             close(app);
         }
         render(app, ctx, p);
+        if app.ui.pickq.is_some() {
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
+        }
     });
 }
 
@@ -496,39 +523,46 @@ fn close(app: &mut App) {
     }
     app.desk.close_prompt = false;
     app.desk.after_apply = false;
+    app.tabs = Default::default();
     app.pv.release_archive(&app.ui.prefs);
 }
 
 fn confirm_changes(app: &mut App, ctx: &egui::Context, p: &Pal) {
     if app.desk.close_prompt {
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-        widgets::dialog(ctx, p, "save_changes", "还有未保存的归档改动", |ui| {
-            ui.label(format!("{} 项改动尚未写入。", app.pv.staged.len()));
-            widgets::check(
-                ui,
-                p,
-                &mut app.ui.prefs.apply_backup,
-                "写回前保留 .bak 备份",
-            );
-            ui.horizontal(|ui| {
-                if widgets::button(ui, p, "继续编辑", None, false, true, 34.).clicked() {
-                    app.desk.close_prompt = false;
-                    app.desk.quit = false;
-                }
-                if widgets::button(ui, p, "放弃改动", None, false, true, 34.).clicked() {
-                    app.pv.unstage_all();
-                    close(app);
-                }
-                if widgets::button(ui, p, "保存并关闭", None, true, true, 34.).clicked() {
-                    app.desk.close_prompt = false;
-                    apply_changes(app, ctx);
-                    app.desk.after_apply = app.pv.applying.is_some();
-                    if !app.desk.after_apply {
+        widgets::dialog(
+            ctx,
+            p,
+            "save_changes",
+            "还有未保存的归档改动",
+            |ui| {
+                ui.label(format!("{} 项改动尚未写入。", app.pv.staged.len()));
+                widgets::check(
+                    ui,
+                    p,
+                    &mut app.ui.prefs.apply_backup,
+                    "写回前保留 .bak 备份",
+                );
+                widgets::dialog_actions(ui, |ui| {
+                    if widgets::button(ui, p, "保存并关闭", None, true, true, 34.).clicked() {
+                        app.desk.close_prompt = false;
+                        apply_changes(app, ctx);
+                        app.desk.after_apply = app.pv.applying.is_some();
+                        if !app.desk.after_apply {
+                            app.desk.quit = false;
+                        }
+                    }
+                    if widgets::quiet_action(ui, p, "放弃改动", true).clicked() {
+                        app.pv.unstage_all();
+                        close(app);
+                    }
+                    if widgets::button(ui, p, "继续编辑", None, false, true, 34.).clicked() {
+                        app.desk.close_prompt = false;
                         app.desk.quit = false;
                     }
-                }
-            });
-        });
+                });
+            },
+        );
     }
 }
 
@@ -540,6 +574,7 @@ fn render(app: &mut App, ctx: &egui::Context, p: &Pal) {
 
     titlebar(app, ctx, p);
     toolbar(app, ctx, p);
+    filters::bar(app, ctx, p);
     footer(app, ctx, p);
     actions(app, ctx, p);
     egui::CentralPanel::default()
@@ -650,6 +685,7 @@ pub(super) fn render_root(app: &mut App, ctx: &egui::Context, p: &Pal) {
         }
         if let Ok(query) = std::env::var("MIO_SEARCH") {
             app.pv.query = query;
+            app.pv.filters.expanded = true;
             start_search(app, ctx);
         }
         for _ in 0..300 {
@@ -657,7 +693,6 @@ pub(super) fn render_root(app: &mut App, ctx: &egui::Context, p: &Pal) {
             if app.pv.hits.is_some() && app.pv.sel.is_empty() {
                 if let Some(first) = app.pv.visible_items().first() {
                     app.pv.sel = vec![first.name.clone()];
-                    app.pv.panel = true;
                 }
             }
             if app.pv.dir_rx.is_none() && app.pv.search_rx.is_none() && app.pv.sel.is_empty()
@@ -674,6 +709,7 @@ pub(super) fn render_root(app: &mut App, ctx: &egui::Context, p: &Pal) {
     pump(app, ctx);
     titlebar(app, ctx, p);
     toolbar(app, ctx, p);
+    filters::bar(app, ctx, p);
     footer(app, ctx, p);
     actions(app, ctx, p);
     egui::CentralPanel::default()
@@ -700,22 +736,11 @@ fn remember_geom(app: &mut App, ctx: &egui::Context) {
 
 fn chrome(app: &mut App, ctx: &egui::Context, p: &Pal) {
     if app.pv.hwnd.is_none() {
-        app.pv.hwnd = winfx::find_window(&app.pv.native_title());
-        if let Some(h) = app.pv.hwnd {
-            let _ = winfx::prepare(h, p.dark);
-            // 和任务窗口同一套：认领到句柄后把「无装饰」再通知 winit 一次，
-            // 否则它会在窗口状态变化时把系统标题栏写回来
-            ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(false));
-            // 挂到主窗口名下：预览窗跟着主窗口收起，也不会被它盖住
-            if Some(h) != app.sys.hwnd {
-                if let Some(owner) = app.sys.hwnd {
-                    winfx::set_owner(h, owner);
-                }
-            }
-        }
-    }
-    if let Some(h) = app.pv.hwnd {
-        let _ = winfx::ensure_no_caption(h);
+        app.pv.hwnd = if app.pv_root {
+            app.sys.hwnd
+        } else {
+            winfx::bind_child(&app.pv.native_title(), app.sys.hwnd, p.dark)
+        };
     }
     super::edge_resize(ctx);
 }

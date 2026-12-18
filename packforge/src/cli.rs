@@ -159,11 +159,15 @@ pub fn handle() -> bool {
     }
 
     if items.iter().any(|(k, _)| k == "--selftest") {
-        crate::engine::selftest::run();
+        if !crate::engine::selftest::run() {
+            std::process::exit(1);
+        }
         return true;
     }
     if items.iter().any(|(k, _)| k == "--jobtest") {
-        crate::engine::selftest::run_job_test();
+        if !crate::engine::selftest::run_job_test() {
+            std::process::exit(1);
+        }
         return true;
     }
 

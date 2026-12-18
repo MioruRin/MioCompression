@@ -61,7 +61,7 @@ fn file_hash(p: &Path) -> std::io::Result<[u8; 32]> {
     Ok(*blake3::hash(&mm).as_bytes())
 }
 
-pub fn run() {
+pub fn run() -> bool {
     let threads = super::sys::recommended_threads();
     let dir = std::env::temp_dir().join("miocompression-selftest");
     let _ = std::fs::remove_dir_all(&dir);
@@ -159,6 +159,7 @@ pub fn run() {
         }
     );
     let _ = std::fs::remove_dir_all(&dir);
+    ok_all
 }
 
 /// 验证 7z.dll 能加载、能枚举格式、能打开归档列条目。
@@ -414,7 +415,8 @@ fn collect_rel(root: &Path, p: &Path, out: &mut Vec<String>) {
     }
 }
 
-pub fn run_job_test() {
+pub fn run_job_test() -> bool {
+    let mut ok_all = true;
     use super::{Format, JobOptions, Mode};
     use std::sync::mpsc::RecvTimeoutError;
     use std::time::Duration;
@@ -460,6 +462,7 @@ pub fn run_job_test() {
             match job.rx.recv_timeout(Duration::from_secs(120)) {
                 Ok(super::Event::Log(_)) => {}
                 Ok(super::Event::Finished(r)) => {
+                    ok_all &= r.is_ok();
                     summary = match r {
                         Ok(s) => format!("{} 字节, {:.2}s", s.out_bytes, s.seconds),
                         Err(e) => format!("失败: {e}"),
@@ -467,10 +470,12 @@ pub fn run_job_test() {
                     break;
                 }
                 Err(RecvTimeoutError::Timeout) => {
+                    ok_all = false;
                     summary = "超时".into();
                     break;
                 }
                 Err(RecvTimeoutError::Disconnected) => {
+                    ok_all = false;
                     summary = "工作线程异常退出".into();
                     break;
                 }
@@ -523,7 +528,7 @@ pub fn run_job_test() {
             // 归档内含顶层目录名 input
             let restored_root = restore.join("input");
             if restored_root.exists() {
-                ok = tree_hash(&restored_root) == before;
+                ok = ex_err.is_empty() && tree_hash(&restored_root) == before;
             } else {
                 detail = format!("还原目录不存在: {}", restored_root.display());
             }
@@ -540,6 +545,7 @@ pub fn run_job_test() {
             detail = "未生成归档".into();
         }
 
+        ok_all &= ok;
         println!(
             "{:<12} 压缩: {:<24} 还原: {}  {}",
             label,
@@ -578,6 +584,7 @@ pub fn run_job_test() {
         loop {
             match job.rx.recv_timeout(Duration::from_secs(120)) {
                 Ok(super::Event::Finished(r)) => {
+                    ok_all &= r.is_ok();
                     result = match r {
                         Ok(sum) => format!("{} 字节", sum.out_bytes),
                         Err(e) => format!("失败: {e}"),
@@ -586,6 +593,7 @@ pub fn run_job_test() {
                 }
                 Ok(_) => {}
                 Err(_) => {
+                    ok_all = false;
                     result = "超时/断连".into();
                     break;
                 }
@@ -617,8 +625,14 @@ pub fn run_job_test() {
                 entries: None,
             };
             let job2 = super::start(opts2);
-            let _ = job2.rx.recv_timeout(Duration::from_secs(120));
-            ok = std::fs::read_dir(&restore)
+            let finished = loop {
+                match job2.rx.recv_timeout(Duration::from_secs(120)) {
+                    Ok(super::Event::Log(_)) => continue,
+                    Ok(super::Event::Finished(r)) => break r.is_ok(),
+                    Err(_) => break false,
+                }
+            };
+            ok = finished && std::fs::read_dir(&restore)
                 .ok()
                 .and_then(|rd| rd.flatten().map(|e| e.path()).find(|p| p.is_file()))
                 .and_then(|p| std::fs::read(p).ok())
@@ -626,6 +640,7 @@ pub fn run_job_test() {
                 .unwrap_or(false);
             let _ = std::fs::remove_dir_all(&restore);
         }
+        ok_all &= ok;
         println!(
             "{:<12} 压缩: {:<24} 还原: {}",
             format!("单流/{}", algo.label()),
@@ -635,5 +650,5 @@ pub fn run_job_test() {
         let _ = std::fs::remove_dir_all(&out);
     }
     let _ = std::fs::remove_dir_all(&dir);
+    ok_all
 }
-

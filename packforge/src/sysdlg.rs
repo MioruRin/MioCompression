@@ -8,10 +8,7 @@
 //!
 //! 1. **必须挂 owner**。不传的话 `IFileDialog::Show(null)` 出来的对话框不属于任何窗口：
 //!    不跟主窗口居中、点一下主窗口就能把它压下去、任务栏还多一个条目。
-//! 2. **必须在别的线程里跑**。`Show()` 是阻塞调用，跑在 UI 线程上时整条消息循环
-//!    停住，Windows 会把主窗口判成「无响应」——DWM 于是给它画一张**带标题栏的幽灵框**，
-//!    自绘的无边框窗口就凭空长出一条系统标题栏、四周还有一圈白边。放到工作线程后
-//!    主线程照常出帧，幽灵框不会出现，界面也不会僵。
+//! 2. 在工作线程调用阻塞的 Show，让主线程继续处理激活消息和绘制自定义标题栏。
 
 use std::num::NonZeroIsize;
 use std::path::{Path, PathBuf};
@@ -68,6 +65,14 @@ pub fn pick_files(owner: isize, start: &Path, title: &str) -> Vec<PathBuf> {
     }
     d = owned(owner, d);
     d.add_filter("所有文件", &["*"]).pick_files().unwrap_or_default()
+}
+
+pub fn pick_file(owner: isize, start: &Path, title: &str) -> Option<PathBuf> {
+    let mut dialog = rfd::FileDialog::new().set_title(title);
+    if start.is_dir() {
+        dialog = dialog.set_directory(start);
+    }
+    owned(owner, dialog).pick_file()
 }
 
 /// 单选文件夹。

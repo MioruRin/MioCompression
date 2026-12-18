@@ -11,6 +11,7 @@ use anyhow::Result;
 use std::io::{Read, Write};
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Algo {
     Store,
     Lz4,
@@ -85,19 +86,6 @@ impl Algo {
         }
     }
 
-    pub fn cname(self) -> &'static str {
-        match self {
-            Algo::Store => "仅存储",
-            Algo::Lz4 => "极速压缩",
-            Algo::Snappy => "谷歌极速",
-            Algo::Zstd => "通用最佳",
-            Algo::Brotli => "文本最优",
-            Algo::Deflate => "经典兼容",
-            Algo::Bzip2 => "块排序",
-            Algo::Xz => "极限压缩",
-        }
-    }
-
     pub fn ext(self) -> &'static str {
         match self {
             Algo::Store => "raw",
@@ -108,19 +96,6 @@ impl Algo {
             Algo::Deflate => "gz",
             Algo::Bzip2 => "bz2",
             Algo::Xz => "xz",
-        }
-    }
-
-    pub fn desc(self) -> &'static str {
-        match self {
-            Algo::Store => "不压缩，仅打包。用于已压缩数据（视频/图片）避免无谓开销。",
-            Algo::Lz4 => "业界最快，解压可达数 GB/s。适合临时传输、内存转储。",
-            Algo::Snappy => "Google 出品，速度接近 LZ4，格式稳定，适合大数据管道。",
-            Algo::Zstd => "压缩率与速度的最佳平衡点，支持长程匹配与多线程原生编码。",
-            Algo::Brotli => "Web 标准，文本压缩率通常优于 gzip 15~25%，解压快。",
-            Algo::Deflate => "gzip 内核，兼容性最广，几乎所有系统都能解。",
-            Algo::Bzip2 => "BWT 块排序，压缩率优于 gzip，解压较慢，适合归档。",
-            Algo::Xz => "LZMA2 极限压缩，体积最小，编码最慢，适合长期归档。",
         }
     }
 
@@ -270,29 +245,29 @@ pub fn decompress_block(algo: Algo, data: &[u8], raw_len: usize) -> Result<Vec<u
             out.truncate(n);
             out
         }
-        Algo::Snappy => snap::raw::Decoder::new().decompress_vec(data)?,
+        Algo::Snappy => {let mut out=vec![0;raw_len];let n=snap::raw::Decoder::new().decompress(data,&mut out)?;out.truncate(n);out},
         Algo::Zstd => zstd::bulk::decompress(data, raw_len)?,
         Algo::Brotli => {
             let mut out = Vec::with_capacity(raw_len);
-            brotli::BrotliDecompress(&mut std::io::Cursor::new(data), &mut out)?;
+            brotli::Decompressor::new(data, 4096).take(raw_len as u64 + 1).read_to_end(&mut out)?;
             out
         }
         Algo::Deflate => {
             let mut out = Vec::with_capacity(raw_len);
-            let mut d = flate2::read::DeflateDecoder::new(std::io::Cursor::new(data));
-            d.read_to_end(&mut out)?;
+            let d = flate2::read::DeflateDecoder::new(std::io::Cursor::new(data));
+            d.take(raw_len as u64 + 1).read_to_end(&mut out)?;
             out
         }
         Algo::Bzip2 => {
             let mut out = Vec::with_capacity(raw_len);
-            let mut d = bzip2::read::BzDecoder::new(std::io::Cursor::new(data));
-            d.read_to_end(&mut out)?;
+            let d = bzip2::read::BzDecoder::new(std::io::Cursor::new(data));
+            d.take(raw_len as u64 + 1).read_to_end(&mut out)?;
             out
         }
         Algo::Xz => {
             let mut out = Vec::with_capacity(raw_len);
-            let mut d = xz2::read::XzDecoder::new(std::io::Cursor::new(data));
-            d.read_to_end(&mut out)?;
+            let d = xz2::read::XzDecoder::new(std::io::Cursor::new(data));
+            d.take(raw_len as u64 + 1).read_to_end(&mut out)?;
             out
         }
     })

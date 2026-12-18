@@ -2,7 +2,7 @@
 
 [项目首页](README.md) · [配置与命令行](docs/CONFIG.md) · [变更记录](CHANGELOG.md)
 
-本指南对应 **MioCompression 0.3.7**。仓库有两个独立的 Rust 工程。`packforge` 生成桌面程序，`menu` 生成 Windows 11 资源管理器菜单 DLL。修改界面通常只需构建前者，验证安装和系统集成时需要两者。
+本指南对应 **MioCompression 0.5.0**。仓库有两个独立的 Rust 工程。`packforge` 生成桌面程序，`menu` 生成 Windows 11 资源管理器菜单 DLL。修改界面通常只需构建前者，验证安装和系统集成时需要两者。
 
 ## 在 Windows 上构建
 
@@ -44,10 +44,12 @@ Pop-Location
 
 ### 工作区与弹窗
 
+新增和调整界面须遵循[长期界面设计约定](docs/DESIGN.md)，包括操作层级、控件尺寸、间距、手动侧栏和回归检查。
+
 主工作区按可用宽度安排文件列表和设置。窄窗口会收起导航，归档窗口会协调左右面板的显示。主窗口、任务窗口与归档管理各有自己的 viewport，弹窗应挂在发起动作的窗口上。覆盖层使用 `layout::overlay_ui`，自绘区域使用 `Sk`。
 
 - 颜色来自 `Pal`，明暗模式与暖灰、樱粉配色分开保存。应用内控件使用 `theme::RADIUS`，原生窗口由 `winfx` 请求 Windows 小圆角。
-- `widgets::check` 与 `check_cell` 共享 14 × 14 外框、8 × 8 内芯和 26 高的点击区。点击文字也要触发一次状态更新，禁用行不能响应。格式分组后仍按 `assoc::KINDS` 的原始下标提交关联。
+- `widgets::check` 与 `check_cell` 共享 15 × 15 方框、主题色对勾和 26 高的点击区。点击文字也要触发一次状态更新，禁用行不能响应。格式分组后仍按 `assoc::KINDS` 的原始下标提交关联。
 - `paint_switch` 的轨道为 28 × 14。密码输入框右侧给 `reveal` 留出按钮区域，分别检查文本编辑区和控件外框的位置。
 - `sidebar_motion` 控制约 220 ms 的面板过渡。中途反向切换应从当前宽度继续。设置选项卡共用 `desk::tab` 的短下划线。
 - 新增页面时检查 `Page`、`desk.rs` 的导航与工作区分发、`app/hooks.rs` 的截图映射。新增压缩参数时同步核对预设、提权作业、命令行和[参数说明](docs/CONFIG.md)。

@@ -108,6 +108,21 @@ pub(super) fn drop_overlay(app: &mut App, ctx: &egui::Context, p: &Pal) {
             );
             dashed(&painter, card, theme::RADIUS as f32, Stroke::new(2.0, p.accent));
 
+            let archives = !app.quick && app.files.comp_inputs.is_empty() && ctx.input(|i| {
+                !i.raw.hovered_files.is_empty() && i.raw.hovered_files.iter().all(|file| {
+                    file.path.as_ref().is_some_and(|path| matches!(
+                        crate::preview::kind_of(&path.to_string_lossy(), false),
+                        crate::preview::Kind::Archive
+                    ))
+                })
+            });
+            let (action, hint) = if app.ui.page == Page::Extract {
+                ("松开添加到解压列表", "添加后可以浏览归档或选择解压位置")
+            } else if archives {
+                ("松开选择归档操作", "可以选择解压或再次压缩")
+            } else {
+                ("松开添加到压缩列表", "确认输出设置后再开始压缩")
+            };
             let cx = card.center().x;
             let cy = mid;
             let tile = Rect::from_center_size(Pos2::new(cx, cy - 64.0), Vec2::splat(56.0));
@@ -116,14 +131,14 @@ pub(super) fn drop_overlay(app: &mut App, ctx: &egui::Context, p: &Pal) {
             painter.text(
                 Pos2::new(cx, cy + 20.0),
                 Align2::CENTER_CENTER,
-                "松开即可添加到输入列表",
+                action,
                 theme::semibold(17.0),
                 p.text,
             );
             painter.text(
                 Pos2::new(cx, cy + 48.0),
                 Align2::CENTER_CENTER,
-                if app.ui.page==Page::Extract{"添加压缩包后可预览内容"}else{"确认输出设置后再开始压缩"},
+                hint,
                 theme::ui(12.5),
                 p.text2,
             );

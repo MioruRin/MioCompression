@@ -188,21 +188,9 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
     let Some(mut ask) = app.pw.pw_ask.take() else {
         return;
     };
-    // 密码库快照：闭包要写回 app，先拷出行来，避免同时借两个字段
-    let vault: Vec<(String, u32)> = if app.ui.demo_vault_empty {
-        Vec::new()
-    } else {
-        app.pw
-            .vault
-            .entries
-            .iter()
-            .map(|e| (e.password.clone(), e.uses.max(1)))
-            .collect()
-    };
-    // 「密码库」展开时，常用密码列表插在复选框和按钮之间，按钮被推到底部。
-    // 一行 34，固定露 4 行，超出的在卡内滚
-    const VIS: usize = 4;
-    const RH: f32 = 34.0;
+    let vault = picker_entries(app);
+    let list_h = vault.len().min(4) as f32 * ROW_H;
+    let dialog_id = app.ui.dlg_t0;
     let layout_state = (ask.pick, ask.save);
     let btn_y = if !ask.pick {
         if ask.save {
@@ -213,7 +201,7 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
     } else if vault.is_empty() {
         220.0
     } else {
-        172.0 + VIS as f32 * RH + 16.0
+        172.0 + list_h + 16.0
     };
     let mut go = false;
     let mut close = false;
@@ -236,7 +224,11 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 0.0,
                 43.0,
                 Align2::LEFT_CENTER,
-                "输入后会接着解压，不用回上一页重来。",
+                sk.ellipsis(
+                    ask.retry.as_ref().map(|r| r.name.as_str()).unwrap_or("输入后会接着解压。"),
+                    &theme::ui(12.0),
+                    380.,
+                ),
                 theme::ui(12.0),
                 p.text3,
             );
@@ -407,55 +399,17 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 );
                 return;
             }
-            let list = sk.rect(0.0, 172.0, 380.0, VIS as f32 * RH);
-            for (i, r) in sk.scroll_rows(list, vault.len(), RH, "pwask-pick-rows") {
-                let (pw, uses) = &vault[i];
-                let resp = sk
-                    .ui
-                    .interact(r, egui::Id::new(("pwask-pick", i)), Sense::click());
-                let hot = sk
-                    .ui
-                    .ctx()
-                    .pointer_latest_pos()
-                    .is_some_and(|q| r.contains(q));
-                let hv = widgets::anim_bool(sk.ui.ctx(), resp.id.with("h"), hot, 0.12);
-                if hv > 0.001 {
-                    sk.fill(
-                        r,
-                        theme::RADIUS as f32,
-                        theme::alpha(p.accent, (30.0 * hv) as u8),
-                    );
-                }
-                sk.text(
-                    8.0,
-                    r.center().y - sk.o.y,
-                    Align2::LEFT_CENTER,
-                    pw,
-                    theme::mono(12.0),
-                    p.text2,
-                );
-                sk.text(
-                    360.0,
-                    r.center().y - sk.o.y,
-                    Align2::RIGHT_CENTER,
-                    format!("用过 {uses} 次"),
-                    theme::ui(10.5),
-                    p.text3,
-                );
-                if resp.hovered() {
-                    sk.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                if resp.clicked() {
-                    ask.pw = pw.clone();
-                    ask.pick = false;
-                    ask.focus = true;
-                }
+            let list = sk.rect(0.0, 176.0, 380.0, list_h);
+            if let Some(i) = password_rows(sk, vault, list, "pwask-pick", dialog_id) {
+                ask.pw.clone_from(&vault[i].password);
+                ask.pick = false;
+                ask.focus = true;
             }
         },
     );
 
     if go {
-        let pw = ask.pw.trim().to_string();
+        let pw = ask.pw.clone();
         if pw.is_empty() {
             ask.error = Some("请输入密码".into());
             ask.focus = true;
@@ -470,7 +424,10 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 app.pw.save_note = ask.note.trim().to_string();
             }
             app.pw.pw_ask = None;
-            app.start(ctx);
+            if let Some(mut record) = ask.retry.take() {
+                record.save_note = ask.save.then(|| app.pw.save_note.clone());
+                app.launch_record(ctx, record.with_password(app.pw.password.clone()));
+            }
             return;
         }
     }
@@ -481,114 +438,83 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
     app.pw.pw_ask = Some(ask);
 }
 
+fn picker_entries(app: &App) -> &[crate::vault::Entry] {
+    if app.ui.demo_vault_empty { &[] } else { &app.pw.vault.entries }
+}
+
+fn password_rows(
+    sk: &mut Sk,
+    entries: &[crate::vault::Entry],
+    list: Rect,
+    id: &str,
+    opened: Instant,
+) -> Option<usize> {
+    let p = sk.pal;
+    let key = egui::Id::new((id, "visible"));
+    let mut visible = sk.ui.data(|d| d.get_temp::<Instant>(key) == Some(opened));
+    let eye = Rect::from_min_size(list.min - Vec2::new(0., 34.), Vec2::new(list.width(), 34.));
+    widgets::reveal(sk.ui, p, eye, &mut visible);
+    sk.ui.data_mut(|d| {
+        if visible { d.insert_temp(key, opened); } else { d.remove::<Instant>(key); }
+    });
+    let painter = sk.painter().with_clip_rect(list.intersect(sk.ui.clip_rect()));
+    let mut picked = None;
+    for (i, r) in sk.scroll_rows(list, entries.len(), ROW_H, id) {
+        let e = &entries[i];
+        let resp = sk.ui.interact(r.intersect(list), egui::Id::new((id, i)), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let hot = resp.hovered() || resp.has_focus();
+        if hot {
+            painter.rect_filled(r, 0., p.hover);
+        }
+        painter.hline(r.x_range(), r.top(), egui::Stroke::new(1., p.divider));
+        let y = r.center().y;
+        let left = r.left() + 8.;
+        let note = e.note.trim();
+        let label = if note.is_empty() { format!("密码 {:02}", i + 1) } else { note.to_owned() };
+        let font = theme::semibold(13.);
+        let label = widgets::ellipsize(sk.ui, &label, &font, r.width() - 94.);
+        let clip = painter.with_clip_rect(r.shrink2(Vec2::new(0., 2.)).intersect(
+            Rect::from_min_max(r.min, r.max - Vec2::new(84., 0.))));
+        clip.text(Pos2::new(left, y - 8.), Align2::LEFT_CENTER, label, font, p.text);
+        let pw = if visible { &e.password } else { "••••••••" };
+        let font = theme::mono(11.5);
+        let value = widgets::ellipsize(sk.ui, pw, &font, r.width() - 94.);
+        clip.text(Pos2::new(left, y + 9.), Align2::LEFT_CENTER, value, font, p.text3);
+        painter.text(Pos2::new(r.right() - 32., y), Align2::RIGHT_CENTER,
+            format!("{} 次", e.uses), theme::ui(11.5), p.text3);
+        widgets::icon(&painter, Pos2::new(r.right() - 13., y), 14., Ic::ChevronRight,
+            if hot { p.text } else { p.text3 }, 1.5, p.card);
+        if resp.clicked() { picked = Some(i); }
+    }
+    picked
+}
+
 pub(super) fn pw_pick_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
     if !app.pw.picker {
         return;
     }
-    let rows: Vec<(String, u32)> = if app.ui.demo_vault_empty {
-        Vec::new()
-    } else {
-        app.pw
-            .vault
-            .entries
-            .iter()
-            .map(|e| (e.password.clone(), e.uses.max(1)))
-            .collect()
-    };
-    let empty = rows.is_empty();
-    // 最多露 5 行，超出的在卡内滚；高度不再随行数无限增长。
-    const VIS: usize = 5;
-    let list_h = rows.len().min(VIS) as f32 * 44.0;
-    let size = if empty {
-        Vec2::new(440.0, 196.0)
-    } else {
-        Vec2::new(440.0, 154.0 + list_h)
-    };
-    let mut chosen: Option<String> = None;
+    let rows = picker_entries(app);
+    let list_h = rows.len().min(5) as f32 * ROW_H;
+    let size = Vec2::new(420., if rows.is_empty() { 132. } else { 98. + list_h });
+    let mut chosen = None;
     let mut close = false;
     modal(ctx, p, "pw_pick", size, Some(app.ui.dlg_t0), |sk| {
-        sk.text(
-            0.0,
-            11.0,
-            Align2::LEFT_CENTER,
-            "选择常用密码",
-            theme::semibold(16.0),
-            p.text,
-        );
-        if empty {
-            sk.text(
-                0.0,
-                48.0,
-                Align2::LEFT_CENTER,
-                "密码库还是空的。勾选「记住密码」解压一次即可收录。",
-                theme::ui(12.0),
-                p.text3,
-            );
-            if sk
-                .mbtn(sk.rect(324.0, 112.0, 76.0, 32.0), "取消", None, false)
-                .clicked()
-            {
-                close = true;
-            }
+        sk.icon(9., 11., 18., Ic::Key, p.text, 1.6, p.card);
+        sk.text(28., 11., Align2::LEFT_CENTER, "选择常用密码", theme::semibold(16.), p.text);
+        close = widgets::icon_button(sk, sk.rect(348., -5., 32., 32.), Ic::Close, false, "关闭");
+        if rows.is_empty() {
+            sk.text(0., 49., Align2::LEFT_CENTER, "还没有常用密码", theme::semibold(13.), p.text2);
+            sk.text(0., 73., Align2::LEFT_CENTER, "解压时勾选「记住密码」，成功后即可在这里选择。", theme::ui(12.), p.text3);
             return;
         }
-        let list = sk.rect(0.0, 42.0, 400.0, list_h);
-        for (i, r) in sk.scroll_rows(list, rows.len(), ROW_H, "pw-pick-rows") {
-            let (pw, uses) = &rows[i];
-            let resp = sk
-                .ui
-                .interact(r, egui::Id::new(("pwpick", i)), Sense::click());
-            let hot = sk
-                .ui
-                .ctx()
-                .pointer_latest_pos()
-                .is_some_and(|q| r.contains(q));
-            let hv = widgets::anim_bool(sk.ui.ctx(), resp.id.with("h"), hot, 0.12);
-            if hv > 0.001 {
-                sk.fill(
-                    r,
-                    theme::RADIUS as f32,
-                    theme::alpha(p.accent, (30.0 * hv) as u8),
-                );
-            }
-            sk.text(
-                8.0,
-                r.center().y - sk.o.y,
-                Align2::LEFT_CENTER,
-                pw,
-                theme::mono(12.5),
-                p.text2,
-            );
-            sk.text(
-                380.0,
-                r.center().y - sk.o.y,
-                Align2::RIGHT_CENTER,
-                format!("用过 {} 次", uses),
-                theme::ui(11.0),
-                p.text3,
-            );
-            if resp.hovered() {
-                sk.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            if resp.clicked() {
-                chosen = Some(pw.clone());
-            }
-        }
-        // 只有一个按钮也靠右贴边（内容区宽 400）
-        if sk
-            .mbtn(
-                sk.rect(324.0, 54.0 + list_h, 76.0, 32.0),
-                "取消",
-                None,
-                false,
-            )
-            .clicked()
-        {
-            close = true;
-        }
+        sk.text(0., 43., Align2::LEFT_CENTER, format!("共 {} 项  ·  选择后填入解压密码", rows.len()), theme::ui(11.5), p.text3);
+        let list = sk.rect(0., 60., 380., list_h);
+        chosen = password_rows(sk, rows, list, "pw-pick", app.ui.dlg_t0);
     });
 
-    if let Some(pw) = chosen {
+    if let Some(i) = chosen {
+        let pw = rows[i].password.clone();
         app.pw.password = pw.clone();
         app.pw.vault.touch(&pw);
         app.pw.picker = false;

@@ -720,6 +720,12 @@ fn creates_and_extracts_winzip_split_zip() {
 
     let last = root.join("split.zip");
     split_zip_volumes(&single, &last, 64 * 1024, &Progress::new()).unwrap();
+    let merged = crate::engine::convert::merge(&last, "", &Progress::new()).unwrap();
+    let mut archive=zip::ZipArchive::new(File::open(merged).unwrap()).unwrap();
+    let mut decoded=Vec::new();
+    archive.by_name("blob.bin").unwrap().read_to_end(&mut decoded).unwrap();
+    assert_eq!(decoded,data);
+    drop(archive);
     let z01 = root.join("split.z01");
     assert!(z01.is_file(), "没有切出首卷 split.z01");
     assert_eq!(

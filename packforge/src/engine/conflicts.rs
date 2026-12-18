@@ -17,6 +17,7 @@ use super::progress::Progress;
 use anyhow::Result;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum ConflictAct {
     Overwrite,
     Skip,
@@ -44,9 +45,11 @@ struct ConflictInner {
 pub type ConflictHook = Arc<dyn Fn(ConflictReq) -> Option<(ConflictAct, bool)> + Send + Sync>;
 
 #[derive(Default,Debug,Copy,Clone,PartialEq,Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Route {
-    /// 保留命令行和内部调用原有的自动整理行为。
+    /// 单个顶层项直接解压，其余自动建目录。
     Smart,
+    SourceSmart,
     #[default]
     Direct,
     Folders,
@@ -56,9 +59,22 @@ pub enum Route {
 
 impl Route {
     pub fn per_source(self) -> bool {
-        matches!(self, Self::Sources | Self::SourceFolders)
+        matches!(self, Self::Sources | Self::SourceFolders | Self::SourceSmart)
     }
 
+    pub fn smart(self) -> bool {
+        matches!(self, Self::Smart | Self::SourceSmart)
+    }
+    pub fn with_source(self, per_source: bool) -> Self {
+        match (self, per_source) {
+            (Self::Smart | Self::SourceSmart, true) => Self::SourceSmart,
+            (Self::Smart | Self::SourceSmart, false) => Self::Smart,
+            (Self::Folders | Self::SourceFolders, true) => Self::SourceFolders,
+            (Self::Folders | Self::SourceFolders, false) => Self::Folders,
+            (_, true) => Self::Sources,
+            (_, false) => Self::Direct,
+        }
+    }
     pub fn creates_folder(self) -> bool {
         matches!(self, Self::Folders | Self::SourceFolders)
     }

@@ -25,7 +25,6 @@ use crate::widgets::{self, Ic};
 
 use super::{sysdlg, winfx, App, Page};
 
-
 /// 窗口标题。`winfx::find_window` 靠它认领自己的 HWND，不能和主窗口重名。
 pub const TITLE: &str = "MioCompression 任务";
 
@@ -37,14 +36,10 @@ const PAD: f32 = 22.0;
 /// 宽度要给同名冲突弹窗（470 宽）和底栏那排按钮留出余量：再窄，弹窗会顶到窗口边。
 pub const MIN_W: f32 = 520.0;
 pub const MIN_H: f32 = 460.0;
-/// 快捷模式的初始高度：与程序内弹出的任务窗口同尺寸，两扇窗看起来是同一个东西。
-/// 按最高的一页算：压缩 + ZIP 的五行设置卡 + 三个文件的清单
-/// （44 标题 + 14 + 66 页头 + 250 设置卡 + 36 + 118 清单 + 24 + 8 + 58 底栏 = 618）。
-/// 文件清单吃掉余下的高度，窗口更矮时才整页滚动。
-pub const QUICK_H: f32 = 664.0;
-/// 准备页只有两行设置时的初始高度（解压）；四行的非 ZIP 压缩再要 [`QUICK_H_MID`]。
-pub const QUICK_H_LOW: f32 = 680.0;
-pub const QUICK_H_MID: f32 = 584.0;
+/// 快捷窗口的常用初始高度。展开高级设置后可滚动。
+pub const QUICK_H: f32 = 610.0;
+pub const QUICK_H_LOW: f32 = 608.0;
+pub const QUICK_H_MID: f32 = 546.0;
 
 /// 任务窗口当根窗口时的参数：标题、无边框、上次的位置。初始尺寸 560 × [`quick_h`]。
 /// `main` 在建 `App` 之前就要它，所以单独成函数。
@@ -78,7 +73,11 @@ fn quick_h() -> f32 {
         // 截图钩子用 MIO_FORMAT 指定格式，不走偏好
         || std::env::var("MIO_FORMAT").is_ok_and(|v| v.eq_ignore_ascii_case("zip"))
         || std::env::var("MIO_COMPW").is_ok_and(|v| !v.is_empty());
-    if zip { QUICK_H } else { QUICK_H_MID }
+    if zip {
+        QUICK_H
+    } else {
+        QUICK_H_MID
+    }
 }
 
 /// 每帧入口：立即 viewport，和主窗口同一趟渲染。
@@ -159,6 +158,7 @@ fn remember_geom(app: &mut App, ctx: &egui::Context) {
 /// 关窗时清掉的东西：窗口一关 HWND 就作废（下次重开是新的，得重新找），
 /// 位置/大小留到下次建窗那一帧再下发。
 fn close_window(app: &mut App) {
+    app.pw.pw_ask = None;
     app.taskwin.open = false;
     app.taskwin.placed = false;
     app.taskwin.hwnd = None;
@@ -168,32 +168,11 @@ fn close_window(app: &mut App) {
 /// HWND 只能靠标题找，找到一次就记住。
 fn chrome(app: &mut App, ctx: &egui::Context, p: &Pal) {
     if app.taskwin.hwnd.is_none() {
-        // 快捷模式下这扇窗就是根窗口，句柄现成的（标题会跟着进度变，不能靠标题找）；
-        // 视觉检查（task_root）同理。
         app.taskwin.hwnd = if app.quick || app.task_root {
             app.sys.hwnd
         } else {
-            winfx::find_window(TITLE)
+            winfx::bind_child(TITLE, app.sys.hwnd, p.dark)
         };
-        if let Some(h) = app.taskwin.hwnd {
-            let _ = winfx::prepare(h, p.dark);
-            // 认领到句柄后把「无装饰」再告诉 winit 一次：我们自己 SetWindowLongW 只改了
-            // 系统样式，winit 内部的 flags 若仍记着 decorations=true，它会在每次
-            // 窗口状态变化时把标题栏写回来——这就是「标题栏一闪一闪」的乒乓。
-            // 走它的接口一次，两边就对齐了。
-            ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(false));
-            // 挂到主窗口名下：任务窗口始终盖在主窗口之上（决策弹窗不会被主窗口挡住），
-            // 主窗口最小化时它跟着收起。egui 在 Windows 上不建这层从属关系，自己补。
-            // 快捷模式没有主窗口，不能把自己挂给自己。
-            if !app.quick && !app.task_root && Some(h) != app.sys.hwnd {
-                if let Some(owner) = app.sys.hwnd {
-                    winfx::set_owner(h, owner);
-                }
-            }
-        }
-    }
-    if let Some(h) = app.taskwin.hwnd {
-        let _ = winfx::ensure_no_caption(h);
     }
     super::edge_resize(ctx);
 }
@@ -209,26 +188,26 @@ pub(crate) fn app_icon() -> std::sync::Arc<egui::IconData> {
 
 fn frame(app: &mut App, ctx: &egui::Context, p: &Pal) {
     titlebar(app, ctx, p);
-    if app.pw.pw_ask.is_none() { footer(app, ctx, p); }
+    if app.pw.pw_ask.is_none() {
+        footer(app, ctx, p);
+    }
     egui::CentralPanel::default()
-        .frame(
-            egui::Frame::new()
-                .fill(p.bg)
-                .inner_margin(egui::Margin {
-                    left: PAD as i8,
-                    right: PAD as i8,
-                    top: 14,
-                    bottom: 8,
-                }),
-        )
+        .frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin {
+            left: PAD as i8,
+            right: PAD as i8,
+            top: 14,
+            bottom: 8,
+        }))
         .show(ctx, |ui| {
-            if app.pw.pw_ask.is_some() { return; }
+            if app.pw.pw_ask.is_some() {
+                return;
+            }
             // 这一页的行距全由各处的 add_space 决定：主题的 item_spacing 是给
             // 主界面的按钮、开关准备的，叠在定高的文字行上会让行距忽大忽小
             ui.spacing_mut().item_spacing.y = 0.0;
             if app.taskwin.setup {
                 // 快捷模式的准备页：还没开始，先选位置 / 密码 / 格式
-                super::view::desk::quick(app,ui,p);
+                super::view::desk::quick(app, ui, p);
                 return;
             }
             head(app, ui, p);
@@ -237,37 +216,168 @@ fn frame(app: &mut App, ctx: &egui::Context, p: &Pal) {
             app.ui.q_pv = None;
             if let Some((msg, hard)) = app.taskwin.err.clone() {
                 alert(ui, p, &msg, hard);
+                if hard {
+                    ui.add_space(6.);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.;
+                        if widgets::inline_link(ui, p, "复制错误详情").clicked() {
+                            let mut detail = msg.clone();
+                            if let Some(batch) = &app.desk.failed {
+                                for (index, cause) in &batch.items {
+                                    detail.push_str(&format!(
+                                        "\n{}：{cause}",
+                                        batch.record.opts.inputs[*index].display()
+                                    ));
+                                }
+                            } else if let Some(path) = &app.task.src {
+                                detail.push_str(&format!("\n来源：{}", path.display()));
+                            }
+                            ctx.copy_text(detail);
+                            app.toast_job("已复制错误详情", false);
+                        }
+                        let hint = if app.desk.failed.is_some() {
+                            "在下方处理失败项，已完成的归档不会重复解压。"
+                        } else if app.task.run_is_extract {
+                            "请检查密码、分卷是否齐全，或尝试校验归档。"
+                        } else if app.task.run_is_verify {
+                            "请检查密码和分卷，必要时重新获取归档。"
+                        } else {
+                            "请检查源文件是否被占用、输出目录是否可写。"
+                        };
+                        ui.label(egui::RichText::new(hint).size(12.5).color(p.text3));
+                    });
+                }
                 ui.add_space(14.0);
+            }
+            if !app.running() && app.desk.failed.is_some() {
+                failed_archives(app, ui, p);
+                return;
             }
             if !app.running() {
                 hash_rows(app, ui, p);
             }
             // 校验没有逐文件产物，列表留空反而像出错了
             if !app.task.run_is_verify {
-
-                if app.quick && !app.running() && app.taskwin.err.is_some() && ui.button("修改设置并重试").clicked(){app.taskwin.setup=true;app.taskwin.err=None;}
+                if app.quick
+                    && !app.running()
+                    && app.taskwin.err.is_some()
+                    && widgets::button(ui, p, "修改设置并重试", None, true, true, 32.).clicked()
+                {
+                    app.taskwin.setup = true;
+                    app.taskwin.err = None;
+                }
                 if !app.running() {
                     ui.vertical_centered(|ui| {
-                        let label = if app.desk.details { "收起文件详情" } else { "查看文件详情" };
-                        if ui.link(label).clicked() {
+                        let label = if app.desk.details {
+                            "收起文件详情"
+                        } else {
+                            "查看文件详情"
+                        };
+                        if widgets::inline_link(ui, p, label).clicked() {
                             app.desk.details = !app.desk.details;
                         }
                     });
                 }
                 ui.add_space(8.);
-                if app.running() || app.desk.details{list(app, ui, p);}
+                if app.running() || app.desk.details {
+                    list(app, ui, p);
+                }
             }
         });
 }
+
+fn failed_archives(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
+    let Some(batch) = &app.desk.failed else {
+        return;
+    };
+    let mut retry = None;
+    let mut password = None;
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(format!("待处理归档  ·  {} 项", batch.items.len()))
+                .font(theme::semibold(16.))
+                .color(p.text),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if batch.items.len() > 1
+                && widgets::button(ui, p, "重试全部失败项", None, false, true, 30.).clicked()
+            {
+                retry = batch.retry(None);
+            }
+        });
+    });
+    ui.add_space(10.);
+    widgets::file_head(ui, p, 92.);
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        for (index, reason) in &batch.items {
+            use crate::engine::Fail;
+            let path = &batch.record.opts.inputs[*index];
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let size = app
+                .files
+                .sizes
+                .get(path)
+                .copied()
+                .map(widgets::human_bytes)
+                .unwrap_or_else(|| "—".into());
+            let (rect, resp) = ui.allocate_exact_size(
+                Vec2::new(ui.available_width(), widgets::FILE_ROW_H),
+                Sense::hover(),
+            );
+            widgets::file_cells(
+                ui,
+                p,
+                rect,
+                92.,
+                widgets::FileEntry {
+                    icon: Ic::Zip,
+                    name: &name,
+                    kind: &widgets::file_kind(&name, false),
+                    size: &size,
+                },
+            );
+            resp.on_hover_text(path.display().to_string());
+            let mut actions = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(rect.with_min_x(rect.right() - 92.))
+                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            );
+            let needs_pw = matches!(reason, Fail::NeedPassword | Fail::WrongPassword);
+            let label = if needs_pw { "输入密码" } else { "重试" };
+            if widgets::inline_link(&mut actions, p, label).clicked() {
+                if needs_pw {
+                    password = Some(matches!(reason, Fail::WrongPassword));
+                }
+                retry = batch.retry(Some(*index));
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(32.);
+                ui.label(
+                    egui::RichText::new(reason.to_string())
+                        .size(12.5)
+                        .color(p.err),
+                );
+            });
+            ui.separator();
+        }
+    });
+    if let Some(record) = retry {
+        if let Some(wrong) = password {
+            app.prompt_for_archive(record, wrong);
+        } else {
+            app.launch_record(ui.ctx(), record);
+        }
+    }
+}
+
 /// 底栏左侧的文字与颜色（准备页）：不能开始的原因直接写在这里，
-/// 否则说明这次任务会产出什么 / 落到哪里
+/// 输出路径已在表单中显示。
 fn setup_foot(app: &App) -> (String, Color32) {
     let p = app.pal();
     if let Some(why) = app.start_blocker() {
         return (why.to_string(), p.warn);
     }
-    let text=if app.ui.page==Page::Extract{format!("{} 个归档",app.list().len())}else{format!("{}  /  {}",app.opt.format.label(),widgets::human_bytes(app.total_input()))};
-    (text, p.text3)
+    (String::new(), p.text3)
 }
 
 // ---------------------------------------------------------------------------
@@ -279,10 +389,8 @@ fn titlebar(app: &mut App, ctx: &egui::Context, p: &Pal) {
         .exact_height(TITLE_H)
         .frame(egui::Frame::new().fill(p.bg))
         .show(ctx, |ui| {
-            let bar = Rect::from_min_size(
-                ui.min_rect().min,
-                Vec2::new(ui.available_width(), TITLE_H),
-            );
+            let bar =
+                Rect::from_min_size(ui.min_rect().min, Vec2::new(ui.available_width(), TITLE_H));
             let painter = ui.painter().clone();
 
             let drag = ui.interact(
@@ -298,14 +406,17 @@ fn titlebar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 Pos2::new(bar.left() + 22.0, bar.center().y),
                 Vec2::splat(18.0),
             );
-            super::paint_logo(&painter,&app.sys.logo,logo.expand(2.));
+            super::paint_logo(&painter, &app.sys.logo, logo.expand(2.));
 
             let running = app.running();
             // 还没开始时按当前页面判断：设置阶段 run_is_extract 还没被置上，只看它会
             // 把解压的任务窗口写成「压缩任务」
             let action = if app.task.run_is_verify {
                 "校验"
-            } else if app.pw.pw_ask.is_some() || app.task.run_is_extract || (app.taskwin.setup && app.ui.page == Page::Extract) {
+            } else if app.pw.pw_ask.is_some()
+                || app.task.run_is_extract
+                || (app.taskwin.setup && app.ui.page == Page::Extract)
+            {
                 "解压"
             } else {
                 "压缩"
@@ -390,8 +501,20 @@ fn row_rect(ui: &mut egui::Ui, h: f32) -> Rect {
 /// 在 `r` 这一行里放一段文字：水平按 `align`，垂直居中，超宽省略
 fn put(ui: &egui::Ui, r: Rect, align: Align2, text: &str, font: egui::FontId, color: Color32) {
     let shown = widgets::ellipsize(ui, text, &font, r.width());
-    ui.painter()
-        .text(Pos2::new(if align == Align2::RIGHT_CENTER { r.right() } else { r.left() }, r.center().y), align, shown, font, color);
+    ui.painter().text(
+        Pos2::new(
+            if align == Align2::RIGHT_CENTER {
+                r.right()
+            } else {
+                r.left()
+            },
+            r.center().y,
+        ),
+        align,
+        shown,
+        font,
+        color,
+    );
 }
 
 /// 同一行左右各一段：右段优先占宽，左段只用剩下的空间。
@@ -427,11 +550,50 @@ fn put_pair(
     );
 }
 
+fn completion_stats(s: &crate::engine::Summary, compress: bool) -> String {
+    let elapsed = format!("耗时 {:.2} 秒", s.seconds);
+    if !compress || s.in_bytes == 0 {
+        return elapsed;
+    }
+    let ratio = 100. * s.out_bytes as f64 / s.in_bytes as f64;
+    let difference = widgets::human_bytes(s.in_bytes.abs_diff(s.out_bytes));
+    let change = if s.out_bytes <= s.in_bytes {
+        "节省"
+    } else {
+        "增加"
+    };
+    format!("{change} {difference}  ·  压缩率 {ratio:.1}%  ·  {elapsed}")
+}
+
+#[test]
+fn completion_stats_handle_empty_and_larger_archives() {
+    let mut s = crate::engine::Summary {
+        seconds: 1.25,
+        ..Default::default()
+    };
+    assert_eq!(completion_stats(&s, true), "耗时 1.25 秒");
+    s.in_bytes = 10;
+    s.out_bytes = 12;
+    let text = completion_stats(&s, true);
+    assert!(text.contains("增加") && text.contains("120.0%"));
+    s.out_bytes = 3;
+    let text = completion_stats(&s, true);
+    assert!(text.contains("节省") && text.contains("30.0%"));
+    assert_eq!(completion_stats(&s, false), "耗时 1.25 秒");
+}
+
 fn head(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     let Some(pr) = app.task.prog.clone() else {
         // 还没跑过任务：给一行说明，别留白板
         let r = row_rect(ui, 24.0);
-        put(ui, r, Align2::LEFT_CENTER, "暂无任务", theme::semibold(15.0), p.text2);
+        put(
+            ui,
+            r,
+            Align2::LEFT_CENTER,
+            "暂无任务",
+            theme::semibold(15.0),
+            p.text2,
+        );
         return;
     };
     let running = app.running();
@@ -440,29 +602,88 @@ fn head(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         Some((_, false)) => (false, true),
         None => (false, false),
     };
-    if !running{
-        if !app.desk.details && !app.task.run_is_verify && !failed && !cancelled{ui.add_space(((ui.available_height()-260.)*0.42).max(0.));}
+    if !running {
+        if let Some(batch) = &app.desk.failed {
+            ui.label(
+                egui::RichText::new(format!("批量解压 · {} 个归档待处理", batch.items.len()))
+                    .font(theme::semibold(18.))
+                    .color(p.warn),
+            );
+            return;
+        }
+        if !app.desk.details && !app.task.run_is_verify && !failed && !cancelled {
+            ui.add_space(((ui.available_height() - 260.) * 0.42).max(0.));
+        }
         ui.add_space(12.);
-        ui.vertical_centered(|ui|{
-            let (ic,color,label)=if failed{(Ic::Warn,p.err,"任务失败")}else if cancelled{(Ic::Stop,p.warn,"已取消")}else{(Ic::Check,p.ok,if app.task.run_is_verify{"校验通过"}else if app.task.run_is_extract{"解压完成"}else{"压缩完成"})};
-            let (r,_)=ui.allocate_exact_size(Vec2::splat(62.),Sense::hover());
-            ui.painter().circle_filled(r.center(),30.,theme::mix(p.bg,color,0.14));
-            widgets::icon(ui.painter(),r.center(),31.,ic,color,2.,p.bg);
+        ui.vertical_centered(|ui| {
+            let (ic, color, label) = if failed {
+                (Ic::Warn, p.err, "任务失败")
+            } else if cancelled {
+                (Ic::Stop, p.warn, "已取消")
+            } else {
+                (
+                    Ic::Check,
+                    p.ok,
+                    if app.task.run_is_verify {
+                        "校验通过"
+                    } else if app.task.run_is_extract {
+                        "解压完成"
+                    } else {
+                        "压缩完成"
+                    },
+                )
+            };
+            let (r, _) = ui.allocate_exact_size(Vec2::splat(62.), Sense::hover());
+            ui.painter()
+                .circle_filled(r.center(), 30., theme::mix(p.bg, color, 0.14));
+            widgets::icon(ui.painter(), r.center(), 31., ic, color, 2., p.bg);
             ui.add_space(10.);
             ui.label(egui::RichText::new(label).font(theme::semibold(23.)));
             ui.add_space(8.);
-            if !failed && !cancelled{
-                if let Some(s)=app.task.last.as_ref(){
-                    let file=if app.task.run_is_extract||app.task.run_is_verify{app.task.src.as_ref()}else{app.desk.output.as_ref()};
-                    if let Some(path)=file{ui.label(widgets::ellipsize(ui,&path.file_name().unwrap_or_default().to_string_lossy(),&theme::ui(14.),ui.available_width())).on_hover_text(path.display().to_string());}
-                    ui.add_space(14.);
-                    let mut stats=format!("{} 个文件    ·    {}",s.files,widgets::human_bytes(s.out_bytes));
-                    if !app.task.run_is_extract&&!app.task.run_is_verify && s.in_bytes>0 && s.out_bytes>0 {
-                        let saved=100.0*(1.-s.out_bytes as f64/s.in_bytes as f64);
-                        stats=format!("{}   →   {}     {} {:.1}%",widgets::human_bytes(s.in_bytes),widgets::human_bytes(s.out_bytes),if saved>=0.{"节省"}else{"增加"},saved.abs());
+            if !failed && !cancelled {
+                if let Some(s) = app.task.last.as_ref() {
+                    let file = if app.task.run_is_extract || app.task.run_is_verify {
+                        app.task.src.as_ref()
+                    } else {
+                        app.desk.output.as_ref()
+                    };
+                    if let Some(path) = file {
+                        ui.label(widgets::ellipsize(
+                            ui,
+                            &path.file_name().unwrap_or_default().to_string_lossy(),
+                            &theme::ui(14.),
+                            ui.available_width(),
+                        ))
+                        .on_hover_text(path.display().to_string());
                     }
-                    if app.task.run_is_verify{stats=format!("{} 个文件    ·    {}",s.files,widgets::human_bytes(s.in_bytes));}
+                    ui.add_space(14.);
+                    let mut stats = format!(
+                        "{} 个文件    ·    {}",
+                        s.files,
+                        widgets::human_bytes(s.out_bytes)
+                    );
+                    if !app.task.run_is_extract
+                        && !app.task.run_is_verify
+                        && s.in_bytes > 0
+                        && s.out_bytes > 0
+                    {
+                        stats = format!(
+                            "{}   →   {}",
+                            widgets::human_bytes(s.in_bytes),
+                            widgets::human_bytes(s.out_bytes)
+                        );
+                    }
+                    if app.task.run_is_verify {
+                        stats = format!(
+                            "{} 个文件    ·    {}",
+                            s.files,
+                            widgets::human_bytes(s.in_bytes)
+                        );
+                    }
                     ui.label(egui::RichText::new(stats).color(p.text2).size(15.));
+                    let extra =
+                        completion_stats(s, !app.task.run_is_extract && !app.task.run_is_verify);
+                    ui.label(egui::RichText::new(extra).color(p.text2).size(13.));
                 }
             }
         });
@@ -630,7 +851,12 @@ fn head(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         r,
         ("当前文件", theme::ui(11.0), p.text3),
         (
-            &format!("{} / {}    {:.0}%", widgets::human_bytes(got), widgets::human_bytes(size),100.*fr),
+            &format!(
+                "{} / {}    {:.0}%",
+                widgets::human_bytes(got),
+                widgets::human_bytes(size),
+                100. * fr
+            ),
             theme::mono(10.5),
             p.text3,
         ),
@@ -675,7 +901,8 @@ fn hash_rows(app: &App, ui: &mut egui::Ui, p: &Pal) {
     ui.add_space(6.0);
 }
 
-fn alert(ui: &mut egui::Ui, p: &Pal, msg: &str, hard: bool) {    let text = msg.trim();
+fn alert(ui: &mut egui::Ui, p: &Pal, msg: &str, hard: bool) {
+    let text = msg.trim();
     let color = if hard { p.err } else { p.warn };
     let font = theme::ui(12.0);
     let w = ui.available_width();
@@ -683,7 +910,11 @@ fn alert(ui: &mut egui::Ui, p: &Pal, msg: &str, hard: bool) {    let text = msg.
     let h = galley.size().y + 22.0;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
     let painter = ui.painter().clone();
-    painter.rect_filled(rect, CornerRadius::same(theme::RADIUS), theme::alpha(color, 20));
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(theme::RADIUS),
+        theme::alpha(color, 20),
+    );
     painter.rect_stroke(
         rect,
         CornerRadius::same(theme::RADIUS),
@@ -712,12 +943,7 @@ fn alert(ui: &mut egui::Ui, p: &Pal, msg: &str, hard: bool) {    let text = msg.
 
 fn list(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     // 行快照按版本号缓存：版本没变就不重拷；之后一律借用，不再每帧克隆整张表
-    let mut ver = app
-        .taskwin
-        .rows
-        .as_ref()
-        .map(|(v, _)| *v)
-        .unwrap_or(0);
+    let mut ver = app.taskwin.rows.as_ref().map(|(v, _)| *v).unwrap_or(0);
     let changed = app
         .task
         .prog
@@ -794,15 +1020,17 @@ fn list(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         .map(|(_, r)| r.as_slice())
         .unwrap_or(&[]);
 
-    // 文件表：吃掉这一页剩下的高度。卡片自带上下 6 的内边距，卡底与底栏之间留 8
+    // 文件表与底栏之间留 8。
     ui.add_space(8.0);
     let height = (ui.available_height() - 8.0).max(72.0);
     egui::Frame::new()
-        .fill(p.surface)
-        .corner_radius(CornerRadius::same(theme::RADIUS))
-        .inner_margin(egui::Margin::symmetric(10, 6))
+        .inner_margin(egui::Margin::symmetric(0, 6))
         .show(ui, |ui| {
             ui.set_height((height - 12.0).max(48.0));
+            let (header, _) = ui.allocate_exact_size(
+                Vec2::new(ui.available_width(), widgets::FILE_HEAD_H),
+                Sense::hover(),
+            );
             let view = ui.available_rect_before_wrap();
             let vis: Vec<&Row> = rows
                 .iter()
@@ -821,14 +1049,17 @@ fn list(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
             if sp.acted {
                 ui.data_mut(|d| d.insert_temp(ui.id().with("task-rows-follow"), false));
             }
-            let mut follow = ui
-                .data(|d| d.get_temp::<bool>(ui.id().with("task-rows-follow")).unwrap_or(true));
+            let mut follow = ui.data(|d| {
+                d.get_temp::<bool>(ui.id().with("task-rows-follow"))
+                    .unwrap_or(true)
+            });
             if !running {
                 follow = true;
                 ui.data_mut(|d| d.insert_temp(ui.id().with("task-rows-follow"), true));
             }
             let off = if running && follow { sp.max } else { sp.off };
             let viewport = sp.content_rect();
+            widgets::paint_file_head(ui, p, header, 44. + header.right() - viewport.right());
             let mut child = ui.new_child(
                 egui::UiBuilder::new()
                     .max_rect(Rect::from_min_size(
@@ -838,6 +1069,7 @@ fn list(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
                     .layout(egui::Layout::top_down(egui::Align::Min)),
             );
             child.set_clip_rect(viewport);
+            child.spacing_mut().item_spacing.y = 0.;
             // 筛完一行不剩（空表，或「只看失败」却没有失败行）
             if vis.is_empty() {
                 child.add_space(10.0);
@@ -856,7 +1088,10 @@ fn list(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
                 );
             }
             let t = ui.input(|i| i.time) as f32;
-            for r in &vis {
+            let first = (off / ROW_H).floor() as usize;
+            let end = ((off + viewport.height()) / ROW_H).ceil() as usize;
+            child.add_space(first as f32 * ROW_H);
+            for r in vis.iter().take(end).skip(first) {
                 row(&mut child, p, r, t);
             }
             crate::layout::scroll_end(ui, sp.at(off), p);
@@ -883,93 +1118,62 @@ fn sec_head(painter: &egui::Painter, p: &Pal, r: Rect, title: &str, right_w: f32
     let to = r.right() - right_w - 12.0;
     if to > from + 20.0 {
         painter.rect_filled(
-            Rect::from_min_max(Pos2::new(from, r.center().y - 0.5), Pos2::new(to, r.center().y + 0.5)),
+            Rect::from_min_max(
+                Pos2::new(from, r.center().y - 0.5),
+                Pos2::new(to, r.center().y + 0.5),
+            ),
             CornerRadius::ZERO,
             p.divider,
         );
     }
 }
 
-const ROW_H: f32 = 32.0;
+const ROW_H: f32 = widgets::FILE_ROW_H;
 
 fn row(ui: &mut egui::Ui, p: &Pal, r: &Row, t: f32) {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, ROW_H), Sense::hover());
     let painter = ui.painter().clone();
 
-    if resp.hovered() {
-        // 收缩而不是外扩，否则圆角会被列表裁剪成直角
-        painter.rect_filled(
-            rect.shrink2(Vec2::new(6.0, 2.0)),
-            CornerRadius::same(theme::RADIUS),
-            p.hover,
-        );
-    }
-
-    // 左：状态字形
-    let cx = Pos2::new(rect.left() + 12.0, rect.center().y);
+    widgets::file_row_bg(ui, p, rect);
+    let size = if r.size > 0 {
+        widgets::human_bytes(r.size)
+    } else {
+        "—".into()
+    };
+    let folder = r.name.ends_with(['/', '\\']);
+    let label = if r.note.is_empty() {
+        r.name.clone()
+    } else {
+        format!("{}　{}", r.name, r.note)
+    };
+    widgets::file_cells(
+        ui,
+        p,
+        rect,
+        44.,
+        widgets::FileEntry {
+            icon: widgets::file_icon(&r.name, folder),
+            name: &label,
+            kind: &widgets::file_kind(&r.name, folder),
+            size: &size,
+        },
+    );
+    let cx = Pos2::new(rect.right() - 20., rect.center().y);
     match r.state {
         RowState::Done => widgets::icon(&painter, cx, 13.0, Ic::Check, p.ok, 2.2, p.surface),
         RowState::Failed => widgets::icon(&painter, cx, 13.0, Ic::Warn, p.err, 2.1, p.surface),
         RowState::Active => spinner(&painter, cx, t, p.accent),
         RowState::Skipped => {
             painter.line_segment(
-                [
-                    Pos2::new(cx.x - 4.0, cx.y),
-                    Pos2::new(cx.x + 4.0, cx.y),
-                ],
+                [Pos2::new(cx.x - 4.0, cx.y), Pos2::new(cx.x + 4.0, cx.y)],
                 Stroke::new(2.0, p.text3),
             );
         }
         RowState::Queued => widgets::icon(&painter, cx, 12.0, Ic::File, p.text3, 1.9, p.surface),
     }
 
-    // 右：大小
-    let size = if r.size > 0 {
-        widgets::human_bytes(r.size)
-    } else {
-        String::new()
-    };
-    let mut right_w = 0.0;
-    if !size.is_empty() {
-        let galley = ui.fonts(|f| {
-            f.layout_no_wrap(size.clone(), theme::mono(10.5), p.text3)
-        });
-        right_w = galley.size().x + 10.0;
-        painter.galley(
-            Pos2::new(rect.right() - galley.size().x - 8.0, rect.center().y - galley.size().y / 2.0),
-            galley,
-            p.text3,
-        );
-    }
-
-    // 中：文件名（失败时把原因缀在后面）
-    let name_w = rect.width() - 26.0 - right_w;
-    let (text, color) = match r.state {
-        RowState::Failed => (format!("{}　{}", r.name, r.note), p.err),
-        RowState::Skipped => (
-            if r.note.is_empty() {
-                r.name.clone()
-            } else {
-                format!("{}　{}", r.name, r.note)
-            },
-            p.text3,
-        ),
-        RowState::Queued => (r.name.clone(), p.text3),
-        _ => (r.name.clone(), p.text2),
-    };
-    let font = theme::ui(12.0);
-    let shown = widgets::ellipsize(ui, &text, &font, name_w.max(40.0));
-    painter.text(
-        Pos2::new(rect.left() + 26.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        shown,
-        font,
-        color,
-    );
-    if resp.hovered() {
-        resp.on_hover_text(&text);
-    }
+    resp.on_hover_text(label);
 }
 
 /// 进行中：一段 270° 的弧在转。比马赛克式跳动更安静，也不会每帧重布局。
@@ -991,14 +1195,17 @@ fn spinner(painter: &egui::Painter, center: Pos2, t: f32, color: Color32) {
 // ---------------------------------------------------------------------------
 
 fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
+    let setup = app.taskwin.setup;
+    let height = if setup { 80. } else { FOOT_H };
     egui::TopBottomPanel::bottom("task-foot")
-        .exact_height(FOOT_H)
+        .show_separator_line(false)
+        .exact_height(height)
         .frame(
             egui::Frame::new()
-                .fill(p.surface)
+                .fill(if setup { p.bg } else { p.surface })
                 .inner_margin(egui::Margin {
                     left: PAD as i8,
-                    right: PAD as i8,
+                    right: PAD as i8 + if setup { 14 } else { 0 },
                     top: 0,
                     bottom: 0,
                 }),
@@ -1015,12 +1222,12 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
             );
             // 内容在底栏里垂直居中
             ui.allocate_ui_with_layout(
-                Vec2::new(ui.available_width(), FOOT_H - 1.0),
+                Vec2::new(ui.available_width(), height - 1.0),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-                        let running = app.running();
-                        let setup = app.taskwin.setup;
-                        // 左：已用时间 / 结果摘要 / 准备页的产出说明。
+                    let running = app.running();
+                    let setup = app.taskwin.setup;
+                    // 左：已用时间 / 结果摘要 / 准备页的产出说明。
                     // 分三档：完整版 → 短版 → 不画。按钮是右对齐的，给摘要的宽度必须
                     // 按按钮的实际占宽算，否则窗口一窄就压到按钮下面
                     let (full, short, color): (String, Option<String>, Color32) =
@@ -1028,7 +1235,7 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                             (Some(pr), true) => {
                                 let used = widgets::human_time(pr.elapsed());
                                 (
-                                    format!("已用 {}　·　{} 线程", used, app.opt.threads),
+                                    format!("已用 {used}"),
                                     Some(format!("已用 {used}")),
                                     p.text3,
                                 )
@@ -1037,14 +1244,8 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                                 let (t, c) = setup_foot(app);
                                 (t, None, c)
                             }
-                            _ => match app.task.last.as_ref() {
-                                Some(s) => (
-                                    format!("共 {} 个文件　·　耗时 {:.1}s", s.files, s.seconds),
-                                    Some(format!("{} 个文件 · {:.1}s", s.files, s.seconds)),
-                                    p.text3,
-                                ),
-                                None => (String::new(), None, p.text3),
-                            },
+                            // 完成页头部已经写明结果与文件数，底栏左侧不再重复。
+                            _ => (String::new(), None, p.text3),
                         };
                     // 先把右侧按钮摆好，量出最左那颗落在哪里；左边的说明再按剩下的宽度省略。
                     // 以前给按钮留死 240，四颗按钮时（打开归档 / 打开文件夹 / 校验 / 关闭）
@@ -1055,7 +1256,7 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                         if setup {
                             // 准备页：主键「开始」贴右，「取消」在它左边（取消 = 不做了，关窗退出）
                             let en = !app.busy() && app.start_blocker().is_none();
-                            let b = widgets::button(ui, p, "开始", Some(Ic::Play), true, en, 32.0);
+                            let b = widgets::button(ui, p, "开始", Some(Ic::Play), true, en, 44.0);
                             btn_left = btn_left.min(b.rect.left());
                             if b.clicked() && en {
                                 app.start(ui.ctx());
@@ -1063,13 +1264,40 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                             if let Some(why) = app.start_blocker() {
                                 b.on_hover_text(why);
                             }
-                            let b = widgets::button(ui, p, "取消", None, false, true, 32.0);
+                            let b = widgets::button(ui, p, "取消", None, false, true, 44.0);
                             btn_left = btn_left.min(b.rect.left());
                             if b.clicked() {
                                 close_window(app);
                                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                             }
                         } else if running {
+                            if app.desk.current.as_ref().is_some_and(|r| {
+                                !r.elevated
+                                    && r.opts.mode == crate::engine::Mode::Compress
+                                    && (r.opts.format == crate::engine::Format::Csa
+                                        || (r.opts.format == crate::engine::Format::Zip
+                                            && !r.encrypted))
+                            }) && app.task.job.is_some()
+                                && app.task.conflict.is_none()
+                            {
+                                if let Some(pr) = &app.task.prog {
+                                    let paused = pr.paused();
+                                    let b = widgets::button(
+                                        ui,
+                                        p,
+                                        if paused { "继续" } else { "暂停" },
+                                        None,
+                                        false,
+                                        !pr.cancelled(),
+                                        32.,
+                                    );
+                                    btn_left = btn_left.min(b.rect.left());
+                                    if b.on_hover_text("在下一个文件或分块边界暂停").clicked()
+                                    {
+                                        pr.set_paused(!paused);
+                                    }
+                                }
+                            }
                             let b = widgets::button(ui, p, "取消", None, false, true, 32.0);
                             btn_left = btn_left.min(b.rect.left());
                             if b.clicked() {
@@ -1084,25 +1312,27 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                                 if app.task.run_is_extract || app.task.run_is_verify {
                                     app.task.src.clone().filter(|p| p.exists())
                                 } else {
-                                    app.desk.output.clone().filter(|p|p.is_file())
+                                    app.desk.output.clone().filter(|p| p.is_file())
                                 }
                             } else {
                                 None
                             };
-                            let b = widgets::button(ui, p, "关闭", None, false, true, 32.0);
-                            btn_left = btn_left.min(b.rect.left());
-                            if b.clicked() {
-                                close_window(app);
-                                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                            }
-                            // 解压成功后可以直接对原归档做完整性校验
-                            if app.task.last_ok && app.task.run_is_extract {
-                                if let Some(src) = app.task.src.clone() {
-                                    let b = widgets::button(ui, p, "校验", Some(Ic::Check), false, true, 32.0);
-                                    btn_left = btn_left.min(b.rect.left());
-                                    if b.clicked() {
-                                        app.start_verify(src);
-                                    }
+                            // 顺序按视觉从左到右排：关闭 · 校验 · 打开文件夹 · 打开归档（主键贴右）。
+                            // 这一段是 right_to_left 布局，所以先摆最右的主键。
+                            // 任务做完直接进操作窗口：不用回主界面再从右键里找
+                            if let Some(arc) = open_arc {
+                                let b = widgets::button_ex(
+                                    ui,
+                                    p,
+                                    "打开归档",
+                                    Some(Ic::Archive),
+                                    widgets::BtnKind::Primary,
+                                    true,
+                                    32.0,
+                                );
+                                btn_left = btn_left.min(b.rect.left());
+                                if b.clicked() {
+                                    super::previewwin::open(app, arc);
                                 }
                             }
                             // 只在本次任务正常结束时才有「它解出来的那个目录」可开；
@@ -1111,12 +1341,12 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                                 && app.task.last.is_some()
                                 && !app.task.run_is_verify
                             {
-                                let b = widgets::button(
+                                let b = widgets::button_ex(
                                     ui,
                                     p,
                                     "打开文件夹",
                                     Some(Ic::Folder),
-                                    false,
+                                    widgets::BtnKind::Ghost,
                                     true,
                                     32.0,
                                 );
@@ -1125,21 +1355,29 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                                     sysdlg::reveal_dir(&app.open_target());
                                 }
                             }
-                            // 任务做完直接进操作窗口：不用回主界面再从右键里找
-                            if let Some(arc) = open_arc {
-                                let b = widgets::button(
-                                    ui,
-                                    p,
-                                    "打开归档",
-                                    Some(Ic::Archive),
-                                    true,
-                                    true,
-                                    32.0,
-                                );
-                                btn_left = btn_left.min(b.rect.left());
-                                if b.clicked() {
-                                    super::previewwin::open(app, arc);
+                            // 解压成功后可以直接对原归档做完整性校验
+                            if app.task.last_ok && app.task.run_is_extract {
+                                if let Some(src) = app.task.src.clone() {
+                                    let b = widgets::button_ex(
+                                        ui,
+                                        p,
+                                        "校验",
+                                        Some(Ic::Check),
+                                        widgets::BtnKind::Ghost,
+                                        true,
+                                        32.0,
+                                    );
+                                    btn_left = btn_left.min(b.rect.left());
+                                    if b.clicked() {
+                                        app.start_verify(src);
+                                    }
                                 }
+                            }
+                            let b = widgets::button(ui, p, "关闭", None, false, true, 32.0);
+                            btn_left = btn_left.min(b.rect.left());
+                            if b.clicked() {
+                                close_window(app);
+                                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                             }
                         }
                     });
@@ -1153,12 +1391,14 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                                     .x
                             }) <= room
                         };
-                        let text = if room >= 24.0 && fits(&full) {
-                            Some(full.clone())
-                        } else if room >= 24.0 {
-                            short.filter(|s| fits(s))
-                        } else {
+                        let text = if room < 24.0 {
                             None
+                        } else if fits(&full) {
+                            Some(full.clone())
+                        } else if let Some(s) = short.filter(|s| fits(s)) {
+                            Some(s)
+                        } else {
+                            Some(widgets::ellipsize(ui, &full, &f, room))
                         };
                         if let Some(t) = text {
                             ui.painter().text(
@@ -1170,6 +1410,7 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                             );
                         }
                     }
-            });
+                },
+            );
         });
 }

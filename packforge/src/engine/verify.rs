@@ -22,7 +22,9 @@ pub struct Report {
 
 /// 校验一个归档并返回哈希。分卷归档按用户选中的那一卷计算文件哈希。
 pub fn test_and_hash(src: &Path, password: Option<&str>, prog: &Progress) -> Result<Report> {
-    let out = test_archive(src, password, prog)?;
+    let out = if super::archive::sniff(src)?.container == super::archive::Container::Csa {
+        super::Outcome { files: 1, bytes: super::csa::verify(src, prog)? }
+    } else { test_archive(src,password,prog)? };
     let (sha256, blake3) = hash_file(src, prog)?;
     Ok(Report {
         files: out.files,
@@ -32,7 +34,7 @@ pub fn test_and_hash(src: &Path, password: Option<&str>, prog: &Progress) -> Res
     })
 }
 
-fn hash_file(src: &Path, prog: &Progress) -> Result<(String, String)> {
+pub(crate) fn hash_file(src: &Path, prog: &Progress) -> Result<(String, String)> {
     let path = long_path(src.to_path_buf());
     let mut f = File::open(&path)
         .with_context(|| format!("打开文件失败：{}", src.display()))?;

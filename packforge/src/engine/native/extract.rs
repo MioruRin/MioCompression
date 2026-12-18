@@ -558,10 +558,11 @@ unsafe fn run_extract(
             .filter_map(|&i| items.get(i as usize))
             .filter(|e| !e.is_dir)
             .map(|e| e.size)
-            .sum(),
-        None => items.iter().filter(|e| !e.is_dir).map(|e| e.size).sum(),
+            .fold(0, u64::saturating_add),
+        None => items.iter().filter(|e| !e.is_dir).map(|e| e.size).fold(0, u64::saturating_add),
     };
-    prog.set_total_floor(prog.done() + total);
+    crate::engine::space::ensure(target, total, "解压目录")?;
+    prog.set_total_floor(prog.done().saturating_add(total));
     prog.set_phase("原生引擎解压…");
 
     let mut sink = Sink {

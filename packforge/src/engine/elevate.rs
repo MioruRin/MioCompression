@@ -124,7 +124,7 @@ impl JobSpec {
         line("route",&format!("{:?}",self.route));
         if self.overwrite {line("overwrite","1");}
         if let Some(p) = &self.password {
-            if !p.trim().is_empty() {
+            if !p.is_empty() {
                 line("pw", p);
             }
         }
@@ -190,7 +190,7 @@ impl JobSpec {
                 Some(("vrf", v)) => spec.verify = v != "0",
                 Some(("name", v)) => spec.out_name = Some(v.to_string()),
                 Some(("in", v)) => spec.inputs.push(PathBuf::from(v)),
-                Some(("route",v))=>{use super::conflicts::Route;spec.route=match v{"Direct"=>Route::Direct,"Folders"=>Route::Folders,"Sources"=>Route::Sources,"SourceFolders"=>Route::SourceFolders,"Smart"=>Route::Smart,_=>Route::Direct};},
+                Some(("route",v))=>{use super::conflicts::Route;spec.route=match v{"Direct"=>Route::Direct,"Folders"=>Route::Folders,"Sources"=>Route::Sources,"SourceFolders"=>Route::SourceFolders,"Smart"=>Route::Smart,"SourceSmart"=>Route::SourceSmart,_=>Route::Direct};},
                 Some(("overwrite","1"))=>spec.overwrite=true,
                 Some(("out", v)) => spec.out_dir = PathBuf::from(v),
                 Some(("pw", v)) => spec.password = Some(v.to_string()),
@@ -217,6 +217,8 @@ pub struct Final {
     /// 输出目录与每个包的顶级目录（成功时有意义）
     pub dest: PathBuf,
     pub tops: Vec<PathBuf>,
+    /// 输入字节、输出字节、文件数与秒数，不能从多阶段任务进度反推。
+    pub stats: Option<(u64, u64, usize, f64)>,
 }
 
 /// 状态文件的读写句柄。`path` 是主状态文件，`.ask` / `.ans` / `.cancel` 由它派生。
@@ -264,6 +266,15 @@ impl Report {
             fin.fail.as_ref().map(detail_of).unwrap_or_default(),
             tops
         );
+        if let Some((input, output, files, seconds)) = fin.stats {
+            out.push_str(&format!("T{SEP}{input}{SEP}{output}{SEP}{files}{SEP}{seconds}\n"));
+        }
+        if let Some(Fail::Batch(items)) = &fin.fail {
+            for (index, cause) in items {
+                let detail = detail_of(cause).replace([SEP, '\n', '\r'], " ");
+                out.push_str(&format!("B{SEP}{index}{SEP}{}{SEP}{detail}\n", cause.code()));
+            }
+        }
         if let Some(p) = prog {
             out.push_str(&encode(&p.snapshot()));
         }
@@ -330,7 +341,22 @@ impl Report {
                         fail,
                         dest: f.get(2).map(PathBuf::from).unwrap_or_default(),
                         tops,
+                        stats: None,
                     });
+                }
+                Some("T") if f.len() == 5 => {
+                    if let (Some(end), Ok(input), Ok(output), Ok(files), Ok(seconds)) =
+                        (&mut fin, f[1].parse(), f[2].parse(), f[3].parse(), f[4].parse())
+                    {
+                        end.stats = Some((input, output, files, seconds));
+                    }
+                }
+                Some("B") if f.len() == 4 && f[2] != "B" => {
+                    if let (Some(Final { fail: Some(Fail::Batch(items)), .. }), Ok(index)) =
+                        (&mut fin, f[1].parse::<usize>())
+                    {
+                        items.push((index, Fail::from_code(f[2], f[3])));
+                    }
                 }
                 Some("S") => {
                     any = true;
@@ -446,6 +472,7 @@ pub fn run_job_file(job_path: &Path, report_path: &Path) -> bool {
                     fail: Some(Fail::Other(format!("读取作业文件失败：{e}"))),
                     dest: PathBuf::new(),
                     tops: Vec::new(),
+                    stats: None,
                 },
                 None,
             );
@@ -507,6 +534,7 @@ pub fn run_job_file(job_path: &Path, report_path: &Path) -> bool {
     report.finish(
         &Final {
             fail: result.as_ref().err().cloned(),
+            stats: result.as_ref().ok().map(|s| (s.in_bytes, s.out_bytes, s.files, s.seconds)),
             dest: result.as_ref().map(|s| s.dest.clone()).unwrap_or(dest),
             tops: result.as_ref().map(|s| s.tops.clone()).unwrap_or_default(),
         },
@@ -577,7 +605,7 @@ mod spec_tests {
             out_name: Some("测试 备份.zip".into()),
             inputs: vec![PathBuf::from(r"C:\a\b.txt"), PathBuf::from(r"C:\a\c")],
             out_dir: PathBuf::from(r"C:\out"),
-            password: Some("pw-123".into()),
+            password: Some(" pw-123 ".into()),
             skip: false, route:Default::default(), overwrite:false,
         };
         spec.write(&p).unwrap();
@@ -596,7 +624,7 @@ mod spec_tests {
         assert_eq!(got.out_name.as_deref(), Some("测试 备份.zip"));
         assert_eq!(got.inputs.len(), 2);
         assert_eq!(got.out_dir, PathBuf::from(r"C:\out"));
-        assert_eq!(got.password.as_deref(), Some("pw-123"));
+        assert_eq!(got.password.as_deref(), Some(" pw-123 "));
 
         let opts = opts_of(&got);
         assert!(matches!(opts.mode, Mode::Compress));
@@ -619,6 +647,7 @@ mod spec_tests {
         rep.finish(
             &Final {
                 fail: None,
+                stats: Some((1331, 702, 43, 0.25)),
                 dest: PathBuf::from(r"C:\Users\Public\Desktop"),
                 tops: Vec::new(),
             },
@@ -631,7 +660,18 @@ mod spec_tests {
         assert_eq!(snap.files_done, 1);
         assert_eq!(snap.rows.len(), 1);
         assert_eq!(snap.rows[0].state, RowState::Done);
-        assert!(fin.is_some_and(|f| f.fail.is_none()));
+        let end = fin.unwrap();
+        assert!(end.fail.is_none());
+        assert_eq!(end.stats, Some((1331, 702, 43, 0.25)));
+        rep.cleanup();
+    }
+
+    #[test]
+    fn batch_report_keeps_archive_indexes_and_password_errors() {
+        let rep = Report::new(tmp("batch"));
+        let fail = Fail::Batch(vec![(1, Fail::WrongPassword), (3, Fail::Other("坏包".into()))]);
+        rep.finish(&Final { fail: Some(fail.clone()), dest: PathBuf::new(), tops: vec![], stats: None }, None);
+        assert_eq!(rep.read().1.unwrap().fail, Some(fail));
         rep.cleanup();
     }
 

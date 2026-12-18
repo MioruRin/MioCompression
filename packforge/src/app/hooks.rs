@@ -151,6 +151,36 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
             }
         }
     }
+    #[cfg(feature = "shot")]
+    if env_os("MIO_HISTORY_DEMO") {
+        for (name, result) in [
+            ("设计素材与项目备份_归档版本_完整文件夹_2026_12_15.zip", "已完成   ·   3.2 秒"),
+            ("照片备份.7z", "失败   ·   输出目录空间不足，请选择其他目录后重试。"),
+            ("项目资料.zip", "已取消"),
+        ] {
+            let opts = engine::JobOptions {
+                mode: engine::Mode::Compress, format: engine::Format::Zip,
+                algo: engine::algo::Algo::Deflate, level: 5, threads: 4,
+                block_mb: 4, volume_mb: 0, solid: false, head_encrypt: false,
+                dict_mb: 16, verify: true, inputs: vec![name.into()],
+                out_dir: "D:/Documents/Archives".into(), out_name: Some(name.into()),
+                password: None, entries: None,
+            };
+            let mut record = view::desk::Record::new(opts, engine::conflicts::Route::Direct, None);
+            record.result = result.into();
+            if env_os("MIO_PENDING_DEMO") {
+                app.desk.queue.hold = true;
+                app.desk.queue.waiting.push_back(record.clone());
+            }
+            app.desk.history.push(record);
+        }
+    }
+    #[cfg(feature = "shot")]
+    if env_os("MIO_MANUAL_PREVIEW") { app.pv.panel = true; }
+    #[cfg(feature = "shot")]
+    if env_os("MIO_TOOLS_OPEN") {
+        app.tools.expanded = true;
+    }
     // MIO_OPEN=<下拉框的名字>：让它一启动就是展开的（quick-format / quick-algo）
     if let Some(v) = env("MIO_OPEN") {
         ctx.data_mut(|d| d.insert_temp(egui::Id::new(("dd-open", v.as_str())), true));
@@ -329,6 +359,7 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
     // 视觉检查用：密码追问弹窗。MIO_PWASK=pick 时连密码库列表一起展开。
     if let Some(kind) = env("MIO_PWASK") {
         app.pw.pw_ask = Some(PwAsk {
+            retry: None,
             pw: String::new(),
             note: if kind == "pick" {
                 String::new()
@@ -348,5 +379,25 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
     // 点开始以后跑的是压缩还是解压」这类分流问题，不必用鼠标点。
     if env_os("MIO_AUTOSTART") {
         app.start(ctx);
+    }
+}
+
+/// 原生弹层首帧只测量布局，等待定位及淡入结束后再保存。
+#[cfg(feature = "shot")]
+pub(super) fn capture_popup(ctx: &egui::Context) {
+    let Some(path) = std::env::var_os("MIO_POPUP_SHOT") else { return };
+    if let Some(image) = ctx.input(|i| i.events.iter().find_map(|event| match event {
+        egui::Event::Screenshot { image, .. } => Some(image.clone()),
+        _ => None,
+    })) {
+        let pixels: Vec<_> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
+        image::save_buffer(std::path::PathBuf::from(path), &pixels, image.width() as u32,
+            image.height() as u32, image::ColorType::Rgba8).unwrap();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    } else {
+        if ctx.input(|i| i.time) > 0.45 && ctx.cumulative_pass_nr() >= 6 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+        }
+        ctx.request_repaint();
     }
 }

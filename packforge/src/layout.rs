@@ -8,7 +8,8 @@
 //! 横坐标以 1000 为设计宽、按窗口实际宽度映射，纵向保持 1:1。
 
 use egui::{
-    Align2, Color32, CornerRadius, FontId, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2,
+    Align2, Color32, CornerRadius, FontId, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
+    Vec2,
 };
 
 use crate::theme::{self, Pal};
@@ -22,13 +23,10 @@ pub const DW: f32 = 1000.0;
 // 这三组数就是「卡片设计规范」的全部：卡内任何元素的 y 都由它们推出来，
 // 不再各自手写常数。改字号或行距只改这里，14 张卡一起跟着变。
 //
-//   top ──── TITLE_DY ──▶ 标题中心
 //   末行中心 ── TAIL_DY ─▶ 卡底
 //
 /// 左右内边距
 pub const PAD_X: f32 = 18.0;
-/// 卡顶 → 标题中心
-pub const TITLE_DY: f32 = 20.0;
 /// 末行中心 → 卡底
 pub const TAIL_DY: f32 = 26.0;
 
@@ -38,7 +36,6 @@ pub enum Btn {
     Primary,
     /// 次级：浅底 + 描边
     Ghost,
-
 }
 
 pub struct Sk<'a, 'b> {
@@ -150,7 +147,12 @@ pub fn scroll_end(ui: &mut Ui, sp: ScrollPos, pal: &Pal) {
 
 /// 滚轮：内容没超出就不吃，事件留给外层。
 fn scroll_wheel(ui: &mut Ui, view: Rect, off: f32, max: f32) -> f32 {
-    if max <= 0.5 || !ui.ctx().pointer_latest_pos().is_some_and(|q| view.contains(q)) {
+    if max <= 0.5
+        || !ui
+            .ctx()
+            .pointer_latest_pos()
+            .is_some_and(|q| view.contains(q))
+    {
         return off;
     }
     let dy = ui.input_mut(|i| {
@@ -179,7 +181,11 @@ fn scroll_thumb(view: Rect, off: f32, max: f32, bar_x: f32) -> (Rect, f32) {
     let total = track.height();
     let content = total + max.max(0.0);
     let h = (total * total / content.max(1.0)).clamp(26.0f32.min(total), total);
-    let t = if max > 0.0 { (off / max).clamp(0.0, 1.0) } else { 0.0 };
+    let t = if max > 0.0 {
+        (off / max).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let top = track.top() + (total - h) * t;
     (
         Rect::from_min_size(Pos2::new(bar_x - 1.5, top), Vec2::new(3.0, h)),
@@ -189,7 +195,14 @@ fn scroll_thumb(view: Rect, off: f32, max: f32, bar_x: f32) -> (Rect, f32) {
 
 /// 拖动滑块 / 点轨道。命中带比条宽：7px 半宽，抓起来才不费劲。
 /// 返回 (新偏移, 这一帧有没有用户动作)。
-fn scroll_drag(ui: &mut Ui, view: Rect, off: f32, max: f32, key: egui::Id, bar_x: f32) -> (f32, bool) {
+fn scroll_drag(
+    ui: &mut Ui,
+    view: Rect,
+    off: f32,
+    max: f32,
+    key: egui::Id,
+    bar_x: f32,
+) -> (f32, bool) {
     if max <= 0.5 {
         return (off, false);
     }
@@ -240,7 +253,9 @@ fn scroll_draw(ui: &Ui, pal: &Pal, sp: &ScrollPos, off: f32) {
         Pos2::new(bar_x + BAR_GRAB, view.bottom()),
     );
     let hot = ui.rect_contains_pointer(strip) || ui.ctx().is_being_dragged(sp.key.with("bar"));
-    let t = ui.ctx().animate_bool_responsive(sp.key.with("bar_hover"), hot);
+    let t = ui
+        .ctx()
+        .animate_bool_responsive(sp.key.with("bar_hover"), hot);
     let scroll = ui.spacing().scroll;
     let width = egui::lerp(scroll.floating_width..=scroll.bar_width, t);
     let idle = if ui.rect_contains_pointer(view) {
@@ -251,11 +266,15 @@ fn scroll_draw(ui: &Ui, pal: &Pal, sp: &ScrollPos, off: f32) {
     let opacity = egui::lerp(idle..=scroll.interact_handle_opacity, t);
     let p = ui.painter().with_clip_rect(view.intersect(ui.clip_rect()));
     let track = scroll_track(view);
-    let radius = CornerRadius::same(3);
+    let radius = CornerRadius::same(theme::RADIUS);
     p.rect_filled(
-        Rect::from_center_size(Pos2::new(bar_x, track.center().y), Vec2::new(width, track.height())),
+        Rect::from_center_size(
+            Pos2::new(bar_x, track.center().y),
+            Vec2::new(width, track.height()),
+        ),
         radius,
-        pal.text.gamma_multiply(scroll.interact_background_opacity * t),
+        pal.text
+            .gamma_multiply(scroll.interact_background_opacity * t),
     );
     p.rect_filled(
         Rect::from_center_size(thumb.center(), Vec2::new(width, thumb.height())),
@@ -267,7 +286,13 @@ fn scroll_draw(ui: &Ui, pal: &Pal, sp: &ScrollPos, off: f32) {
 impl<'a, 'b> Sk<'a, 'b> {
     pub fn new(ui: &'a mut Ui, pal: &'b Pal, o: Pos2, k: f32) -> Self {
         let clip = ui.clip_rect();
-        Self { ui, pal, o, k, clip }
+        Self {
+            ui,
+            pal,
+            o,
+            k,
+            clip,
+        }
     }
 
     /// 同坐标、不同裁剪区的子画笔。
@@ -295,7 +320,7 @@ impl<'a, 'b> Sk<'a, 'b> {
         Rect::from_min_size(Pos2::new(self.x(x), self.y(y)), Vec2::new(self.w(w), h))
     }
 
-    fn id(&self, r: Rect) -> egui::Id {
+    pub(super) fn id(&self, r: Rect) -> egui::Id {
         self.ui
             .id()
             .with((r.left().to_bits(), r.top().to_bits(), r.width().to_bits()))
@@ -307,7 +332,8 @@ impl<'a, 'b> Sk<'a, 'b> {
     }
 
     pub fn fill(&self, r: Rect, radius: f32, c: Color32) {
-        self.painter().rect_filled(r, CornerRadius::same(rad(radius)), c);
+        self.painter()
+            .rect_filled(r, CornerRadius::same(rad(radius)), c);
     }
 
     pub fn stroke(&self, r: Rect, radius: f32, c: Color32, w: f32) {
@@ -323,7 +349,6 @@ impl<'a, 'b> Sk<'a, 'b> {
     pub fn card(&self, x: f32, y: f32, w: f32, h: f32) {
         let r = self.rect(x, y, w, h);
         self.fill(r, theme::RADIUS as f32, self.pal.card);
-        self.stroke(r, theme::RADIUS as f32, self.pal.border, 1.0);
     }
 
     /// 卡高由末行中心算出来：末行 + `TAIL_DY` 就是卡底。
@@ -333,11 +358,9 @@ impl<'a, 'b> Sk<'a, 'b> {
     }
 
     pub fn hair(&self, x: f32, y: f32, w: f32) {
-        let r = Rect::from_min_size(
-            Pos2::new(self.x(x), self.y(y)),
-            Vec2::new(self.w(w), 1.0),
-        );
-        self.painter().rect_filled(r, CornerRadius::ZERO, self.pal.divider);
+        let r = Rect::from_min_size(Pos2::new(self.x(x), self.y(y)), Vec2::new(self.w(w), 1.0));
+        self.painter()
+            .rect_filled(r, CornerRadius::ZERO, self.pal.divider);
     }
 
     pub fn text(
@@ -349,20 +372,17 @@ impl<'a, 'b> Sk<'a, 'b> {
         font: FontId,
         color: Color32,
     ) {
-        self.painter()
-            .text(Pos2::new(self.x(x), self.y(y)), anchor, s.to_string(), font, color);
+        self.painter().text(
+            Pos2::new(self.x(x), self.y(y)),
+            anchor,
+            s.to_string(),
+            font,
+            color,
+        );
     }
 
     /// 单行左对齐 + 省略号
-    pub fn text_clip(
-        &self,
-        x: f32,
-        y: f32,
-        max_w: f32,
-        s: &str,
-        font: FontId,
-        color: Color32,
-    ) {
+    pub fn text_clip(&self, x: f32, y: f32, max_w: f32, s: &str, font: FontId, color: Color32) {
         let shown = self.ellipsis(s, &font, self.w(max_w));
         self.text(x, y, Align2::LEFT_CENTER, shown, font, color);
     }
@@ -408,7 +428,11 @@ impl<'a, 'b> Sk<'a, 'b> {
             0.1,
         );
         if hv > 0.001 {
-            self.fill(r, theme::RADIUS as f32, theme::alpha(self.pal.text2, (22.0 * hv) as u8));
+            self.fill(
+                r,
+                theme::RADIUS as f32,
+                theme::alpha(self.pal.text2, (22.0 * hv) as u8),
+            );
         }
         let color = if enabled {
             theme::mix(self.pal.text2, self.pal.text, hv)
@@ -423,7 +447,9 @@ impl<'a, 'b> Sk<'a, 'b> {
             color,
         );
         if enabled && resp.hovered() {
-            self.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            self.ui
+                .ctx()
+                .set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         resp
     }
@@ -433,7 +459,11 @@ impl<'a, 'b> Sk<'a, 'b> {
         let resp = self.ui.interact(r, id, egui::Sense::click());
         let hv = widgets::anim_bool(self.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.1);
         if hv > 0.001 {
-            self.fill(r, theme::RADIUS as f32, theme::alpha(self.pal.text2, (22.0 * hv) as u8));
+            self.fill(
+                r,
+                theme::RADIUS as f32,
+                theme::alpha(self.pal.text2, (22.0 * hv) as u8),
+            );
         }
         widgets::icon(
             &self.painter(),
@@ -445,15 +475,31 @@ impl<'a, 'b> Sk<'a, 'b> {
             self.pal.card,
         );
         if resp.hovered() {
-            self.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            self.ui
+                .ctx()
+                .set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         resp
     }
 
     // ---- 页面骨架 --------------------------------------------------------    /// 页头：24px 标题 + 36px 处的说明。两者共用同一份坐标，六页一致。
     pub fn head(&self, title: &str, sub: &str) {
-        self.text(0.0, 13.0, Align2::LEFT_CENTER, title, theme::semibold(24.0), self.pal.text);
-        self.text(0.0, 45.0, Align2::LEFT_CENTER, sub, theme::ui(12.5), self.pal.text3);
+        self.text(
+            0.0,
+            13.0,
+            Align2::LEFT_CENTER,
+            title,
+            theme::semibold(21.0),
+            self.pal.text,
+        );
+        self.text(
+            0.0,
+            45.0,
+            Align2::LEFT_CENTER,
+            sub,
+            theme::ui(12.5),
+            self.pal.text3,
+        );
     }
 
     /// 段标题：左侧小字 + 细线 + 右侧说明。`y` 是这一行的中心线。
@@ -494,150 +540,73 @@ impl<'a, 'b> Sk<'a, 'b> {
     }
 
     // ---- 控件 ------------------------------------------------------------
-    /// 按钮。宽度由 `btn_w` 算，调用方给矩形。
+    /// 按钮。宽度由 `btn_w` 算，调用方给矩形；外观统一走 `widgets::paint_button`。
     pub fn button(&self, r: Rect, label: &str, icon: Option<Ic>, kind: Btn) -> Response {
         let resp = self.ui.interact(r, self.id(r), Sense::click());
         let hov = widgets::anim_bool(self.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.10);
         let press = resp.is_pointer_button_down_on();
-        let p = self.pal;
-        let radius = theme::RADIUS as f32;
-
-        let (mut bg, mut bd, fg) = match kind {
-            Btn::Primary => (p.accent, p.accent, p.on_accent),
-            Btn::Ghost => (p.card_alt, p.border, p.text),
-
+        let k = match kind {
+            Btn::Primary => widgets::BtnKind::Primary,
+            Btn::Ghost => widgets::BtnKind::Ghost,
         };
-        match kind {
-            Btn::Primary => {
-                bg = theme::mix(p.accent, theme::mix(p.accent, Color32::WHITE, 0.10), hov);
-                bd = bg;
-                if press {
-                    bg = theme::mix(p.accent, Color32::BLACK, 0.08);
-                }
-            }
-            Btn::Ghost => {
-                bg = theme::mix(bg, p.hover_strong, hov);
-                bd = theme::mix(bd, p.accent, hov * 0.35);
-            }
-        }
-        self.fill(r, radius, bg);
-        if bd != Color32::TRANSPARENT {
-            self.stroke(r, radius, bd, 1.0);
-        }
-
-        let font = if kind == Btn::Primary {
-            theme::semibold(13.0)
-        } else {
-            theme::ui(12.5)
-        };
-        let tw = self.measure(label, &font);
-        let icon_w = if icon.is_some() { 17.0 } else { 0.0 };
-        let total = tw + icon_w;
-        let left = r.center().x - self.w(total) / 2.0;
-        if let Some(ic) = icon {
-            let sz = if kind == Btn::Primary { 12.0 } else { 14.0 };
-            widgets::icon(
-                &self.painter(),
-                Pos2::new(left + self.w(6.0), r.center().y),
-                sz,
-                ic,
-                fg,
-                1.9,
-                bg,
-            );
-        }
-        self.painter().text(
-            Pos2::new(left + self.w(icon_w), r.center().y),
-            Align2::LEFT_CENTER,
+        widgets::paint_button(
+            &self.painter(),
+            r,
+            self.pal,
             label,
-            font,
-            fg,
+            icon,
+            k,
+            widgets::ButtonState {
+                hover: hov,
+                press,
+                enabled: true,
+            },
         );
         if resp.hovered() {
-            self.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            self.ui
+                .ctx()
+                .set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         resp
     }
 
     pub fn btn_w(&self, label: &str, icon: bool, kind: Btn) -> f32 {
-        let font = if kind == Btn::Primary {
-            theme::semibold(13.0)
-        } else {
-            theme::ui(12.5)
+        let font = match kind {
+            Btn::Primary => theme::semibold(13.5),
+            Btn::Ghost => theme::ui(13.),
         };
-        let pad = 16.0;
-        self.measure(label, &font) + pad * 2.0 + if icon { 19.0 } else { 0.0 }
+        self.measure(label, &font) + 32.0 + if icon { 20.0 } else { 0.0 }
     }
 
-    /// 弹窗按钮：高 32、字号 14、最小宽 76。
+    /// 弹窗按钮：主键用 Primary，其余用 Secondary（浅底 + 描边）。
     pub fn mbtn(&self, r: Rect, label: &str, icon: Option<Ic>, primary: bool) -> Response {
         let resp = self.ui.interact(r, self.id(r), Sense::click());
         let hov = widgets::anim_bool(self.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.10);
-        let p = self.pal;
-        let (bg, bd, fg) = if primary {
-            let bg = theme::mix(p.accent, theme::mix(p.accent, Color32::WHITE, 0.10), hov);
-            (bg, bg, p.on_accent)
+        let k = if primary {
+            widgets::BtnKind::Primary
         } else {
-            (
-                theme::mix(p.card_alt, p.hover_strong, hov),
-                theme::mix(p.border, p.text3, hov * 0.4),
-                p.text,
-            )
+            widgets::BtnKind::Secondary
         };
-        self.fill(r, theme::RADIUS as f32, bg);
-        self.stroke(r, theme::RADIUS as f32, bd, 1.0);
-        let font = if primary {
-            theme::semibold(14.0)
-        } else {
-            theme::ui(14.0)
-        };
-        let tw = self.measure(label, &font);
-        let iw = if icon.is_some() { 23.0 } else { 0.0 };
-        let left = r.center().x - self.w(tw + iw) / 2.0;
-        if let Some(ic) = icon {
-            widgets::icon(
-                &self.painter(),
-                Pos2::new(left + self.w(7.5), r.center().y),
-                15.0,
-                ic,
-                if primary { fg } else { p.accent },
-                1.9,
-                bg,
-            );
-        }
-        self.painter().text(
-            Pos2::new(left + self.w(iw), r.center().y),
-            Align2::LEFT_CENTER,
+        widgets::paint_button(
+            &self.painter(),
+            r,
+            self.pal,
             label,
-            font,
-            fg,
+            icon,
+            k,
+            widgets::ButtonState {
+                hover: hov,
+                press: false,
+                enabled: true,
+            },
         );
         if resp.hovered() {
-            self.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            self.ui
+                .ctx()
+                .set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         resp
     }
-
-    /// 开关：32×18，圆点 14。
-    pub fn switch(&self, x: f32, cy: f32, on: bool) -> Response {
-        // 轨道 34×20、钮径 14、四周统一留 3。左右对称，开关两种状态看起来
-        // 才是一颗钮在轨道里滑动，而不是「贴边」。
-        const TRACK_W: f32 = 34.0;
-        const TRACK_H: f32 = 20.0;
-
-        let r = Rect::from_center_size(
-            Pos2::new(self.x(x + TRACK_W / 2.0), self.y(cy)),
-            Vec2::new(TRACK_W, TRACK_H),
-        );
-        let resp = self.ui.interact(r, self.id(r), Sense::click());
-        let t = widgets::anim_bool(self.ui.ctx(), resp.id.with("s"), on, 0.12);
-        crate::widgets::paint_switch(&self.painter(), r.center(), self.pal, t);
-        if resp.hovered() {
-            self.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        resp
-    }
-
 
     /// 输入框外壳：底、描边、右侧动作按钮（从右往左排，和「更改」一致）。
     ///
@@ -650,8 +619,14 @@ impl<'a, 'b> Sk<'a, 'b> {
         acts: &[&str],
         tag: &str,
     ) -> (Rect, Option<usize>) {
-        self.fill(r, theme::RADIUS as f32, self.pal.card_alt);
-        self.stroke(r, theme::RADIUS as f32, stroke.0, stroke.1);
+        self.fill(r, theme::RADIUS as f32, self.pal.card);
+        if stroke.1 > 0. {
+            self.painter().hline(
+                r.x_range(),
+                r.bottom() - 1.,
+                egui::Stroke::new(stroke.1, stroke.0),
+            );
+        }
         let mut right = r.right() - self.w(6.0);
         let mut hit = None;
         let bh = 24.0;
@@ -665,14 +640,22 @@ impl<'a, 'b> Sk<'a, 'b> {
             let resp = self
                 .ui
                 .interact(br, self.id(r).with((tag, i)), Sense::click());
-            self.fill(br, theme::RADIUS as f32, self.pal.card);
-            self.stroke(br, theme::RADIUS as f32, self.pal.border, 1.0);
+            if resp.hovered() || resp.has_focus() {
+                self.fill(br, theme::RADIUS as f32, self.pal.hover);
+                self.ui
+                    .ctx()
+                    .set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
             self.painter().text(
                 br.center(),
                 Align2::CENTER_CENTER,
                 *a,
                 f,
-                theme::mix(self.pal.text2, self.pal.text, if resp.hovered() { 1.0 } else { 0.0 }),
+                theme::mix(
+                    self.pal.text2,
+                    self.pal.text,
+                    if resp.hovered() { 1.0 } else { 0.0 },
+                ),
             );
             if resp.clicked() {
                 hit = Some(i);
@@ -722,7 +705,8 @@ impl<'a, 'b> Sk<'a, 'b> {
             self.ui
                 .data_mut(|d| d.insert_temp(fid.with("orig"), text.clone()));
         }
-        self.ui.data_mut(|d| d.insert_temp(fid.with("was"), focused));
+        self.ui
+            .data_mut(|d| d.insert_temp(fid.with("was"), focused));
         // 框内文字区以外的地方点了也要进编辑：TextEdit 只占文字区
         if self
             .ui
@@ -841,7 +825,13 @@ impl<'a, 'b> Sk<'a, 'b> {
     ///
     /// egui 的 ScrollArea 在「先 allocate 再自绘」的组合里会把内容放到错误的 y 上，
     /// 这里索性自己算偏移：滚轮、裁剪、滚动条都由我们控制。
-    pub fn scroll_rows(&mut self, rect: Rect, n: usize, row_h: f32, id: &str) -> Vec<(usize, Rect)> {
+    pub fn scroll_rows(
+        &mut self,
+        rect: Rect,
+        n: usize,
+        row_h: f32,
+        id: &str,
+    ) -> Vec<(usize, Rect)> {
         let content = n as f32 * row_h;
         let bar_x = scroll_bar_x(rect);
         let sp = scroll_begin(self.ui, rect, content, id, bar_x);
@@ -861,8 +851,6 @@ impl<'a, 'b> Sk<'a, 'b> {
         scroll_end(self.ui, sp, self.pal);
         out
     }
-
-
 }
 
 /// 覆盖层用的 Ui：直接挂到 Foreground 图层。

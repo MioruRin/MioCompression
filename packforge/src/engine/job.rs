@@ -19,6 +19,7 @@ use super::fsutil::{tree_size, TempFile};
 use super::progress::{Progress, RowState};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Mode {
     Compress,
     Extract,
@@ -27,6 +28,7 @@ pub enum Mode {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Format {
     Csa,
     Zip,
@@ -114,6 +116,7 @@ impl Format {
 }
 
 #[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct JobOptions {
     pub mode: Mode,
     pub format: Format,
@@ -135,6 +138,7 @@ pub struct JobOptions {
     /// 前端算好的输出文件名（已带扩展名）。`None` = 按输入推导，
     /// 命令行与自检走这条路；界面永远给出完整名字，两边才不会各算一套。
     pub out_name: Option<String>,
+    #[serde(skip)]
     pub password: Option<String>,
     /// 只解这些条目（预览窗口里选中的文件）；`None` = 整包解压。
     /// 条目名是归档内的完整路径，解压时保留目录结构。
@@ -204,7 +208,7 @@ pub fn start_with(opts: JobOptions, conflicts: Arc<Conflicts>) -> Job {
     let handle = std::thread::Builder::new()
         .name("miocompression-worker".into())
         .spawn(move || {
-            let summary = run_job(&opts, &p2, &tx, &c2);
+            let summary = run_job(&opts, &p2, &tx, &c2, false);
             let _ = tx.send(Event::Finished(summary.map_err(|e| Fail::classify(&e))));
         })
         .ok();
@@ -227,11 +231,62 @@ fn stream_row(row: &u64, f: impl FnOnce() -> Result<u64>, prog: &Progress) -> Re
     }
 }
 
-fn run_job(
+fn extract_one(
+    opts: &JobOptions,
+    input: &std::path::Path,
+    pool: &rayon::ThreadPool,
+    prog: &Arc<Progress>,
+    conflicts: &Conflicts,
+) -> Result<(super::Outcome, PathBuf)> {
+    let root = if conflicts.route.per_source() {
+        input.parent().unwrap_or(&opts.out_dir)
+    } else {
+        &opts.out_dir
+    };
+    let base = if conflicts.route.creates_folder() {
+        let stem = archive::base_stem(input);
+        let dir = if stem.trim_matches([' ', '.']).is_empty() { "output" } else { &stem };
+        let mut candidate = root.join(dir);
+        for i in 2.. {
+            match std::fs::create_dir(&candidate) {
+                Ok(()) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    candidate = root.join(format!("{dir} ({i})"));
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        candidate
+    } else {
+        root.to_path_buf()
+    };
+    let mut top = PathBuf::new();
+    let r = archive::extract(
+        pool,
+        input,
+        &base,
+        prog,
+        opts.password.as_deref().filter(|s| !s.is_empty()),
+        conflicts,
+        &mut top,
+    );
+    let outcome = match r {
+        Ok(r) => r,
+        Err(e) => {
+            if conflicts.route.creates_folder(){let _=std::fs::remove_dir(&base);}
+            return Err(e);
+        }
+    };
+    let dest = if conflicts.route.smart() { top } else { base };
+    Ok((outcome, dest))
+}
+
+pub(super) fn run_job(
     opts: &JobOptions,
     prog: &Arc<Progress>,
     tx: &Sender<Event>,
     conflicts: &Conflicts,
+    preserve_names: bool,
 ) -> Result<Summary> {
     let t0 = Instant::now();
     if opts.inputs.is_empty() {
@@ -302,7 +357,7 @@ fn run_job(
                     let name = named("csa");
                     // 先问冲突再动手：跳过时不必白建一遍 tar
                     if let Some(dst) = ask_dst(conflicts, prog, opts.out_dir.join(&name), true)? {
-                        let (src, is_tar, tmp) = if multi {
+                        let (src, is_tar, tmp) = if multi || preserve_names {
                             let t = archive::build_tar(&opts.inputs, prog)?;
                             prog.add_total(std::fs::metadata(t.path()).map(|m| m.len()).unwrap_or(0));
                             (t.path().to_path_buf(), true, Some(t))
@@ -554,6 +609,7 @@ fn run_job(
             )));
         }
         Mode::Extract => {
+            let mut failures = Vec::new();
             for (i, input) in opts.inputs.iter().enumerate() {
                 check(prog)?;
                 let name = input
@@ -581,52 +637,29 @@ fn run_job(
                     )));
                     continue;
                 }
-                let root = if conflicts.route.per_source() {
-                    input.parent().unwrap_or(&opts.out_dir)
-                } else {
-                    &opts.out_dir
-                };
-                let base = if conflicts.route.creates_folder() {
-                    let stem = archive::base_stem(input);
-                    let dir = if stem.trim_matches([' ', '.']).is_empty() { "output" } else { &stem };
-                    let mut candidate = root.join(dir);
-                    for i in 2.. {
-                        match std::fs::create_dir(&candidate) {
-                            Ok(()) => break,
-                            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                                candidate = root.join(format!("{dir} ({i})"));
-                            }
-                            Err(e) => return Err(e.into()),
+                match extract_one(opts, input, &pool, prog, conflicts) {
+                    Ok((outcome, dest)) => {
+                        tops.push(dest);
+                        out_bytes += outcome.bytes;
+                        files += outcome.files;
+                        let _ = tx.send(Event::Log(format!("✔ 解压 {name} → {} 个文件", outcome.files)));
+                    }
+                    Err(err) => {
+                        check(prog)?;
+                        let cause = Fail::classify(&err);
+                        if cause.is_cancel() || opts.inputs.len() == 1 {
+                            return Err(err);
                         }
+                        let _ = tx.send(Event::Log(format!("✘ {name}：{cause}")));
+                        failures.push((i, cause));
                     }
-                    candidate
-                } else {
-                    root.to_path_buf()
-                };
-                let mut top = PathBuf::new();
-                let r = archive::extract(
-                    &pool,
-                    input,
-                    &base,
-                    prog,
-                    opts.password.as_deref().filter(|s| !s.is_empty()),
-                    conflicts,
-                    &mut top,
-                );
-                let r = match r {
-                    Ok(r) => r,
-                    Err(e) => {
-                        // 这个包仍然算「处理过」，打开目录才找得到位置
-                        if conflicts.route.creates_folder(){let _=std::fs::remove_dir(&base);}
-                        tops.push(top);
-                        return Err(e);
-                    }
-                };
-                tops.push(if conflicts.route == super::conflicts::Route::Smart{top}else{base});
-                out_bytes += r.bytes;
-                files += r.files;
+                }
+                prog.clear_current();
                 prog.set_files(i + 1, opts.inputs.len());
-                let _ = tx.send(Event::Log(format!("✔ 解压 {} → {} 个文件", name, r.files)));
+            }
+            check(prog)?;
+            if !failures.is_empty() {
+                return Err(Fail::Batch(failures).into());
             }
         }
     }
@@ -706,6 +739,9 @@ mod name_tests {
                 out_dir:target.clone(),out_name:None,password:None,entries:None,
             },gate)).unwrap()
         };
+        run(Route::Smart,ConflictAct::Skip);
+        assert!(target.join("in/a.txt").is_file());
+        assert!(!target.join("archive").exists());
         run(Route::Folders,ConflictAct::Skip);
         assert!(target.join("archive/in/a.txt").is_file());
         run(Route::Folders,ConflictAct::Skip);

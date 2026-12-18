@@ -106,7 +106,7 @@ impl Default for Prefs {
             apply_backup: true,
             task_geom: None,
             pv_side: true,
-            pv_panel: true,
+            pv_panel: false,
             pv_view: "list".into(),
             pv_geom: None,
             main_geom: None,
@@ -161,6 +161,8 @@ impl Prefs {
                     }
                 }
                 "route" => me.route = match v {
+                    "auto" => Route::Smart,
+                    "source_auto" => Route::SourceSmart,
                     "source_folders" => Route::SourceFolders,
                     "folders" => Route::Folders,
                     "sources" => Route::Sources,
@@ -206,7 +208,7 @@ impl Prefs {
                     }
                 }
                 "pv_side" => me.pv_side = on,
-                "pv_panel" => me.pv_panel = on,
+                "pv_panel_manual" => me.pv_panel = on,
                 "pv_view" => {
                     let t = v.to_ascii_lowercase();
                     me.pv_view = if t == "list" { t } else { "grid".into() };
@@ -310,7 +312,7 @@ impl Prefs {
              apply_backup={}\n\
              task_geom={}\n\
              pv_side={}\n\
-             pv_panel={}\n\
+             pv_panel_manual={}\n\
              pv_view={}\n\
              pv_geom={}\n\
              main_geom={}\n",
@@ -353,7 +355,9 @@ impl Prefs {
         for (format,values) in &self.profiles {text.push_str(&format!("\npreset_{format}={values}\n"));}
         let route = match self.route {
             Route::SourceFolders => "source_folders",
-            Route::Direct | Route::Smart => "direct",
+            Route::Direct => "direct",
+            Route::Smart => "auto",
+            Route::SourceSmart => "source_auto",
             Route::Sources => "sources",
             Route::Folders => "folders",
         };
@@ -452,7 +456,7 @@ mod tests {
 
     #[test]
     fn workspace_options_round_trip() {
-        for route in [Route::SourceFolders, Route::Direct, Route::Folders, Route::Sources] {
+        for route in [Route::Smart, Route::SourceSmart, Route::SourceFolders, Route::Direct, Route::Folders, Route::Sources] {
             for conflict in [None, Some(ConflictAct::Skip), Some(ConflictAct::Overwrite)] {
                 let mut p = Prefs { route, conflict, encrypt: true, advanced: true, ..Prefs::default() };
                 p.last_options.insert("zip".into(), "4,3,4,4,1,200,1,16".into());

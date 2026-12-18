@@ -59,6 +59,8 @@ pub struct Progress {
     total: AtomicU64,
     done: AtomicU64,
     cancel: AtomicBool,
+    paused: Mutex<bool>,
+    resume: std::sync::Condvar,
     phase: Mutex<String>,
     started: Mutex<Option<Instant>>,
     files_done: AtomicUsize,
@@ -78,6 +80,8 @@ impl Progress {
             total: AtomicU64::new(0),
             done: AtomicU64::new(0),
             cancel: AtomicBool::new(false),
+            paused: Mutex::new(false),
+            resume: std::sync::Condvar::new(),
             phase: Mutex::new(String::from("准备中…")),
             started: Mutex::new(Some(Instant::now())),
             files_done: AtomicUsize::new(0),
@@ -127,6 +131,19 @@ impl Progress {
     }
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
+        self.set_paused(false);
+    }
+    pub fn paused(&self) -> bool { *self.paused.lock().unwrap() }
+    pub fn set_paused(&self, value: bool) {
+        let mut paused = self.paused.lock().unwrap();
+        *paused = value && !self.cancelled();
+        if !*paused { self.resume.notify_all(); }
+    }
+    pub(super) fn checkpoint(&self) {
+        let mut paused = self.paused.lock().unwrap();
+        while *paused && !self.cancelled() {
+            paused = self.resume.wait(paused).unwrap();
+        }
     }
     pub fn set_phase(&self, s: &str) {
         *self.phase.lock().unwrap() = s.to_string();
@@ -287,4 +304,32 @@ pub struct Snapshot {
     pub files_total: usize,
     pub rows: Vec<Row>,
     pub cur: Option<(String, u64, u64)>,
+}
+#[test]
+fn paused_zip_and_csa_resume_and_cancel() {
+    use super::{csa, zipwrite, algo::Algo, fsutil::TempFile};
+    use std::time::Duration;
+    let src=TempFile::new("pause-src");
+    std::fs::write(src.path(),vec![4u8;131072]).unwrap();
+    for zip in [true,false] {
+        for cancel in [false,true] {
+            let p=Progress::new();
+            p.set_paused(true);
+            let dst=TempFile::new("pause-dst");
+            let pool=rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+            std::thread::scope(|scope|{
+                let worker=scope.spawn(||{
+                    if zip {
+                        zipwrite::write_zip(&pool,&[src.path().into()],dst.path(),5,&p)
+                    } else {
+                        csa::compress(&pool,src.path(),dst.path(),&csa::CsaOptions{algo:Algo::Zstd,level:3,threads:1,block_size:65536,is_tar:false,hash:false},&p)
+                    }
+                });
+                std::thread::sleep(Duration::from_millis(40));
+                assert!(!worker.is_finished());
+                if cancel {p.cancel();} else {p.set_paused(false);}
+                assert_eq!(worker.join().unwrap().is_err(),cancel);
+            });
+        }
+    }
 }

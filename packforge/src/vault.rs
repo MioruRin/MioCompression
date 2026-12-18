@@ -29,10 +29,6 @@ pub struct Entry {
     pub last_used: u64,
 }
 
-impl Entry {
-
-}
-
 #[derive(Default)]
 pub struct Vault {
     pub entries: Vec<Entry>,
@@ -133,6 +129,20 @@ impl Vault {
         }
     }
 
+    /// 优先完整文件名，再匹配去掉复合后缀的包名。同名备注有多条时留给用户选。
+    pub fn matching_archive(&self, path: &std::path::Path) -> Option<&Entry> {
+        let name = path.file_name()?.to_str()?;
+        let stem = crate::engine::archive::base_stem(path);
+        for candidate in [name, stem.as_str()] {
+            let mut matches = self.entries.iter()
+                .filter(|entry| entry.note.trim().eq_ignore_ascii_case(candidate));
+            if let Some(entry) = matches.next() {
+                return matches.next().is_none().then_some(entry);
+            }
+        }
+        None
+    }
+
     pub fn contains(&self, pw: &str) -> bool {
         self.entries.iter().any(|e| e.password == pw)
     }
@@ -141,7 +151,6 @@ impl Vault {
     ///
     /// 备注是必填项：空备注直接拒绝，避免库里出现认不出的条目。
     pub fn remember(&mut self, pw: &str, note: &str) -> bool {
-        let pw = pw.trim();
         let note = note.trim();
         if pw.is_empty() || note.is_empty() {
             return false;
@@ -182,7 +191,6 @@ impl Vault {
     /// 与 `remember` 的区别：这条路是用户主动编辑，不累加使用次数，也不静默去重
     /// ——重复了要明确告诉用户，否则「保存成功但库里还是老条数」很费解。
     pub fn upsert(&mut self, idx: Option<usize>, pw: &str, note: &str) -> Result<(), String> {
-        let pw = pw.trim();
         let note = note.trim();
         if pw.is_empty() {
             return Err("密码不能为空".into());
@@ -303,4 +311,42 @@ fn hex_decode(s: &str) -> Option<Vec<u8>> {
         out.push((val(pair[0])? << 4) | val(pair[1])?);
     }
     Some(out)
+}
+#[test]
+fn password_whitespace_roundtrips() {
+    const CHILD: &str = "MIO_TEST_VAULT_WHITESPACE";
+    // 独立进程避免读写用户的密码库。
+    if std::env::var_os(CHILD).is_some() {
+        let mut vault = Vault::default();
+        assert!(vault.remember(" pw ", "  测试  "));
+        vault.upsert(None, "pw", "另一项").unwrap();
+        let loaded = Vault::load();
+        assert!(loaded.contains(" pw ") && loaded.contains("pw"));
+        assert!(loaded.entries.iter().any(|e| e.note == "测试"));
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("mio-vault-test-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "vault::password_whitespace_roundtrips", "--quiet"])
+        .env("APPDATA", &dir)
+        .env(CHILD, "1")
+        .status().unwrap();
+    assert!(status.success() && dir.join("MioCompression/vault.dat").is_file());
+    fs::remove_dir_all(dir).unwrap();
+}
+#[test]
+fn matching_archive_prefers_filename_and_avoids_ambiguous_notes() {
+    let mut vault = Vault::default();
+    let item = |note: &str| Entry {
+        password: format!("pw-{note}"), note: note.into(), uses: 1, last_used: 0,
+    };
+    let path = std::path::Path::new("资料/Backup.tar.gz");
+    vault.entries.push(item("backup"));
+    assert_eq!(vault.matching_archive(path).unwrap().note, "backup");
+    vault.entries.push(item("Backup.tar.gz"));
+    assert_eq!(vault.matching_archive(path).unwrap().note, "Backup.tar.gz");
+    vault.entries.push(item("BACKUP.TAR.GZ"));
+    assert!(vault.matching_archive(path).is_none());
+    assert!(vault.matching_archive(std::path::Path::new("back.zip")).is_none());
 }

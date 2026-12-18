@@ -22,6 +22,7 @@ pub(super) fn pump(app: &mut App, ctx: &egui::Context) {
         match r {
             Ok(msg) => {
                 app.pv.unstage_all();
+                app.pv.extensions=Default::default();
                 app.desk.directory_cache = None;
                 app.files.preview = None;
                 app.files.preview_rx = None;
@@ -224,7 +225,7 @@ pub(super) fn pump(app: &mut App, ctx: &egui::Context) {
                         Some(p) => preview::peek::read(
                             p,
                             &it,
-                            (!pw.trim().is_empty()).then_some(pw.as_str()),
+                            (!pw.is_empty()).then_some(pw.as_str()),
                         ),
                         None => Peek::Meta,
                     };
@@ -322,7 +323,10 @@ pub(super) fn start_search(app: &mut App, ctx: &egui::Context) {
     app.pv.sel.clear();
     app.pv.menu = None;
     let q = app.pv.query.trim().to_lowercase();
-    if q.is_empty() {
+    let filters = app.pv.filters.clone();
+    app.pv.search_token=Default::default();
+    let token=std::sync::Arc::downgrade(&app.pv.search_token);
+    if q.is_empty() && !filters.active() {
         app.pv.hits = None;
         app.pv.search_rx = None;
         return;
@@ -330,65 +334,52 @@ pub(super) fn start_search(app: &mut App, ctx: &egui::Context) {
     let Some(path) = app.pv.path.clone() else {
         return;
     };
-    let pw = (!app.pw.password.trim().is_empty()).then(|| app.pw.password.clone());
+    let pw = (!app.pw.password.is_empty()).then(|| app.pw.password.clone());
     let (tx, rx) = std::sync::mpsc::channel();
     app.pv.hits = Some(Vec::new());
     app.pv.search_rx = Some(rx);
     let ctx2 = ctx.clone();
     std::thread::spawn(move || {
         let mut hits: Vec<preview::Item> = Vec::new();
-        if preview::visit_zip_if_supported(&path, Some(&q), |item| {
-            if !item.is_dir {
-                hits.push(item);
-            }
-            hits.len() < SEARCH_CAP
-        }) {
-            let _ = tx.send(hits);
-            ctx2.request_repaint();
-            return;
-        }
-        let mut queue = vec![String::new()];
-        let mut pages = 0usize;
-        while let Some(dir) = queue.pop() {
-            if hits.len() >= SEARCH_CAP || pages > SEARCH_PAGES {
-                break;
-            }
-            let mut offset = 0usize;
-            loop {
-                let (t2, r2) = std::sync::mpsc::channel();
-                preview::load_dir(path.clone(), dir.clone(), offset, pw.clone(), t2);
-                let Ok(msg) = r2.recv() else { break };
-                let preview::DirMsg::Page {
-                    items,
-                    subdirs,
-                    more,
-                    ..
-                } = msg
-                else {
-                    break;
-                };
-                if offset == 0 {
-                    queue.extend(subdirs);
-                }
-                let n = items.len();
-                for it in items {
-                    if preview::base_of(&it.name).to_lowercase().contains(&q) {
-                        hits.push(it);
-                        if hits.len() >= SEARCH_CAP {
-                            break;
-                        }
-                    }
-                }
-                pages += 1;
-                if !more || n == 0 || hits.len() >= SEARCH_CAP {
-                    break;
-                }
-                offset += n;
-            }
-        }
-        let _ = tx.send(hits);
+        scan(path,pw,&q,token,|it|filters.push(&mut hits,it));
+        filters.finish(&mut hits);
+        let _=tx.send(hits);
         ctx2.request_repaint();
     });
+}
+
+pub(super) fn scan(
+    path: PathBuf, pw: Option<String>, q: &str, token: std::sync::Weak<()>,
+    mut visit: impl FnMut(preview::Item),
+) -> bool {
+    if preview::visit_zip_if_supported(&path, (!q.is_empty()).then_some(q), |item| {
+        if !item.is_dir { visit(item); }
+        token.strong_count() > 0
+    }) { return true; }
+    let mut queue = vec![String::new()];
+    let mut pages = 0;
+    let mut complete = true;
+    while let Some(dir) = queue.pop() {
+        let mut offset = 0;
+        loop {
+            if pages >= SEARCH_PAGES || token.strong_count()==0 {return false;}
+            let (tx,rx)=std::sync::mpsc::channel();
+            preview::load_dir(path.clone(),dir.clone(),offset,pw.clone(),tx);
+            let Ok(preview::DirMsg::Page{items,subdirs,more,..})=rx.recv() else {
+                complete=false;
+                break;
+            };
+            if offset==0 {queue.extend(subdirs);}
+            let n=items.len();
+            for item in items {
+                if !item.is_dir && (q.is_empty() || preview::base_of(&item.name).to_lowercase().contains(q)) {visit(item);}
+            }
+            pages+=1;
+            if !more || n==0 {break;}
+            offset+=n;
+        }
+    }
+    complete
 }
 
 pub(super) fn enqueue(app: &mut App, name: &str) {

@@ -20,6 +20,8 @@ pub enum Fail {
     /// 目标位置没有写权限（携带路径，界面据此判断是否值得提权）
     AccessDenied(String),
     Other(String),
+    /// 只收集未成功的归档，索引对应这次任务的输入顺序。
+    Batch(Vec<(usize, Fail)>),
 }
 
 impl fmt::Display for Fail {
@@ -29,6 +31,7 @@ impl fmt::Display for Fail {
             Fail::NeedPassword => write!(f, "该归档已加密，请填写密码后重试"),
             Fail::WrongPassword => write!(f, "密码不正确，请核对后重试"),
             Fail::AccessDenied(p) => write!(f, "权限不足，无法写入：{p}"),
+            Fail::Batch(items) => write!(f, "{} 个归档未解压", items.len()),
             Fail::Other(m) => write!(f, "{m}"),
         }
     }
@@ -48,6 +51,7 @@ impl Fail {
             Fail::NeedPassword => "P",
             Fail::WrongPassword => "W",
             Fail::AccessDenied(_) => "A",
+            Fail::Batch(_) => "B",
             Fail::Other(_) => "O",
         }
     }
@@ -55,6 +59,7 @@ impl Fail {
     /// [`code`](Self::code) 的逆：`detail` 是路径（AccessDenied）或说明文字（Other）。
     pub fn from_code(code: &str, detail: &str) -> Fail {
         match code {
+            "B" => Fail::Batch(Vec::new()),
             "C" => Fail::Cancelled,
             "P" => Fail::NeedPassword,
             "W" => Fail::WrongPassword,
@@ -97,6 +102,7 @@ impl Fail {
 
 /// 取消检查：所有循环的头部统一调它。
 pub fn check(prog: &super::Progress) -> anyhow::Result<()> {
+    prog.checkpoint();
     if prog.cancelled() {
         return Err(anyhow::Error::new(Fail::Cancelled));
     }

@@ -388,7 +388,6 @@ pub fn join_volumes(path: &Path, prog: Option<&Progress>) -> Result<Option<Volum
         .unwrap_or(0);
     let root = volume_cache_root();
     let dir = root.join(format!("{}-{stamp}", std::process::id()));
-    fs::create_dir_all(&dir)?;
     let merged = dir.join(stem);
     let joined = VolumeJoin {
         path: merged.clone(),
@@ -398,7 +397,9 @@ pub fn join_volumes(path: &Path, prog: Option<&Progress>) -> Result<Option<Volum
         .iter()
         .filter_map(|p| fs::metadata(p).ok())
         .map(|m| m.len())
-        .sum();
+        .fold(0, u64::saturating_add);
+    super::space::ensure(&root, total, "合并分卷的临时目录")?;
+    fs::create_dir_all(&dir)?;
     if let Some(p) = prog {
         p.set_total_floor(p.done() + total);
         p.set_phase("合并分卷…");
@@ -574,7 +575,7 @@ pub(crate) enum Layout {
 
 /// 统一的内部结构判定：tar / zip / rar / 7z 共用同一套规则。
 ///
-/// 入参为 `(路径字符串, 是否目录)`，目录条目会被忽略。
+/// 入参为 `(路径字符串, 是否目录)`，空目录也计入顶层项。
 /// 只有「所有文件都在同一个顶层目录下」才算 [`Layout::Root`]；
 /// 顶层名字既是文件又是目录的畸形归档按 [`Layout::Loose`] 处理。
 pub(crate) fn layout_of<I>(entries: I) -> Layout
@@ -587,16 +588,14 @@ where
     let mut files = 0usize;
 
     for (name, is_dir) in entries {
-        if is_dir {
-            continue;
-        }
-        files += 1;
+        if !is_dir { files += 1; }
         // 归档内可能混用 / 与 \ 作为分隔符
         let comps: Vec<&str> = name
             .split(['/', '\\'])
             .filter(|s| !s.is_empty() && *s != ".")
             .collect();
         if comps.is_empty() {
+            if is_dir { continue; }
             return Layout::Loose;
         }
         match &root {
@@ -604,7 +603,7 @@ where
             Some(r) if r == comps[0] => {}
             Some(_) => return Layout::Loose,
         }
-        if comps.len() == 1 {
+        if comps.len() == 1 && !is_dir {
             root_is_file = true;
         } else {
             has_child = true;
@@ -623,26 +622,38 @@ where
     }
 }
 
-/// tar 是流格式，判布局必须先解一遍头，所以只看前 1024 个条目——
-/// 足以判定结构，又不为超大归档付出全量解压代价。
-fn tar_layout(p: &Path) -> Layout {
-    let f = match File::open(p) {
-        Ok(f) => f,
-        Err(_) => return Layout::Loose,
-    };
-    let mut ar = tar::Archive::new(BufReader::new(f));
-    let mut items: Vec<(String, bool)> = Vec::new();
-    if let Ok(entries) = ar.entries() {
-        for e in entries.flatten().take(1024) {
-            let is_dir = e.header().entry_type().is_dir();
-            let name = e
-                .path()
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_default();
-            items.push((name, is_dir));
+/// 利用 seek 跳过文件内容，避免只看前几项而漏掉后面的顶层目录。
+fn tar_layout(p: &Path, out_dir: &Path, prog: &Progress) -> Result<Layout> {
+    let mut ar = tar::Archive::new(BufReader::new(File::open(p)?));
+    let mut total = 0u64;
+    let mut error = None;
+    let mut entries = ar.entries_with_seek()?.map_while(|entry| {
+        if prog.cancelled() { return None; }
+        match entry {
+            Ok(e) => {
+                let is_dir = e.header().entry_type().is_dir();
+                if !is_dir { total = total.saturating_add(e.size()); }
+                let name = e.path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+                Some((name, is_dir))
+            }
+            Err(e) => { error = Some(e); None }
         }
-    }
-    layout_of(items)
+    }).fuse();
+    let layout = layout_of(&mut entries);
+    // 判定为多顶层后也要累计剩余条目的大小。
+    entries.for_each(drop);
+    check(prog)?;
+    if let Some(e) = error { return Err(e.into()); }
+    super::space::ensure(out_dir, total, "TAR 解压目录")?;
+    Ok(layout)
+}
+
+#[test]
+fn smart_layout_counts_top_level_directories() {
+    assert!(matches!(layout_of([("a".into(), false)]), Layout::Single));
+    assert!(matches!(layout_of([("a/".into(), true), ("a/b".into(), false)]), Layout::Root(_)));
+    assert!(matches!(layout_of([("a/".into(), true)]), Layout::Root(_)));
+    assert!(matches!(layout_of([("a/".into(), true), ("b".into(), false)]), Layout::Loose));
 }
 
 /// ZIP 的中央目录本身就是全量清单，直接全量扫描：前 N 个条目恰好都在
@@ -665,13 +676,12 @@ fn is_tar_file(p: &Path) -> bool {
 /// 已含顶级目录或只有一个文件 → 直接展开到 out_dir；
 /// 多个平铺条目 → 新建同名子目录，避免污染目标目录。
 pub(crate) fn target_for(out_dir: &Path, layout: &Layout, archive: &Path, route:super::conflicts::Route) -> PathBuf {
-    if route!=super::conflicts::Route::Smart{return out_dir.to_path_buf();}
-    let target = match layout {
+    if !route.smart() { return out_dir.to_path_buf(); }
+    // 由实际写入的第一项创建目录，密码错误时不占用包名。
+    match layout {
         Layout::Root(_) | Layout::Single => out_dir.to_path_buf(),
         Layout::Loose => unique_path(out_dir.join(base_stem(archive))),
-    };
-    let _ = fs::create_dir_all(&target);
-    target
+    }
 }
 
 /// 解压完后「应该打开」的目录，即解压结果的顶级目录。
@@ -804,14 +814,15 @@ fn unzip<R: Read + Seek>(
                 any_encrypted = true;
             }
             if !e.is_dir() {
-                plain += e.size();
+                plain = plain.saturating_add(e.size());
             }
         }
     }
     if any_encrypted && pw.is_none() {
         return Err(anyhow::Error::new(Fail::NeedPassword));
     }
-    prog.set_total_floor(prog.done() + plain);
+    super::space::ensure(target, plain, "ZIP 解压目录")?;
+    prog.set_total_floor(prog.done().saturating_add(plain));
 
     for i in 0..ar.len() {
         check(prog)?;
@@ -993,11 +1004,12 @@ pub fn extract_entries(
             for i in 0..ar.len() {
                 if let Ok(e) = ar.by_index_raw(i) {
                     if !e.is_dir() && want.contains(&e.name().replace('\\', "/")) {
-                        total += e.size();
+                        total = total.saturating_add(e.size());
                     }
                 }
             }
-            prog.set_total_floor(prog.done() + total);
+            super::space::ensure(dest, total, "选中项解压目录")?;
+            prog.set_total_floor(prog.done().saturating_add(total));
             let pw = pw.unwrap_or("").as_bytes();
             for i in 0..ar.len() {
                 check(prog)?;
@@ -1029,12 +1041,12 @@ pub fn extract_entries(
         Container::SevenZ => {
             let mut rd =
                 sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::from(pw.unwrap_or("")))
-                    .map_err(|e| anyhow::anyhow!("读取 7z 失败：{e}"))?;
-            for f in &rd.archive().files {
-                if !f.is_directory() && want.contains(&f.name.replace('\\', "/")) {
-                    prog.set_total_floor(prog.done() + f.size());
-                }
-            }
+                    .map_err(|e| super::sevenz::map_err(e, pw.is_some()))?;
+            let total = rd.archive().files.iter()
+                .filter(|f| !f.is_directory() && want.contains(&f.name.replace('\\', "/")))
+                .map(|f| f.size()).fold(0, u64::saturating_add);
+            super::space::ensure(dest, total, "选中项解压目录")?;
+            prog.set_total_floor(prog.done().saturating_add(total));
             let mut err: Option<anyhow::Error> = None;
             let decoded = rd.for_each_entries(|entry, r| {
                 if err.is_some() { return Ok(false); }
@@ -1062,7 +1074,7 @@ pub fn extract_entries(
             if let Some(e) = err {
                 return Err(e);
             }
-            decoded.map_err(|e| anyhow::anyhow!("解出 7z 失败：{e}"))?;
+            decoded.map_err(|e| super::sevenz::map_err(e, pw.is_some()))?;
         }
         Container::Rar => {
             if super::rar::is_multipart(path) && super::native::available() {
@@ -1091,6 +1103,7 @@ pub fn extract_entries(
                     continue;
                 }
                 let size = h.unpacked_size;
+                super::space::ensure(dest, size, "RAR 解压目录")?;
                 let Some((dst, _)) = place(&name, size)? else {
                     cursor = entry.skip()?;
                     continue;
@@ -1153,7 +1166,7 @@ pub fn extract(
             if info.is_tar() {
                 let tmp = TempFile::new("untar");
                 csa::decompress(pool, path, tmp.path(), prog)?;
-                let layout = tar_layout(tmp.path());
+                let layout = tar_layout(tmp.path(), out_dir, prog)?;
                 let target = target_for(out_dir, &layout, path, conflicts.route);
                 *top = top_dir(out_dir, &layout, &target);
                 unpack_tar(tmp.path(), &target, prog, conflicts)
@@ -1185,13 +1198,14 @@ pub fn extract(
         Container::SevenZ => super::sevenz::extract(path, out_dir, prog, password, conflicts, top),
         Container::Stream => match det.algo {
             None if det.is_tar => {
-                let layout = tar_layout(path);
+                let layout = tar_layout(path, out_dir, prog)?;
                 let target = target_for(out_dir, &layout, path, conflicts.route);
                 *top = top_dir(out_dir, &layout, &target);
                 unpack_tar(path, &target, prog, conflicts)
             }
             Some(algo) => {
                 let f = File::open(path)?;
+                prog.set_phase("展开压缩流（无法预估解压大小）…");
                 let mut dec = wrap_decoder(algo, BufReader::with_capacity(1 << 20, f))?;
                 fs::create_dir_all(out_dir)?;
                 let tmp = TempFile::beside(&out_dir.join("stream"));
@@ -1209,7 +1223,7 @@ pub fn extract(
                     }
                 };
                 if is_tar_file(tmp.path()) {
-                    let layout = tar_layout(tmp.path());
+                    let layout = tar_layout(tmp.path(), out_dir, prog)?;
                     let target = target_for(out_dir, &layout, path, conflicts.route);
                     *top = top_dir(out_dir, &layout, &target);
                     unpack_tar(tmp.path(), &target, prog, conflicts)

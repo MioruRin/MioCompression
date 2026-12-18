@@ -24,17 +24,28 @@ pub(super) fn titlebar(app: &mut App, ctx: &egui::Context, p: &Pal) {
             );
             super::super::paint_logo(&painter, &app.sys.logo, logo);
 
-            // 「归档管理 · 归档名」：中间的点是固定分隔，不是文件名的一部分
-            let title = format!("MioCompression    /    {}", app.pv.name);
-            let font = theme::semibold(12.5);
-            let shown = widgets::ellipsize(ui, &title, &font, bar.width() - 110.0);
             painter.text(
-                Pos2::new(bar.left() + 38.0, bar.center().y),
+                Pos2::new(bar.left() + 38., bar.center().y),
                 Align2::LEFT_CENTER,
-                shown,
-                font,
+                "MioCompression   /   归档管理",
+                theme::semibold(12.5),
                 p.text2,
             );
+            // 标签页和窗口共用标题栏，右侧留出拖动区。
+            if !app.pv.editable {
+                painter.text(
+                    bar.right_center() - Vec2::new(84., 0.),
+                    Align2::CENTER_CENTER,
+                    "只读",
+                    theme::ui(12.),
+                    p.text3,
+                );
+            }
+            let area =
+                Rect::from_min_max(bar.min + Vec2::new(226., 6.), bar.max - Vec2::new(148., 6.));
+            let mut tabs_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
+            tabs_ui.set_clip_rect(area);
+            tabs::bar(app, &mut tabs_ui);
 
             let r = Rect::from_min_size(
                 Pos2::new(bar.right() - 46.0, bar.top()),
@@ -98,54 +109,26 @@ pub(super) fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
             let at = |x: f32, w: f32| {
                 Rect::from_center_size(Pos2::new(x + w * 0.5, cy), Vec2::new(w, 32.))
             };
-            let auto_hidden = bar.width() - PANEL_W.min(bar.width() * 0.39) < 636.
-                && app.pv.panel
-                && app.pv.sel.len() == 1
-                && !app.pv.subdirs.contains(&app.pv.sel[0]);
             if icon_button(
                 &mut sk,
-                at(14., 32.),
+                at(theme::PAGE_INSET, 32.),
                 Ic::PanelLeft,
-                app.pv.side && !auto_hidden,
-                "pv-side",
+                app.pv.side,
+                "目录栏",
             ) {
-                if auto_hidden {
-                    app.pv.panel = false;
-                    app.pv.side = true;
-                } else {
-                    app.pv.side = !app.pv.side;
-                }
+                app.pv.side = !app.pv.side;
                 ctx.request_repaint();
             }
-            sk.text(
-                58.,
-                cy,
-                Align2::LEFT_CENTER,
-                "归档管理",
-                theme::semibold(19.),
-                p.text,
-            );
-            sk.text(
-                148.,
-                cy,
-                Align2::LEFT_CENTER,
-                if app.pv.editable {
-                    "可编辑"
-                } else {
-                    "只读"
-                },
-                theme::ui(11.),
-                p.text3,
-            );
-            let right = bar.right() - 16.;
+            let right = bar.right() - theme::PAGE_INSET;
             if icon_button(
                 &mut sk,
                 at(right - 32., 32.),
                 Ic::PanelRight,
                 app.pv.panel,
-                "pv-panel",
+                "文件预览栏",
             ) {
                 app.pv.panel = !app.pv.panel;
+                ctx.request_repaint();
             }
             let mut edge = right - 46.;
             let files_only =
@@ -178,28 +161,7 @@ pub(super) fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 let clicked = if id == 3 {
                     sk.button(btn, label, Some(icon), Btn::Primary).clicked()
                 } else {
-                    let resp = sk
-                        .ui
-                        .interact(btn, egui::Id::new(("pv-act", id)), Sense::click())
-                        .on_hover_cursor(egui::CursorIcon::PointingHand);
-                    if resp.hovered() {
-                        sk.fill(btn, theme::RADIUS as f32, p.hover);
-                    }
-                    let fg = if id == 2 && resp.hovered() {
-                        p.err
-                    } else {
-                        p.text2
-                    };
-                    sk.icon(edge + 16., cy, 15., icon, fg, 1.6, p.bg);
-                    sk.text(
-                        edge + 30.,
-                        cy,
-                        Align2::LEFT_CENTER,
-                        label,
-                        theme::ui(13.),
-                        fg,
-                    );
-                    resp.clicked()
+                    widgets::ghost_action_at(sk.ui, btn, p, icon, label, id == 2, true).clicked()
                 };
                 if clicked {
                     hit = Some(id);
@@ -212,22 +174,37 @@ pub(super) fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                         app.start_verify(src)
                     }
                 }
-                Some(1) => app.ui.pickq = Some(PendingPick::PreviewAdd),
+                Some(1) => app.pick(PendingPick::PreviewAdd),
                 Some(2) => stage_selected_delete(app),
                 Some(3) if one_folder => {
                     let dir = app.pv.sel[0].clone();
                     enter_dir(app, dir);
                 }
-                Some(3) => app.ui.pickq = Some(PendingPick::PreviewExtract),
+                Some(3) => app.pick(PendingPick::PreviewExtract),
                 _ => {}
             }
             let before = app.pv.query.clone();
-            let start = if bar.width() < 850. {
-                194.
+            let start = 62.;
+            let sr = at(start, (edge - start - 112.).clamp(108., 340.));
+            let f = &mut app.pv.filters;
+            let label = if f.expanded {
+                "收起筛选"
+            } else if f.active() {
+                "已筛选"
             } else {
-                SIDE_W + 16.
+                "筛选排序"
             };
-            let sr = at(start, (edge - start - 14.).clamp(96., 368.));
+            if sk
+                .button(
+                    at(sr.right() + 8., 98.),
+                    label,
+                    Some(Ic::ChevronDown),
+                    Btn::Ghost,
+                )
+                .clicked()
+            {
+                f.expanded = !f.expanded;
+            }
             sk.edit_field(
                 sr.left(),
                 sr.top(),
@@ -310,7 +287,7 @@ pub(super) fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 left
             };
             painter.text(
-                Pos2::new(bar.left() + 16.0, bar.center().y),
+                Pos2::new(bar.left() + theme::PAGE_INSET, bar.center().y),
                 Align2::LEFT_CENTER,
                 left,
                 theme::ui(11.0),
@@ -319,13 +296,18 @@ pub(super) fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
 
             // 状态栏只读：改动数和按钮在它上面的独立操作条里，不再挤进 30 px
             let right = match &app.pv.data {
-                preview::Preview::List { .. } => "单击预览 · 双击打开 · 右键更多操作".to_string(),
+                preview::Preview::List { .. } => if app.pv.panel {
+                    "单击预览 · 双击打开"
+                } else {
+                    "双击打开 · 右键更多操作"
+                }
+                .to_string(),
                 preview::Preview::Info { .. } => "这类归档没有逐文件目录".to_string(),
                 preview::Preview::Locked { .. } => "目录已加密 · 输入密码后查看".to_string(),
                 preview::Preview::Failed(e) => e.clone(),
             };
             painter.text(
-                Pos2::new(bar.right() - 16.0, bar.center().y),
+                Pos2::new(bar.right() - theme::PAGE_INSET, bar.center().y),
                 Align2::RIGHT_CENTER,
                 widgets::ellipsize(ui, &right, &theme::ui(11.0), bar.width() - 240.0),
                 theme::ui(11.0),
@@ -371,7 +353,7 @@ pub(super) fn actions(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 summary.push_str(&format!(" · 删除 {del} · 改名 {ren} · 添加 {add}"));
             }
             painter.text(
-                Pos2::new(bar.left() + 16.0, bar.center().y),
+                Pos2::new(bar.left() + theme::PAGE_INSET, bar.center().y),
                 Align2::LEFT_CENTER,
                 summary,
                 theme::ui(11.5),
@@ -382,7 +364,7 @@ pub(super) fn actions(app: &mut App, ctx: &egui::Context, p: &Pal) {
             let sk = Sk::new(ui, p, Pos2::ZERO, 1.0);
             if let Some(msg) = app.pv.applying.clone() {
                 painter.text(
-                    Pos2::new(bar.right() - 16.0, bar.center().y),
+                    Pos2::new(bar.right() - theme::PAGE_INSET, bar.center().y),
                     Align2::RIGHT_CENTER,
                     msg,
                     theme::ui(11.5),
@@ -391,7 +373,10 @@ pub(super) fn actions(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 return;
             }
             let apply_r = Rect::from_min_size(
-                Pos2::new(bar.right() - 16.0 - 92.0, bar.center().y - bh * 0.5),
+                Pos2::new(
+                    bar.right() - theme::PAGE_INSET - 92.0,
+                    bar.center().y - bh * 0.5,
+                ),
                 Vec2::new(92.0, bh),
             );
             let drop_r = Rect::from_min_size(

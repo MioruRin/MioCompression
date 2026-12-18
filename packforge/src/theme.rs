@@ -2,7 +2,22 @@
 //!
 //! Shared corner radius in logical points for standard and custom widgets.
 
-pub const RADIUS: u8 = 2;
+/// 唯一圆角：按钮、输入框、下拉、菜单项、标签、卡片、弹窗、开关全部共用。
+/// 取 0 即统一直角（与方形滑块、定位线、点阵拖放区的硬朗风格一致）。
+pub const RADIUS: u8 = 0;
+// Shared logical points. See docs/DESIGN.md.
+pub const CONTROL_H: f32 = 32.;
+pub const FIELD_GAP: egui::Vec2 = egui::vec2(12., 10.);
+pub const FIELD_PAD: egui::Margin = egui::Margin::symmetric(10, 7);
+/// 4 点间距阶梯：控件内 4、同组 8、组内段 12、组间 16、大段 24。
+pub const GAP_1: f32 = 4.;
+pub const GAP_2: f32 = 8.;
+pub const GAP_3: f32 = 12.;
+pub const GAP_4: f32 = 16.;
+pub const GAP_6: f32 = 24.;
+pub const GROUP_GAP: f32 = GAP_4;
+/// 主窗口与归档管理的统一左右内边距。
+pub const PAGE_INSET: f32 = 18.;
 
 use egui::{Color32, Context, FontData, FontDefinitions, FontFamily, FontId, TextStyle};
 
@@ -78,22 +93,22 @@ pub fn pal(dark: bool) -> Pal {
     if dark {
         Pal {
             dark,
-            bg: Color32::from_rgb(0x19, 0x1A, 0x18),
-            surface: Color32::from_rgb(0x20, 0x21, 0x1F),
-            card: Color32::from_rgb(0x23, 0x24, 0x20),
-            card_alt: Color32::from_rgb(0x2A, 0x2B, 0x27),
-            border: Color32::from_rgb(0x46, 0x47, 0x40),
-            divider: Color32::from_rgb(0x38, 0x39, 0x33),
-            text: Color32::from_rgb(0xF2, 0xEF, 0xE7),
-            text2: Color32::from_rgb(0xCC, 0xCA, 0xC1),
-            text3: Color32::from_rgb(0xA6, 0xA6, 0x9B),
-            accent: Color32::from_rgb(0xE0, 0xB8, 0x92),
+            bg: Color32::from_rgb(0x1A, 0x1B, 0x19),
+            surface: Color32::from_rgb(0x23, 0x24, 0x22),
+            card: Color32::from_rgb(0x2A, 0x2B, 0x28),
+            card_alt: Color32::from_rgb(0x32, 0x33, 0x2E),
+            border: Color32::from_rgb(0x50, 0x51, 0x49),
+            divider: Color32::from_rgb(0x36, 0x37, 0x33),
+            text: Color32::from_rgb(0xF1, 0xF0, 0xE9),
+            text2: Color32::from_rgb(0xD0, 0xD0, 0xC7),
+            text3: Color32::from_rgb(0xA6, 0xA8, 0x9E),
+            accent: Color32::from_rgb(0xE4, 0xB9, 0x93),
             accent_hover: Color32::from_rgb(0xF0, 0xD1, 0xAF),
-            accent_dim: Color32::from_rgb(0x3E, 0x38, 0x2F),
-            sel: Color32::from_rgb(0x51, 0x44, 0x38),
+            accent_dim: Color32::from_rgb(0x45, 0x3A, 0x30),
+            sel: Color32::from_rgb(0x3D, 0x35, 0x2D),
             on_accent: Color32::from_rgb(0x19, 0x1A, 0x18),
             hover: Color32::from_white_alpha(10),
-            hover_strong: Color32::from_rgb(0x39, 0x39, 0x33),
+            hover_strong: Color32::from_rgb(0x3B, 0x3C, 0x36),
             shadow: Color32::from_black_alpha(100),
             ok: Color32::from_rgb(0xB7, 0xC8, 0x95),
             warn: Color32::from_rgb(0xFF, 0xC1, 0x56),
@@ -102,22 +117,22 @@ pub fn pal(dark: bool) -> Pal {
     } else {
         Pal {
             dark,
-            bg: Color32::from_rgb(0xEE, 0xEC, 0xE7),
-            surface: Color32::from_rgb(0xE8, 0xE6, 0xE0),
-            card: Color32::from_rgb(0xF6, 0xF4, 0xEE),
-            card_alt: Color32::from_rgb(0xE6, 0xE4, 0xDE),
-            border: Color32::from_rgb(0xCC, 0xC9, 0xBF),
-            divider: Color32::from_rgb(0xD2, 0xCF, 0xC6),
-            text: Color32::from_rgb(0x17, 0x19, 0x15),
-            text2: Color32::from_rgb(0x48, 0x49, 0x41),
-            text3: Color32::from_rgb(0x6C, 0x6C, 0x61),
-            accent: Color32::from_rgb(0x25, 0x29, 0x1F),
+            bg: Color32::from_rgb(0xF9, 0xF8, 0xF5),
+            surface: Color32::from_rgb(0xEC, 0xEA, 0xE4),
+            card: Color32::from_rgb(0xFF, 0xFE, 0xFA),
+            card_alt: Color32::from_rgb(0xE5, 0xE5, 0xDD),
+            border: Color32::from_rgb(0xC9, 0xCB, 0xC1),
+            divider: Color32::from_rgb(0xDE, 0xDE, 0xD5),
+            text: Color32::from_rgb(0x26, 0x28, 0x22),
+            text2: Color32::from_rgb(0x51, 0x54, 0x4B),
+            text3: Color32::from_rgb(0x68, 0x6C, 0x62),
+            accent: Color32::from_rgb(0x28, 0x2B, 0x22),
             accent_hover: Color32::from_rgb(0x68, 0x52, 0x3B),
-            accent_dim: Color32::from_rgb(0xDE, 0xDC, 0xD1),
-            sel: Color32::from_rgb(0xD8, 0xD7, 0xC9),
+            accent_dim: Color32::from_rgb(0xE0, 0xE3, 0xD7),
+            sel: Color32::from_rgb(0xE5, 0xE7, 0xDC),
             on_accent: Color32::from_rgb(0xFF, 0xFF, 0xFF),
             hover: Color32::from_black_alpha(7),
-            hover_strong: Color32::from_rgb(0xDB, 0xDB, 0xD1),
+            hover_strong: Color32::from_rgb(0xDF, 0xDF, 0xD6),
             shadow: Color32::from_black_alpha(30),
             ok: Color32::from_rgb(0x53, 0x68, 0x3E),
             warn: Color32::from_rgb(0x92, 0x5C, 0x00),
@@ -263,7 +278,7 @@ pub fn apply_style(ctx: &Context, p: &Pal) {
     style.animation_time = if crate::widgets::noanim() { 0.0 } else { 0.16 };
 
     style.text_styles = [
-        (TextStyle::Heading, semibold(26.0)),
+        (TextStyle::Heading, semibold(21.0)),
         (TextStyle::Body, ui(14.0)),
         (TextStyle::Button, ui(14.0)),
         (TextStyle::Small, ui(12.0)),
@@ -271,26 +286,26 @@ pub fn apply_style(ctx: &Context, p: &Pal) {
     ]
     .into();
 
-    style.spacing.item_spacing = egui::vec2(12.0, 10.0);
-    style.spacing.button_padding = egui::vec2(14.0, 7.0);
-    style.spacing.interact_size.y = 32.0;
+    style.spacing.item_spacing = FIELD_GAP;
+    style.spacing.button_padding = egui::vec2(12.0, 6.0);
+    style.spacing.interact_size.y = CONTROL_H;
     style.spacing.slider_width = 160.0;
-    style.spacing.menu_margin = egui::Margin::same(5);
+    style.spacing.menu_margin = egui::Margin::same(4);
     style.spacing.indent = 16.0;
     // Animate the thumb inside a reserved gutter, keeping content width stable.
     let scroll = &mut style.spacing.scroll;
     scroll.floating = true;
     scroll.bar_width = 6.0;
-    scroll.floating_width = 1.5;
+    scroll.floating_width = 3.0;
     scroll.bar_outer_margin = 2.0;
     scroll.floating_allocated_width = scroll.bar_width + scroll.bar_outer_margin + 6.0;
     scroll.dormant_background_opacity = 0.0;
     scroll.active_background_opacity = 0.0;
     scroll.interact_background_opacity = 0.08;
     scroll.foreground_color = true;
-    scroll.dormant_handle_opacity = 0.16;
-    scroll.active_handle_opacity = 0.26;
-    scroll.interact_handle_opacity = 0.55;
+    scroll.dormant_handle_opacity = 0.26;
+    scroll.active_handle_opacity = 0.42;
+    scroll.interact_handle_opacity = 0.70;
 
     let mut v = if p.dark {
         egui::Visuals::dark()
@@ -298,9 +313,10 @@ pub fn apply_style(ctx: &Context, p: &Pal) {
         egui::Visuals::light()
     };
     v.window_corner_radius = egui::CornerRadius::same(RADIUS);
-    v.menu_corner_radius = egui::CornerRadius::same(8);
+    v.menu_corner_radius = egui::CornerRadius::same(RADIUS);
+    v.button_frame = false;
     v.panel_fill = p.bg;
-    v.window_fill = p.surface;
+    v.window_fill = p.card;
     v.window_stroke = egui::Stroke::new(1.0, p.border);
     v.extreme_bg_color = p.card_alt;
     v.faint_bg_color = p.card_alt;
@@ -314,7 +330,12 @@ pub fn apply_style(ctx: &Context, p: &Pal) {
         spread: 0,
         color: p.shadow,
     };
-    v.popup_shadow = v.window_shadow;
+    v.popup_shadow = egui::epaint::Shadow {
+        offset: [0, 4],
+        blur: 14,
+        color: alpha(p.shadow, if p.dark { 82 } else { 23 }),
+        ..v.window_shadow
+    };
 
     for w in [
         &mut v.widgets.noninteractive,
@@ -323,11 +344,12 @@ pub fn apply_style(ctx: &Context, p: &Pal) {
         &mut v.widgets.active,
         &mut v.widgets.open,
     ] {
+        w.expansion = 0.;
         w.corner_radius = egui::CornerRadius::same(RADIUS);
     }
     v.widgets.noninteractive.bg_fill = p.card;
     v.widgets.noninteractive.weak_bg_fill = p.card;
-    v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, p.border);
+    v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, p.divider);
     v.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, p.text);
 
     v.widgets.inactive.weak_bg_fill = p.card_alt;
@@ -337,7 +359,7 @@ pub fn apply_style(ctx: &Context, p: &Pal) {
 
     v.widgets.hovered.weak_bg_fill = p.hover_strong;
     v.widgets.hovered.bg_fill = v.widgets.hovered.weak_bg_fill;
-    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, p.border);
+    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, mix(p.border,p.accent,0.4));
     v.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, p.text);
 
     v.widgets.active.weak_bg_fill = p.accent_dim;

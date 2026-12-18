@@ -29,6 +29,8 @@ pub(crate) mod previewwin;
 pub(crate) mod dragout;
 pub(crate) mod hooks;
 mod job;
+mod queue;
+mod tools;
 mod elevate;
 mod inputs;
 mod integrate;
@@ -70,6 +72,7 @@ pub(crate) struct PwEdit {
 /// 解压时被加密拦下：在弹窗里补输密码。
 /// 密码本身不写回 `App::password` 以外的任何地方，直到用户确认。
 pub(crate) struct PwAsk {
+    retry: Option<view::desk::Record>,
     pw: String,
     /// 存入密码库时一并保存的备注
     note: String,
@@ -97,6 +100,8 @@ pub(crate) enum PendingPick {
     SingleExtract,
     /// 预览窗口的「添加」：选完文件后加入当前归档的暂存区
     PreviewAdd,
+    PreviewOpen,
+    ToolFiles(usize),
 }
 
 
@@ -200,7 +205,7 @@ pub(crate) struct Task {
     /// 等待 UAC 回答期间，事先约好的状态文件路径
     pub pending_report: Option<PathBuf>,
     /// 任务因权限失败：等这次任务收尾后发起提权
-    pub elev_pending: bool,
+    pub elev_pending: Option<view::desk::Record>,
     /// 这次提权跑的是解压吗。窗口切成进度页以后就没有「当前页」可看了，
     /// 标题 / 日志只能靠这个字段，否则压缩提权会显示成「解压任务」
     pub elev_extract: bool,
@@ -283,7 +288,7 @@ pub(crate) struct Ui {
     /// 排队中的系统对话框请求：下一帧开头执行，避免绘制中途弹窗
     pub pickq: Option<PendingPick>,
     /// 正在等结果的系统对话框（对话框跑在工作线程，主线程继续出帧）
-    pub pick_job: Option<(PendingPick, std::sync::mpsc::Receiver<sysdlg::Picked>)>,
+    pub pick_job: Option<(PendingPick, isize, std::sync::mpsc::Receiver<sysdlg::Picked>)>,
     /// 右键菜单安装/卸载在后台跑（`Add-AppxPackage -Register` 要几秒，
     /// 同步执行会让主窗口被系统判为「未响应」）。值：(是否安装, 结果通道)
     pub menu_job: Option<(bool, std::sync::mpsc::Receiver<Result<String, String>>)>,
@@ -345,16 +350,15 @@ pub struct App {
     /// 视觉检查专用（仅 shot 版）：操作窗口改画在根窗口上，便于截图。
     pub(crate) pv_root: bool,
     pub(crate) opt: Opt,
-    /// 分卷是否处于「自定义大小」：与 `opt.vol_mb` 分开存，
-    /// 否则用户输入 500 时会瞬间跳回预设档位，输入框消失。
-    pub(crate) vol_custom: bool,
-    /// 自定义分卷的输入框内容（MB）。不持久化，启动时从 `opt.vol_mb` 还原。
+    /// 编辑中的分卷大小，仅合法数值同步到任务选项。
     pub(crate) vol_text: String,
     pub(crate) files: Files,
     pub(crate) pw: Pw,
     pub(crate) task: Task,
     pub(crate) taskwin: TaskWin,
     /// 归档内容预览窗口（独立 viewport）
+    tabs: previewwin::Tabs,
+    tools: tools::Tools,
     pub(crate) pv: previewwin::PvWin,
     pub(crate) ui: Ui,
     pub(crate) sys: Sys,
@@ -446,13 +450,7 @@ impl App {
                 out_name: String::new(),
                 open_after: prefs.open_after,
             },
-            vol_custom: prefs.vol_mb > 0
-                && !matches!(prefs.vol_mb, 100 | 500 | 1024 | 2048 | 4000),
-            vol_text: if prefs.vol_mb > 0 {
-                prefs.vol_mb.to_string()
-            } else {
-                String::new()
-            },
+            vol_text: String::new(),
             files: Files {
                 comp_inputs: Vec::new(),
                 ext_inputs: Vec::new(),
@@ -493,7 +491,7 @@ impl App {
                 elev: None,
                 elev_rx: None,
                 pending_report: None,
-                elev_pending: false,
+                elev_pending: None,
                 elev_extract: false,
             },
             taskwin: TaskWin {
@@ -507,6 +505,8 @@ impl App {
                 setup: false,
                 qout: String::new(),
             },
+            tabs: Default::default(),
+            tools: Default::default(),
             pv: previewwin::PvWin::new(&prefs),
             ui: Ui {
                 dark,
@@ -572,6 +572,7 @@ impl App {
                 .map(|d| d.display().to_string())
                 .unwrap_or_default();
         }
+        app.restore_history();
         hooks::apply(&mut app, &cc.egui_ctx);
         // 偏好 / 截图环境可能给出「格式 + 算法」不匹配的组合（例如单文件流 + Store），
         // 启动时收一次，后面各入口就不用各写一遍。
@@ -620,7 +621,7 @@ impl App {
     }
 
     pub(super) fn busy(&self) -> bool {
-        self.task.job.is_some() || self.task.elev.is_some() || self.task.elev_rx.is_some()
+        self.pw.pw_ask.is_some() || self.task.job.is_some() || self.task.elev.is_some() || self.task.elev_rx.is_some()
     }
 
     /// 界面上的「运行中」= 真的有任务，或截图用的伪运行。
@@ -638,13 +639,20 @@ impl App {
         let (lo, hi) = f.level_range(self.opt.algo);
         self.opt.level = self.opt.level.clamp(lo, hi);
         // ZIP 的自定义分卷上限是 4095 MB，从 7z 的大分卷切过来要收回来
-        let vmax = f.vol_max_mb();
-        if self.opt.vol_mb > vmax {
-            self.opt.vol_mb = vmax;
-            if self.vol_custom {
-                self.vol_text = vmax.to_string();
-            }
-        }
+        self.opt.vol_mb = self.opt.vol_mb.min(f.vol_max_mb());
+        self.sync_volume();
+    }
+
+    pub(super) fn sync_volume(&mut self) {
+        self.vol_text = match self.opt.vol_mb {
+            0 => String::new(),
+            n => n.to_string(),
+        };
+    }
+
+    pub(super) fn invalid_volume(&self) -> bool {
+        matches!(self.opt.format, Format::Zip | Format::SevenZ)
+            && view::desk::volume::parse(&self.vol_text, self.opt.format).is_none()
     }
 
     /// 切换算法：等级回到该算法的默认值，再按当前格式夹一次范围。
@@ -658,7 +666,7 @@ impl App {
     /// 主按钮不可用的原因；返回 None 才允许开始。
     /// 把「为什么不能点」直接写在悬停提示里，比点了再报错省一次往返。
     pub(super) fn start_blocker(&self) -> Option<&'static str> {
-        if self.busy() {
+        if self.quick && self.busy() {
             return Some("任务进行中，请等待完成或先取消");
         }
         if self.list().is_empty() {
@@ -668,23 +676,11 @@ impl App {
                 "等待添加文件"
             });
         }
-        if self.ui.page == Page::Compress
-            && matches!(self.opt.format, Format::Zip | Format::SevenZ)
-            && self.vol_custom
-        {
-            let max = self.opt.format.vol_max_mb();
-            let ok = self
-                .vol_text
-                .trim()
-                .parse::<u32>()
-                .map(|v| (1..=max).contains(&v))
-                .unwrap_or(false);
-            if !ok {
-                return Some(match self.opt.format {
-                    Format::Zip => "自定义分卷大小无效，请填 1–4095 MB",
-                    _ => "自定义分卷大小无效，请填 1–65536 MB",
-                });
-            }
+        if self.ui.page == Page::Compress && self.invalid_volume() {
+            return Some(match self.opt.format {
+                Format::Zip => "分卷大小需为 0–4095 MB 的整数",
+                _ => "分卷大小需为 0–65536 MB 的整数",
+            });
         }
         if self.ui.page == Page::Compress && self.opt.format == Format::Raw {
             let multi = self.list().len() > 1
@@ -698,14 +694,14 @@ impl App {
         }
         if self.ui.page == Page::Extract
             && self.pw.save_pw
-            && !self.pw.password.trim().is_empty()
+            && !self.pw.password.is_empty()
             && self.pw.save_note.trim().is_empty()
         {
             return Some("勾选了「记住密码」，请填写备注：写清这条密码的用途");
         }
         if self.ui.page == Page::Compress {
-            let pw = self.pw.comp_pw.trim();
-            let pw2 = self.pw.comp_pw2.trim();
+            let pw = self.pw.comp_pw.as_str();
+            let pw2 = self.pw.comp_pw2.as_str();
             // 压缩侧只有 ZIP / 7z 带标准加密：别的格式收了密码却做不出加密包，等于骗人
             if (!pw.is_empty() || !pw2.is_empty())
                 && !matches!(self.opt.format, Format::Zip | Format::SevenZ)
@@ -904,10 +900,10 @@ impl App {
             self.cancel_job();
             self.toast_job("正在取消…", false);
         }
-        if ctrl_o && !modal && !self.running() {
+        if ctrl_o && !modal && (!self.quick || !self.running()) {
             self.pick(PendingPick::AddInputs);
         }
-        if ctrl_shift_o && !modal && !self.running() {
+        if ctrl_shift_o && !modal && (!self.quick || !self.running()) {
             if self.ui.page != Page::Compress {
                 self.ui.page = Page::Compress;
             }
@@ -918,7 +914,8 @@ impl App {
     /// 任务进行中点主窗口的关闭：拦下来弹确认框，避免一关了之丢掉正在跑的任务。
     /// 没有任务在跑时不打扰，照常关闭。
     pub(super) fn guard_close(&mut self, ctx: &egui::Context) {
-        if self.ui.confirm_close && !self.running() {
+        let pending=self.running()||self.tools.busy()||!self.desk.queue.waiting.is_empty();
+        if self.ui.confirm_close && !pending {
             // 任务在确认框开着的时候自己结束了：没必要再问
             self.ui.confirm_close = false;
         }
@@ -926,7 +923,7 @@ impl App {
             return;
         }
         if previewwin::protect(self, true) {ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose); return;}
-        if !self.running() && self.task.elev.is_none() {
+        if !pending && self.task.elev.is_none() {
             return;
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -1083,7 +1080,11 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        #[cfg(feature = "shot")]
+        hooks::capture_popup(ctx);
         if self.task.quit_confirmed {
+            self.tools.poll();
+            if self.tools.busy() { self.tools.cancel(); ctx.request_repaint_after(std::time::Duration::from_millis(100)); return; }
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
@@ -1103,9 +1104,6 @@ impl eframe::App for App {
                         // 换了新句柄：样式、圆角、边框色都得重新下发
                         self.ui.chrome_applied = None;
                         // 快捷 / 截图模式下任务窗口就是这扇根窗口，句柄直接跟着换。
-                        // **不要**置 None：置 None 会让下一帧重跑 `chrome()`，
-                        // 里面会再发一次 `ViewportCommand::Decorations(false)`，
-                        // 而 winit 处理它必然 SetWindowPos 一次——白闪就是这么来的。
                         if (self.quick || self.task_root) && self.taskwin.open {
                             self.taskwin.hwnd = Some(hwnd);
                         } else {
@@ -1114,11 +1112,6 @@ impl eframe::App for App {
                     }
                 }
             }
-        }
-        // winit 偶尔会把 WS_CAPTION 写回来（系统按钮「套娃」），每帧检查一次，
-        // 绝大多数帧只是读一次 GWL_STYLE，开销可以忽略。
-        if let Some(hwnd) = self.sys.hwnd {
-            let _ = winfx::ensure_no_caption(hwnd);
         }
         self.sync_chrome();
         // 跟随系统：系统的深浅 / 强调色变了就跟着换（注册表 1s 节流）
@@ -1147,12 +1140,14 @@ impl eframe::App for App {
         self.poll(ctx);
         self.poll_elev_start(ctx);
         self.poll_elev(ctx);
+        self.advance_queue(ctx);
         self.poll_sizes(ctx);
         self.poll_menu(ctx);
         self.poll_assoc_job(ctx);
         self.poll_update(ctx);
         self.take_dropped(ctx);
         self.shortcuts(ctx);
+        self.tools.poll();
         self.guard_close(ctx);
         // 系统对话框：排在绘制之前，避免在画到一半时开模态窗口
         self.run_pick(ctx);

@@ -1,26 +1,38 @@
 use super::*;
 
+fn pane_sizes(width: f32, both: bool) -> (f32, f32) {
+    let budget = (width - 406.).max(0.);
+    if both {
+        let tree = SIDE_W.min((budget * 0.4).max(150.));
+        (tree, PANEL_W.min((budget - tree).max(0.)))
+    } else {
+        (SIDE_W, PANEL_W.min(width * 0.39).min(budget))
+    }
+}
+
+#[test]
+fn manual_panes_fit_minimum_window() {
+    for width in [760., 820., 950., 1080., 1440.] {
+        let (tree, panel) = pane_sizes(width, true);
+        assert!(tree >= 150. && panel >= 204.);
+        assert!(tree + panel <= width - 406.);
+    }
+}
+
 pub(super) fn body(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     let full = ui.available_rect_before_wrap();
     let is_list = matches!(app.pv.data, preview::Preview::List { .. });
-    let panel_size = PANEL_W.min(full.width() * 0.39);
-    let show_panel = app.pv.panel
-        && app.pv.sel.len() == 1
-        && is_list
-        && app
-            .pv
-            .visible_items()
-            .iter()
-            .any(|it| !it.is_dir && it.name == app.pv.sel[0]);
-    let show_tree = app.pv.side && is_list && (!show_panel || full.width() - panel_size >= 636.);
+    let show_panel = app.pv.panel;
+    let show_tree = app.pv.side && is_list;
+    let (tree_size, panel_size) = pane_sizes(full.width(), show_tree && show_panel);
     let tree_t = widgets::sidebar_motion(ui.ctx(), "archive-tree-width", show_tree);
     let peek_t = widgets::sidebar_motion(ui.ctx(), "archive-preview-width", show_panel);
-    let side_w = SIDE_W * tree_t;
+    let side_w = tree_size * tree_t;
     let panel_w = (panel_size * peek_t).min((full.width() - side_w - 406.).max(0.));
     // Move full-size panes beyond the viewport instead of reflowing their text every frame.
     let side = Rect::from_min_size(
-        full.min - Vec2::new(SIDE_W - side_w, 0.),
-        Vec2::new(SIDE_W, full.height()),
+        full.min - Vec2::new(tree_size - side_w, 0.),
+        Vec2::new(tree_size, full.height()),
     );
     let panel = Rect::from_min_size(
         Pos2::new(full.right() - panel_w, full.top()),
@@ -40,17 +52,18 @@ pub(super) fn body(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         child.set_clip_rect(side.intersect(full));
         child.set_opacity(egui::remap_clamp(tree_t, 0.4..=1., 0.0..=1.));
         let mut sk = Sk::new(&mut child, p, Pos2::ZERO, 1.);
+        let head_y = side.top() + CRUMB_H * 0.5;
         sk.text(
-            side.left() + 18.,
-            side.top() + 27.,
+            side.left() + theme::PAGE_INSET,
+            head_y,
             Align2::LEFT_CENTER,
             "目录",
             theme::semibold(14.),
             p.text,
         );
         sk.text(
-            side.right() - 16.,
-            side.top() + 27.,
+            side.right() - theme::PAGE_INSET,
+            head_y,
             Align2::RIGHT_CENTER,
             "TREE",
             theme::mono(10.),
@@ -58,13 +71,13 @@ pub(super) fn body(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         );
         sk.fill(
             Rect::from_min_size(
-                side.min + Vec2::new(18., 48.),
-                Vec2::new(side.width() - 34., 1.),
+                side.min + Vec2::new(theme::PAGE_INSET, CRUMB_H - 1.),
+                Vec2::new(side.width() - theme::PAGE_INSET * 2., 1.),
             ),
             0.,
             p.divider,
         );
-        let tree = Rect::from_min_max(side.min + Vec2::new(0., 57.), side.max);
+        let tree = Rect::from_min_max(side.min + Vec2::new(0., CRUMB_H + 9.), side.max);
         draw_side(app, &mut sk.sub(tree), p, tree);
     }
     if panel_w > 0. {
@@ -73,16 +86,17 @@ pub(super) fn body(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         child.set_clip_rect(panel.intersect(full));
         child.set_opacity(egui::remap_clamp(peek_t, 0.45..=1., 0.0..=1.));
         let mut sk = Sk::new(&mut child, p, Pos2::ZERO, 1.);
+        let head_y = panel.top() + CRUMB_H * 0.5;
         sk.text(
-            panel.left() + 16.,
-            panel.top() + 27.,
+            panel.left() + theme::PAGE_INSET,
+            head_y,
             Align2::LEFT_CENTER,
             "文件预览",
             theme::semibold(14.),
             p.text,
         );
         let close = Rect::from_center_size(
-            Pos2::new(panel.right() - 24., panel.top() + 27.),
+            Pos2::new(panel.right() - theme::PAGE_INSET - 13., head_y),
             Vec2::splat(26.),
         );
         if sk
@@ -92,11 +106,19 @@ pub(super) fn body(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
             app.pv.panel = false;
             sk.ui.ctx().request_repaint();
         }
-        let peek = Rect::from_min_max(panel.min + Vec2::new(0., 40.), panel.max);
+        sk.fill(
+            Rect::from_min_size(
+                Pos2::new(panel.left() + theme::PAGE_INSET, panel.top() + CRUMB_H - 1.),
+                Vec2::new(panel.width() - theme::PAGE_INSET * 2., 1.),
+            ),
+            0.,
+            p.divider,
+        );
+        let peek = Rect::from_min_max(panel.min + Vec2::new(0., CRUMB_H), panel.max);
         draw_panel(app, &mut sk.sub(peek), p, peek);
     }
     // The viewport animates, but wrapping uses the destination geometry.
-    let target_side = if show_tree { SIDE_W } else { 0. };
+    let target_side = if show_tree { tree_size } else { 0. };
     let target_panel = if show_panel {
         panel_size.min((full.width() - target_side - 406.).max(0.))
     } else {

@@ -7,7 +7,7 @@ use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Vec2};
 use crate::engine::{self, Format};
 use crate::layout::{
     overlay_ui, scroll_begin, scroll_end, Btn, Sk, PAD_X, TAIL_DY,
-    TITLE_DY, DW,
+    DW,
 };
 use crate::preview;
 use crate::theme::{self, Pal};
@@ -17,9 +17,10 @@ use super::{App, Page, PendingPick, PwEdit, paint_logo, window_button};
 
 mod chrome;
 pub(crate) mod desk;
+mod memory;
 mod list;
 mod compress;
-mod extract;
+pub(crate) mod extract;
 mod vault;
 mod engine_page;
 mod appearance;

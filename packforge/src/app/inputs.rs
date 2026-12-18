@@ -224,7 +224,7 @@ impl App {
             .parent()
             .map(|d| d.to_path_buf())
             .unwrap_or_else(|| path.clone());
-        let pw = self.pw.password.trim();
+        let pw = self.pw.password.as_str();
         let opts = JobOptions {
             mode: Mode::Extract,
             format: self.opt.format,
@@ -243,10 +243,10 @@ impl App {
             password: (!pw.is_empty()).then(|| self.pw.password.clone()),
             entries: None,
         };
-        let create_folder = std::mem::take(&mut self.desk.create_folder);
+        let extraction = std::mem::take(&mut self.desk.extraction);
         let policy = self.desk.conflict.take();
         self.begin_job(opts, Mode::Extract);
-        self.desk.create_folder = create_folder;
+        self.desk.extraction = extraction;
         self.desk.conflict = policy;
     }
 
@@ -358,62 +358,41 @@ impl App {
 
     /// 请求打开系统对话框。真正的调用放在下一帧开头，避免在绘制中途弹模态窗口。
     pub(super) fn pick(&mut self, what: PendingPick) {
-        self.ui.pickq = Some(what);
+        if self.ui.pick_job.is_none() && self.ui.pickq.is_none() {
+            self.ui.pickq = Some(what);
+        }
     }
 
     /// 打开系统对话框并收结果。
-    ///
-    /// 对话框本身在**工作线程**里跑：`IFileDialog::Show` 是阻塞的，放在 UI 线程上会
-    /// 把消息循环停住，Windows 判定「无响应」，DWM 就给窗口画一条带标题栏的幽灵框——
-    /// 自绘的无边框窗口会凭空长出一条系统标题栏和一圈白边。
     pub(super) fn run_pick(&mut self, ctx: &egui::Context) {
-        // 1) 先看上一轮的结果到了没
-        if let Some((what, rx)) = self.ui.pick_job.take() {
-            match rx.try_recv() {
-                Ok(picked) => {
-                    self.apply_pick(what, picked);
-                    // 对话框关掉、激活权还回来，同样再刷一次 NC，别留旧帧
-                    if let Some(h) = self.sys.hwnd {
-                        winfx::refresh(h, self.ui.dark);
-                    }
-                    ctx.request_repaint();
-                    return;
-                }
+        if let Some((what, owner, rx)) = self.ui.pick_job.take() {
+            let picked = match rx.try_recv() {
+                Ok(picked) => Some(picked),
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    self.ui.pick_job = Some((what, rx));
-                    // 对话框开着时要继续出帧：出帧间距就是「万一标题栏被画回来」的
-                    // 可见时长，120ms 肉眼能看见闪，压到 40ms 才补得及时。
-                    ctx.request_repaint_after(std::time::Duration::from_millis(40));
+                    self.ui.pick_job = Some((what, owner, rx));
                     return;
                 }
-                // 线程没了（对话框被强杀之类），当取消处理
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+            };
+            // 对话框关闭后只刷新原所属窗口，避免结果落到已关闭的归档。
+            let current = self.pick_owner(what);
+            if current == Some(owner) {
+                if let Some(picked) = picked {
+                    self.apply_pick(ctx, what, picked);
+                }
             }
+            ctx.request_repaint();
+            return;
         }
-        // 2) 再处理排队中的请求
         let Some(what) = self.ui.pickq.take() else {
             return;
         };
-        let owner = if matches!(what, PendingPick::PreviewAdd | PendingPick::PreviewExtract) {
-            self.pv.hwnd.or(self.sys.hwnd)
-        } else {
-            self.sys.hwnd
-        }
-        .unwrap_or(0);
-        let start = if what == PendingPick::PreviewExtract {
-            // 预览窗的「解压到…」：从归档所在目录起步
-            self.pv
-                .path
-                .as_ref()
-                .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        let Some(owner) = self.pick_owner(what) else { return };
+        let start = if matches!(what, PendingPick::PreviewOpen | PendingPick::PreviewExtract | PendingPick::PreviewAdd) {
+            self.pv.path.as_ref().and_then(|p| p.parent().map(PathBuf::from))
                 .unwrap_or_else(|| self.resolve_out())
-        } else if what == PendingPick::PreviewAdd {
-            // 预览窗的「添加」：从归档所在目录起步，方便就近挑文件
-            self.pv
-                .path
-                .as_ref()
-                .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-                .unwrap_or_else(|| self.resolve_out())
+        } else if matches!(what, PendingPick::ToolFiles(_)) {
+            PathBuf::new()
         } else if what == PendingPick::BrowseOut {
             self.resolve_out()
         } else {
@@ -422,14 +401,13 @@ impl App {
                 .and_then(|p| p.parent().map(|d| d.to_path_buf()))
                 .unwrap_or_else(|| self.resolve_out())
         };
-        // 弹窗前先刷一遍 NC：对话框接管激活权的那一刻，DWM 可能拿旧帧重画一次，
-        // 窗口就会闪出系统标题栏。旧帧在这里丢掉，弹窗期间再怎么合成也不会冒出来。
-        if owner != 0 {
-            winfx::refresh(owner, self.ui.dark);
-        }
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx2 = ctx.clone();
-        let title = if what == PendingPick::PreviewExtract {
+        let title = if what == PendingPick::PreviewOpen {
+            "打开归档"
+        } else if let PendingPick::ToolFiles(mode) = what {
+            if mode == 2 { "选择校验清单" } else { "选择文件" }
+        } else if what == PendingPick::PreviewExtract {
             "解压到…"
         } else if what == PendingPick::PreviewAdd {
             "选择要添加的文件"
@@ -441,20 +419,32 @@ impl App {
         .to_string();
         std::thread::spawn(move || {
             let picked = match what {
-                PendingPick::AddInputs | PendingPick::PreviewAdd => {
+                PendingPick::AddInputs | PendingPick::PreviewAdd | PendingPick::ToolFiles(0 | 1) => {
                     sysdlg::Picked::Files(sysdlg::pick_files(owner, &start, &title))
+                }
+                PendingPick::PreviewOpen | PendingPick::ToolFiles(_) => {
+                    sysdlg::Picked::Files(sysdlg::pick_file(owner, &start, &title).into_iter().collect())
                 }
                 _ => sysdlg::Picked::Folder(sysdlg::pick_folder(owner, &start)),
             };
             let _ = tx.send(picked);
             ctx2.request_repaint();
         });
-        self.ui.pick_job = Some((what, rx));
-        ctx.request_repaint_after(std::time::Duration::from_millis(40));
+        self.ui.pick_job = Some((what, owner, rx));
+    }
+
+    fn pick_owner(&self, what: PendingPick) -> Option<isize> {
+        match what {
+            PendingPick::PreviewOpen | PendingPick::PreviewExtract | PendingPick::PreviewAdd => {
+                if !self.pv.open { return None; }
+                self.pv.hwnd.or(self.sys.hwnd)
+            }
+            _ => self.sys.hwnd,
+        }
     }
 
     /// 对话框的结果落回状态。
-    pub(super) fn apply_pick(&mut self, what: PendingPick, picked: sysdlg::Picked) {
+    pub(super) fn apply_pick(&mut self, ctx: &egui::Context, what: PendingPick, picked: sysdlg::Picked) {
         match (what, picked) {
             (PendingPick::AddInputs, sysdlg::Picked::Files(files)) => {
                 if !files.is_empty() {
@@ -486,6 +476,14 @@ impl App {
             }
             (PendingPick::PreviewExtract, sysdlg::Picked::Folder(Some(d))) => {
                 self.pv_extract(d);
+            }
+            (PendingPick::ToolFiles(mode), sysdlg::Picked::Files(files)) => {
+                self.tools.accept_selection(mode, files, ctx);
+            }
+            (PendingPick::PreviewOpen, sysdlg::Picked::Files(mut files)) => {
+                if let Some(path) = files.pop() {
+                    super::previewwin::open(self, path);
+                }
             }
             (PendingPick::PreviewAdd, sysdlg::Picked::Files(files)) => {
                 super::previewwin::stage_adds(self, files);

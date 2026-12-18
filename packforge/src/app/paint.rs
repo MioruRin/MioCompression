@@ -46,7 +46,6 @@ impl App {
         self.ui.theme_fade = Some((from, to, Instant::now()));
         self.ui.fade_secs = 0.35;
         // 窗口边框（深色标题栏 / 浅色）立即切换，不跟着渐变，避免系统材质抖动
-        self.ui.chrome_applied = None;
         self.ui.applied_pal = None;
         ctx.request_repaint();
     }
@@ -78,8 +77,19 @@ impl App {
         if self.ui.chrome_applied == Some(self.ui.dark) {
             return;
         }
+        if self.ui.chrome_applied.is_none() {
+            if !winfx::prepare(hwnd, self.ui.dark) {
+                return;
+            }
+        } else {
+            winfx::set_dark_title(hwnd, self.ui.dark);
+            for child in [self.pv.hwnd, self.taskwin.hwnd].into_iter().flatten() {
+                if child != hwnd {
+                    winfx::set_dark_title(child, self.ui.dark);
+                }
+            }
+        }
         self.ui.chrome_applied = Some(self.ui.dark);
-        let _ = winfx::prepare(hwnd, self.ui.dark);
         // 面板填充色变了，样式得重刷一遍
         self.ui.applied_pal = None;
     }

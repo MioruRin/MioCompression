@@ -15,11 +15,6 @@ const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
 const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
 /// 窗口 1px 边框色。不设的话系统在失焦时用浅灰，深色客户区外会出现一圈白边。
 const DWMWA_BORDER_COLOR: u32 = 34;
-// 注：不再设 `DWMWA_NCRENDERING_POLICY = DWMNCRP_DISABLED`。
-// 它确实能止住标题栏，但同时会废掉 DWM 对窗口的圆角与阴影（那两项依赖 NC），
-// 每次重绘都变成「直角 + 白边」，看上去比标题栏更像返祖。正解是 `refresh()`：
-// 在激活权被系统拿走/还回来的两个时刻丢一次 DWM 旧帧，平时不碰。
-
 // DWM_WINDOW_CORNER_PREFERENCE
 const DWMWCP_ROUNDSMALL: i32 = 3; // Match the compact corners of in-app dialogs.
 
@@ -58,7 +53,7 @@ extern "system" {
 extern "system" {
     fn GetWindowLongW(hwnd: Hwnd, index: i32) -> i32;
     fn SetWindowLongW(hwnd: Hwnd, index: i32, value: i32) -> i32;
-    fn FindWindowW(class: *const u16, title: *const u16) -> Hwnd;
+    fn FindWindowExW(parent: Hwnd, after: Hwnd, class: *const u16, title: *const u16) -> Hwnd;
     fn IsWindow(hwnd: Hwnd) -> i32;
     fn SetWindowPos(
         hwnd: Hwnd,
@@ -73,12 +68,14 @@ extern "system" {
     fn GetForegroundWindow() -> Hwnd;
     fn GetWindowThreadProcessId(hwnd: Hwnd, pid: *mut u32) -> u32;
     fn IsZoomed(hwnd: Hwnd) -> i32;
-    fn GetSystemMetrics(index: i32) -> i32;
+    fn GetDpiForWindow(hwnd: Hwnd) -> u32;
+    fn GetSystemMetricsForDpi(index: i32, dpi: u32) -> i32;
 }
 
 #[link(name = "comctl32")]
 extern "system" {
     fn SetWindowSubclass(hwnd: Hwnd, pfn: SubclassProc, id: usize, data: usize) -> i32;
+    fn RemoveWindowSubclass(hwnd: Hwnd, pfn: SubclassProc, id: usize) -> i32;
     fn DefSubclassProc(hwnd: Hwnd, msg: u32, wp: usize, lp: isize) -> isize;
 }
 
@@ -105,61 +102,44 @@ struct NcParams {
 
 type SubclassProc = unsafe extern "system" fn(Hwnd, u32, usize, isize, usize, usize) -> isize;
 
-/// 窗口过程的子类钩子：把非客户区高度固定为 0。
-///
-/// 这是「不再返祖」的结构性保证。以前的做法是每帧检查 `WS_CAPTION`，一旦被系统或
-/// winit 写回来就改掉并 `SWP_FRAMECHANGED`——但重算 NC 的那一帧 DWM 已经把标题栏画
-/// 出来了，用户看到的就是闪一下。只要有「重算 NC」这个动作，闪就一定会出现。
-///
-/// 这里在 `WM_NCCALCSIZE` 里直接返回 0（客户区 = 整个窗口矩形），
-/// **无论谁把 `WS_CAPTION` 写回来、DWM 何时重算，非客户区的高度永远是 0**，
-/// 标题栏和系统按钮没有地方可以画。UAC 安全桌面切换、全屏遮罩这类会强制整窗重算
-/// 的场景也因此彻底失效。
-///
-/// 最大化时窗口会外扩一个边框宽（否则内容溢出屏幕），这里把客户区顶部收回来。
-unsafe extern "system" fn nc_proc(
-    hwnd: Hwnd,
-    msg: u32,
-    wp: usize,
-    lp: isize,
-    _id: usize,
-    _data: usize,
-) -> isize {
-    if msg == WM_NCCALCSIZE && wp != 0 {
-        if lp != 0 && IsZoomed(hwnd) != 0 {
-            let frame = GetSystemMetrics(SM_CYSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
-            let p = lp as *mut NcParams;
-            (*p).rgrc[0].top += frame;
-        }
-        // 0 = 用（可能刚调整过的）rgrc[0] 作为客户区，非客户区宽度为 0
-        return 0;
-    }
-    // 激活状态变化（点窗口、别的窗口关掉后焦点回来）是**另一条**路径：
-    // 系统会在这里重画一次非客户区，那一瞬间就是「点勾选框 / 关掉资源管理器」
-    // 时看到的返祖。返回 TRUE = 「NC 我已处理好，别再画」。
-    // 顺手把样式位擦干净（只改位、不 SetWindowPos，所以不引发重排/重绘）。
-    if msg == WM_NCACTIVATE {
-        let _ = ensure_no_caption(hwnd);
-        // 先让 winit 收到这条消息（它靠激活变化维护内部焦点状态），
-        // 再把返回值改成 TRUE，告诉系统「NC 已处理，不要再画」。
-        DefSubclassProc(hwnd, msg, wp, lp);
-        return 1;
-    }
-    // 非客户区不画：高度本来就是 0，这条是保险（有些路径会绕过 NCCALCSIZE 直接要图）
-    if msg == WM_NCPAINT {
-        return 0;
-    }
-    DefSubclassProc(hwnd, msg, wp, lp)
+const WM_STYLECHANGING: u32 = 0x007C;
+const WM_NCDESTROY: u32 = 0x0082;
+const FRAME_ID: usize = 0x4D43_4E43;
+
+#[repr(C)]
+struct StyleChange {
+    old: u32,
+    new: u32,
 }
 
-/// 给窗口装上「非客户区恒为 0」的子类钩子。同一个 HWND 重复调用是安全的
-/// （同 id 会替换旧过程），所以跟着 `prepare()` 走即可。
-pub fn kill_nc(hwnd: Hwnd) {
-    if hwnd == 0 || unsafe { IsWindow(hwnd) } == 0 {
-        return;
-    }
-    unsafe {
-        SetWindowSubclass(hwnd, nc_proc, 0x4D43_4E43, 0);
+// 只管理应用自绘窗口。文件对话框和其他系统窗口由 Windows 自己绘制。
+unsafe extern "system" fn nc_proc(
+    hwnd: Hwnd, msg: u32, wp: usize, lp: isize, id: usize, _data: usize,
+) -> isize {
+    match msg {
+        WM_STYLECHANGING if wp as i32 == GWL_STYLE && lp != 0 => {
+            // 只修改待提交的样式，避免在窗口过程内递归调用 SetWindowLong。
+            let style = &mut *(lp as *mut StyleChange);
+            style.new &= !(WS_CAPTION as u32);
+            0
+        }
+        WM_NCCALCSIZE if wp != 0 => {
+            if lp != 0 && IsZoomed(hwnd) != 0 {
+                let dpi = GetDpiForWindow(hwnd);
+                let frame = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi)
+                    + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                (*(lp as *mut NcParams)).rgrc[0].top += frame;
+            }
+            0
+        }
+        // -1 保留激活处理，禁止默认过程重画非客户区。
+        WM_NCACTIVATE => DefSubclassProc(hwnd, msg, wp, -1),
+        WM_NCPAINT => 0,
+        WM_NCDESTROY => {
+            RemoveWindowSubclass(hwnd, nc_proc, id);
+            DefSubclassProc(hwnd, msg, wp, lp)
+        }
+        _ => DefSubclassProc(hwnd, msg, wp, lp),
     }
 }
 
@@ -205,78 +185,35 @@ pub fn hwnd_from_raw(handle: RawWindowHandle) -> Option<Hwnd> {
     }
 }
 
-/// 每帧兜底：`WS_CAPTION` 被系统 / winit 写回来时改掉。
-///
-/// **只改样式位，绝不调 `SetWindowPos(SWP_FRAMECHANGED)`**：那个标志会让 DWM
-/// 重新计算并绘制一遍非客户区，改一次就闪一次（UAC 前后、全屏遮罩弹出时最容易撞上）。
-/// 视觉上已经由 `kill_nc()` 的非客户区高度 0 保证，这里只是把样式位保持干净——
-/// DWM 的圆角与边框色判断吃它。
-/// 返回 true 表示这一次确实动过样式（供诊断日志用）。
-pub fn ensure_no_caption(hwnd: Hwnd) -> bool {
+/// 初始化自绘窗口。只有首次绑定时才重算边框，切换主题只更新 DWM 颜色。
+pub fn prepare(hwnd: Hwnd, dark: bool) -> bool {
     unsafe {
-        let style = GetWindowLongW(hwnd, GWL_STYLE);
-        if style & WS_CAPTION == 0 {
+        if SetWindowSubclass(hwnd, nc_proc, FRAME_ID, 0) == 0 {
             return false;
         }
-        let want = (style & !WS_CAPTION) | WS_THICKFRAME;
-        SetWindowLongW(hwnd, GWL_STYLE, want);
-        log_nc(hwnd, style);
-        true
-    }
-}
-
-/// 记一次「标题栏被写回来」的事件，落在 `%TEMP%\mio-nc.log`。
-///
-/// 只在真被写回时写（正常运行时文件为空）。返祖若还有残留，这份日志能直接回答
-/// 「到底是谁、在什么时候把 `WS_CAPTION` 写回来的」，不必再靠猜。
-fn log_nc(hwnd: Hwnd, style: i32) {
-    use std::io::Write;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    static STARTED: AtomicBool = AtomicBool::new(false);
-    let path = std::env::temp_dir().join("mio-nc.log");
-    // 本次进程第一次写：先清掉上一次运行的旧内容，免得把两轮混在一起读
-    if !STARTED.swap(true, Ordering::Relaxed) {
-        let _ = std::fs::remove_file(&path);
-    }
-    let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-    else {
-        return;
-    };
-    // 限流：异常情况下别把磁盘刷爆
-    if f.metadata().map(|m| m.len()).unwrap_or(0) > 200_000 {
-        return;
-    }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let _ = writeln!(f, "{now} hwnd={hwnd} style={style:#010x}");
-}
-
-/// 无边框窗口的一次性修正：清掉系统标题栏按钮、补回圆角。
-///
-/// `WS_THICKFRAME` 必须保留：DWM 的圆角、外阴影都依赖它，贴边缩放的命中区也靠它。
-pub fn prepare(hwnd: Hwnd, dark: bool) -> Result<(), String> {
-    // 先把非客户区锁成 0 高：之后不管系统怎么重算框架，标题栏都没地方画。
-    kill_nc(hwnd);
-    let _ = ensure_no_caption(hwnd);
-    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_STYLE);
+        let wanted = (style & !WS_CAPTION) | WS_THICKFRAME;
+        if style != wanted {
+            SetWindowLongW(hwnd, GWL_STYLE, wanted);
+        }
         let corner = DWMWCP_ROUNDSMALL;
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_WINDOW_CORNER_PREFERENCE,
-            &corner as *const i32 as *const c_void,
-            4,
-        );
+        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const i32 as *const c_void, 4);
+        SetWindowPos(hwnd, 0, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
     set_dark_title(hwnd, dark);
-    // 建窗那一帧 DWM 的窗口表面里还留着「带 caption 的版本」，不清掉就会在
-    // 第一次被抢激活权时（对话框 / UAC）整块弹出来。这里先丢一次旧帧打底。
-    refresh(hwnd, dark);
-    Ok(())
+    true
+}
+
+pub fn bind_child(title: &str, parent: Option<Hwnd>, dark: bool) -> Option<Hwnd> {
+    let h = find_window(title)?;
+    if Some(h) == parent || !prepare(h, dark) {
+        return None;
+    }
+    if let Some(owner) = parent {
+        set_owner(h, owner);
+    }
+    Some(h)
 }
 
 /// 直接改窗口文字。走 `ViewportCommand::Title` 时 winit 会重新应用一遍窗口属性，
@@ -288,40 +225,6 @@ pub fn set_text(hwnd: Hwnd, text: &str) {
     let w = wide(text);
     unsafe {
         SetWindowTextW(hwnd, w.as_ptr());
-    }
-}
-
-/// 系统对话框开/关的前后时刻，把 NC 状态整个刷一遍。
-///
-/// 现象：点「选择文件」时，自绘窗口会**闪一下系统标题栏**再变回来。
-/// 原因是系统对话框抢走激活权的那一瞬间，DWM 可能拿窗口重定向表面里的旧帧
-/// （建窗时带 caption 的那一版）重画一次 NC，缓存帧不刷新就一直存在。
-///
-/// 做法：把样式、边框色、圆角重新写一遍，并强制 `SWP_FRAMECHANGED` 让 DWM
-/// 丢掉旧帧重算。只在开/关两个时刻调用，不在每帧调用——每帧重算反而会闪。
-pub fn refresh(hwnd: Hwnd, dark: bool) {
-    if hwnd == 0 || unsafe { IsWindow(hwnd) } == 0 {
-        return;
-    }
-    let _ = ensure_no_caption(hwnd);
-    set_dark_title(hwnd, dark);
-    unsafe {
-        let corner = DWMWCP_ROUNDSMALL;
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_WINDOW_CORNER_PREFERENCE,
-            &corner as *const i32 as *const c_void,
-            4,
-        );
-        SetWindowPos(
-            hwnd,
-            0,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-        );
     }
 }
 
@@ -358,20 +261,34 @@ fn set_border(hwnd: Hwnd, dark: bool) {
 ///
 /// 第二 viewport（任务窗口）拿不到 eframe 的 `Frame`，也就没有 raw handle；
 /// 但它的标题是我们自己定的，只能靠标题找回来。
-pub fn find_window(title: &str) -> Option<Hwnd> {
+fn find_window(title: &str) -> Option<Hwnd> {
     let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
-    let h = unsafe { FindWindowW(std::ptr::null(), wide.as_ptr()) };
-    (h != 0 && unsafe { IsWindow(h) } != 0).then_some(h)
+    // 同名归档可能同时由多个进程打开，只认领自己的窗口。
+    let mut h = 0;
+    loop {
+        h = unsafe { FindWindowExW(0, h, std::ptr::null(), wide.as_ptr()) };
+        if h == 0 { return None; }
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(h, &mut pid); }
+        if pid == std::process::id() { return Some(h); }
+    }
 }
 
-/// 物理内存总量（GB）。用于「实际硬件」那一栏。
-pub fn total_ram_gb() -> Option<f64> {
+fn memory_status() -> Option<MemStatusEx> {
     let mut m = MemStatusEx {
         length: std::mem::size_of::<MemStatusEx>() as u32,
         ..Default::default()
     };
     let ok = unsafe { GlobalMemoryStatusEx(&mut m) };
-    (ok != 0 && m.total_phys > 0).then(|| m.total_phys as f64 / 1024.0 / 1024.0 / 1024.0)
+    (ok != 0 && m.total_phys > 0).then_some(m)
+}
+
+pub fn available_ram() -> Option<u64> {
+    memory_status().map(|m| m.avail_phys)
+}
+
+pub fn total_ram_gb() -> Option<f64> {
+    memory_status().map(|m| m.total_phys as f64 / 1024.0 / 1024.0 / 1024.0)
 }
 
 /// 系统名称 + 版本号，从注册表读（这是唯一稳定来源，GetVersionEx 早已会骗人）。
@@ -594,7 +511,7 @@ pub fn attention(hwnd: Hwnd) {
 /// 把 `child` 挂到 `owner` 名下，成为从属窗口：
 /// 始终在 owner 上方、跟随 owner 最小化/还原、任务栏不再单列、关闭 owner 时一起关。
 /// 它仍然可以拖到 owner 的范围之外，也保留自己的标题栏。
-pub fn set_owner(child: Hwnd, owner: Hwnd) {
+fn set_owner(child: Hwnd, owner: Hwnd) {
     if child == 0 || owner == 0 {
         return;
     }
