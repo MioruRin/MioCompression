@@ -1,111 +1,115 @@
 <div align="center">
-  <img src="docs/images/logo.png" width="88" alt="MioCompression">
+  <img src="docs/images/logo.png" width="72" alt="">
   <h1>MioCompression</h1>
-  <p>Windows 上的压缩、批量解压与归档管理工具</p>
-  <p><a href="https://github.com/MioruRin/MioCompression/releases/latest"><b>下载最新版</b></a> · <a href="CHANGELOG.md">更新记录</a> · <a href="docs/CONFIG.md">配置与命令行</a> · <a href="DEVELOPMENT.md">开发指南</a></p>
+  <p>Windows 压缩工具，支持批量解压、归档预览和任务排队。</p>
+  <p>
+    <a href="https://github.com/MioruRin/MioCompression/releases/download/v0.5.0/MioCompression-Setup.exe"><b>下载安装版</b></a>　·
+    <a href="https://github.com/MioruRin/MioCompression/releases/download/v0.5.0/MioCompression-Portable.zip"><b>下载便携版</b></a>　·
+    <a href="https://github.com/MioruRin/MioCompression/releases/tag/v0.5.0">v0.5.0 更新日志</a>
+  </p>
 </div>
 
-把文件拖入窗口，选好格式和保存位置就能开始压缩。如果只想取出压缩包里的一个文件，可以先浏览目录、预览内容，再解出所选文件。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/v0.5.0/compress-dark.png">
+  <img src="docs/images/v0.5.0/compress-light.png" width="100%" alt="压缩主界面，左侧切换功能，中间列出五项项目资料，右侧选择 ZIP 和平衡档位">
+</picture>
 
-![在归档管理中展开项目目录，预览 Notes.txt 并解出所选文件](docs/images/archive-light.png)
+**从主界面开始。** 把文件和文件夹一起拖到中间，右侧选好格式、压缩偏好和保存位置。看一眼底部的输出路径，点击「开始压缩」，就能把上图的五项资料打成一个 `设计稿.zip`。
 
-## 下载与安装
+[安装](#安装)　·　[压缩](#压缩)　·　[解压](#解压)　·　[归档管理](#归档管理)　·　[任务中心](#任务中心)　·　[开发文档](DEVELOPMENT.md)
 
-**[v0.5.0 · 任务中心、智能解压与多标签归档管理](https://github.com/MioruRin/MioCompression/releases/tag/v0.5.0)** 适用于 Windows 10 / 11 x64，处理器需支持 x86-64-v3 指令集基线（包括 AVX2、BMI2 和 FMA）。
+## 安装
 
-| 下载 | 使用方法 |
-| --- | --- |
-| [安装版 EXE](https://github.com/MioruRin/MioCompression/releases/download/v0.5.0/MioCompression-Setup.exe) | 日常使用推荐。按当前用户安装，默认目录为 `%LOCALAPPDATA%\Programs\MioCompression`。 |
-| [便携版 ZIP](https://github.com/MioruRin/MioCompression/releases/download/v0.5.0/MioCompression-Portable.zip) | 完整解压后运行 `MioCompression.exe`。保留同目录的 `7z.dll`、`menu` 和 `res`，移动时一起移动。 |
-| [SHA256SUMS.txt](https://github.com/MioruRin/MioCompression/releases/download/v0.5.0/SHA256SUMS.txt) | 用 PowerShell 的 `Get-FileHash` 计算下载文件的 SHA-256，与同名记录核对。 |
+支持 **Windows 10 / 11 x64**，处理器需支持 x86-64-v3 指令集（包括 AVX2、BMI2 和 FMA）。
 
-两种版本都能在「设置 → 系统集成」管理文件关联与右键菜单。便携版也会把偏好和密码库保存在当前 Windows 用户的应用数据目录。
+- **安装版** 适合日常使用。运行安装程序，默认安装到当前用户的 `%LOCALAPPDATA%\Programs\MioCompression`。
+- **便携版** 完整解压后运行 `MioCompression.exe`。移动时保留同目录的 `7z.dll`、`menu` 和 `res`。偏好和密码库仍保存在当前用户的应用数据目录。
 
-[查看 0.5.0 更新记录](CHANGELOG.md) · [界面规范](DEVELOPMENT.md#界面规范) · [开发计划](ROADMAP.md)
+下载后可用 PowerShell 的 `Get-FileHash` 核对 [SHA-256 校验清单](https://github.com/MioruRin/MioCompression/releases/download/v0.5.0/SHA256SUMS.txt)。
 
-## 压缩文件
+## 压缩
 
-1. 在「压缩」页拖入文件或文件夹，也可以按 `Ctrl+O` 添加文件，按 `Ctrl+Shift+O` 添加文件夹。
-2. 选择输出格式，再选择快速、平衡或极限。展开「高级设置」可调整当前格式支持的参数，并保存为该格式的预设。
-3. 核对底部的输出路径，点击「开始压缩」。启用「使用源文件所在目录」时，多项输入以第一项所在目录为准。
+按 `Ctrl+O` 添加文件，按 `Ctrl+Shift+O` 添加文件夹。启用「使用第一项所在目录」后，列表第一项的位置决定输出目录。
 
-| 浅色 · 添加文件 | 深色 · 核对输出 |
-| --- | --- |
-| ![浅色压缩工作区和拖放区](docs/images/compress-light.png) | ![深色压缩工作区中的文件列表和参数](docs/images/compress-dark.png) |
-
-| 使用场景 | 建议格式 | 需要注意 |
+| 想做什么 | 选择格式 | 使用提示 |
 | --- | --- | --- |
-| 发给其他人 | ZIP | 默认使用 Deflate。加密 ZIP 需要接收方支持 AES。 |
-| 分卷或隐藏文件名 | 7z | 设置密码后再勾选「同时加密文件名」。 |
-| 本机多核分块处理 | CSA | MioCompression 自有容器。与他人共享前确认对方能打开。 |
-| 保留目录结构并选择压缩算法 | TAR | 可只打包，也可生成 `.tar.zst`、`.tar.xz` 等。 |
-| 单个文件 | 单文件流 | 只接收一个文件，不保留目录树。 |
+| 发给同事或朋友 | ZIP | 默认使用 Deflate。加密时请确认接收方支持 AES。 |
+| 分卷传输或隐藏文件名 | 7z | 设置密码后可勾选「同时加密文件名」。 |
+| 在本机多核压缩 | CSA | MioCompression 自有格式，共享前请确认对方能打开。 |
+| 保留目录结构并指定压缩算法 | TAR | 可以只打包，也可生成 `.tar.zst`、`.tar.xz` 等。 |
+| 单独压缩一个文件 | 单文件流 | 只能选择一个文件，不保留目录树。 |
 
-### 内存提示
+日常使用可以从「平衡」开始。经常使用同一组参数时，展开「高级设置」调整后保存为预设。估算峰值超过可用内存的 75% 时，可点击「降低内存占用」。[查看格式与参数](docs/CONFIG.md#输出格式)
 
-高级设置中的峰值内存按编码器、线程和缓冲区估算。超过当前可用内存的 75% 时显示建议，可点击「降低内存占用」调整参数。估算不含系统文件缓存。
+## 解压
 
-## 批量解压与归档管理
+把 `设计稿.zip` 拖入「解压」页，列表下方就能查看包内目录。右侧选择解压方式、输出位置和同名文件处理规则。
 
-在「解压」页添加一个或多个归档。开始前先选「解压方式」，再确认同名文件如何处理。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/v0.5.0/extract-dark.png">
+  <img src="docs/images/v0.5.0/extract-light.png" width="100%" alt="解压主界面，设计稿.zip 下方展开目录，右侧选择解压方式与同名处理规则">
+</picture>
 
-| 解压方式 | 文件会放在哪里 |
+| 解压方式 | 输出位置 |
 | --- | --- |
-| 按原目录结构解压（默认） | 包内顶层内容直接放入目标目录，保留原有子目录。 |
-| 创建同名文件夹解压 | 每个包先创建一个与包同名的文件夹，再按包内结构展开。重名时追加编号。 |
-| 智能解压 | 只有一个顶层文件或文件夹时直接解压。多个顶层项放入与包同名的文件夹。 |
+| 按原目录结构解压（默认） | 顶层内容直接放入目标目录，保留子目录。 |
+| 创建同名文件夹解压 | 每个包单独建一个同名文件夹，重名时追加编号。 |
+| 智能解压 | 单个顶层项直接解出。多个顶层项自动放进同名文件夹，避免文件散落。 |
 
-批量解压时，在「保存到」下勾选「使用各压缩包所在目录」，即可把结果分别放在各压缩包旁边。三种解压方式都支持这个选项，处理单个压缩包时该选项不生效。
+一次添加多个归档时，勾选「使用各压缩包所在目录」可以让结果分别留在原包旁边。批量任务遇到失败项会继续处理其余归档，结束后可单独补输密码或重试。
 
-程序会记住解压方式和同名处理规则。「覆盖已有文件」默认只对本次有效，勾选「以后也直接覆盖同名文件」后才会持续生效。切换压缩格式时会恢复该格式上次使用的参数，手动保存的预设保持独立。文件加密开关会保留，密码需重新输入。
+> **密码库只做可逆混淆。** 请勿保存重要账号密码，共用电脑上建议关闭「记住密码」。[查看存储位置与备份方法](docs/CONFIG.md#密码与备份)
 
-![樱粉深色工作区中的归档目录、解压方式与密码选项](docs/images/extract-dark.png)
+## 归档管理
 
-**只取部分文件**　从归档所在行选择「操作 → 浏览归档」。点击三角展开目录树，点击目录名切换位置。只有一个顶层文件夹时，窗口会自动进入该层，点击面包屑中的归档名即可返回根目录。
+只想取出一张图时，在解压列表里选择「操作 → 浏览归档」。打开右上角的预览栏，单击 `封面.png` 确认内容，再点「解压所选」。
 
-**查看和修改**　点击右上角的预览栏开关后，单击文件预览文本或图片，双击内层归档可在新的只读标签中浏览，其他文件可用系统默认程序打开。点击「＋ 打开」可并排保留多个归档标签。切换前请先应用或放弃暂存改动。可编辑的 ZIP 和 7z 支持暂存添加、改名和删除。点击「应用改动」才会写回，默认保留 `.bak` 备份。7z 需要解出重建，大包会占用额外时间和空间。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/v0.5.0/archive-dark.png">
+  <img src="docs/images/v0.5.0/archive-light.png" width="100%" alt="归档管理中选中封面.png，左侧显示目录树，右侧显示图片预览">
+</picture>
 
-**查找文件**　搜索框按文件名递归查找。「筛选排序」支持大小范围和最近修改天数。点击「全部类型」可搜索当前包内的扩展名，也可选择无扩展名文件。「大文件优先」按大小降序排列，最多显示 2000 项。非 ZIP 格式按目录读取，最多扫描 20000 页。
+- **查找文件**　按名称搜索整个归档，或用「筛选排序」限定扩展名、大小和修改时间。
+- **同时浏览多个包**　点击「＋ 打开」添加标签。双击内层归档可进入只读标签。切换前先应用或放弃暂存的改动。
+- **修改内容**　可编辑的 ZIP 和 7z 支持暂存添加、改名和删除。点击「应用改动」才会写回，默认保留 `.bak` 备份。7z 需要解出重建，请预留空间。
 
-**校验归档**　在解压列表使用「操作 → 校验归档」。CSA 会逐块校验 CRC32，并核对写入时附带的 BLAKE3。校验过程中不会写出解压文件。
+<details>
+<summary>校验归档、打开分卷与其他格式</summary>
 
-**分卷归档**　将全部分卷保存在同一目录，优先从 `.7z.001`、`.part1.rar` 或 WinZip 分卷的 `.zip` 打开。7z 分卷首次读取会合并到临时文件，请预留空间。分卷不支持写回。
+在解压列表选择「操作 → 校验归档」可检查完整性，无需写出解压文件。CSA 会逐块校验 CRC32，并核对写入时附带的 BLAKE3。
 
-还可读取 RAR4 / RAR5、ISO、CAB、LZH、CPIO、DEB、RPM、WIM 和多种压缩流。详见[格式和参数](docs/CONFIG.md#输出格式)。
+将全部分卷放在同一目录，从 `.7z.001`、`.part1.rar` 或 WinZip 分卷的 `.zip` 打开。7z 分卷首次读取会合并到临时文件。分卷归档不支持写回。
+
+还可读取 RAR4 / RAR5、ISO、CAB、LZH、CPIO、DEB、RPM、WIM 和多种压缩流。
+
+</details>
 
 ## 任务中心
 
-主窗口有任务运行时可继续加入队列，在任务中心调整次序或移除等待项。失败后队列暂缓，处理后点击「继续队列」。本机 CSA 和未加密 ZIP 压缩支持暂停。等待项只在当前会话有效。勾选保留记录可跨会话保存最近 50 条已结束任务，历史中不保存密码。
+任务运行时可以继续添加任务，调整等待顺序或移除等待项。失败后队列暂缓，处理完点击「继续队列」。启用历史记录可保留最近 50 条已结束任务，重新载入时恢复参数和输出路径，密码需重新输入。
 
-「归档与文件工具」在后台运行，生成文件放在源目录，已有同名目标时停止。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/v0.5.0/history-dark.png">
+  <img src="docs/images/v0.5.0/history-light.png" width="100%" alt="任务中心的五项文件工具，以及已完成、失败和已取消的示例任务">
+</picture>
 
-- **哈希比对**　查看 SHA-256 和 BLAKE3，或粘贴摘要比对单个文件。可选择同目录的多个文件生成 SHA256SUMS.txt，也可选择清单来验证内容。
-- **格式转换**　将归档解出后重新压缩为 ZIP、7z、tar.zst 或 CSA。需为临时解压内容和输出预留空间。新包不保留原加密和归档注释。
-- **合并分卷**　选择数字分卷中的任意一卷即可按序拼接。普通数据分卷无法自动判断末卷是否缺失。WinZip 分卷会重建成未加密的单个 ZIP。RAR 分卷请使用解压或格式转换。
-
-## 从资源管理器开始
-
-启用右键菜单后，在文件或文件夹上选择 MioCompression 的压缩或打开操作，即可进入快捷任务窗口。Windows 11 新式菜单受系统策略影响。若默认打开方式没有生效，请到 Windows「设置 → 应用 → 默认应用」确认。
-
-| 进行中 | 已完成 |
+| 文件工具 | 用法 |
 | --- | --- |
-| ![快捷任务的总进度、当前文件进度和逐文件状态](docs/images/quick-task-progress.png) | ![压缩结束后的大小对比与打开输出文件夹入口](docs/images/quick-task-done.png) |
+| 哈希比对、生成与验证清单 | 计算 SHA-256 和 BLAKE3，或用 `SHA256SUMS.txt` 批量核对文件。 |
+| 格式转换 | 将归档重新压缩为 ZIP、7z、tar.zst 或 CSA。**新包不保留原加密和归档注释。** |
+| 合并分卷 | 选择任意数字分卷，程序按序拼接。普通分卷无法自动判断末卷是否缺失。WinZip 分卷会合并成未加密的 ZIP。RAR 分卷请使用解压或格式转换。 |
 
-示例任务展示了两层进度。有当前文件的字节数时才显示第二条进度条。批量解压会继续处理其余归档，完成后可在失败清单中单独补输密码或重试失败项。在主窗口「任务中心」选择历史任务，重新载入会恢复任务参数和输出路径，密码需重新输入。
+## 快捷模式与外观
 
-> **密码库提示**　密码库只做可逆混淆。请勿保存重要账号密码，共用电脑上建议关闭「记住密码」。[查看存储位置与选项](docs/CONFIG.md#密码与备份)
+在「设置 → 系统集成」启用右键菜单后，可从资源管理器直接进入快捷任务窗口。Windows 11 新式菜单受系统策略影响。默认打开方式可在 Windows「设置 → 应用 → 默认应用」中调整。
 
-## 外观与系统设置
+在「设置 → 外观」选择暖灰或樱粉配色，搭配浅色、深色或跟随系统。
 
-| 外观 | 系统集成 |
-| --- | --- |
-| ![暖灰和樱粉配色及明暗模式](docs/images/appearance-dark.png) | ![按格式分组的关联选项与右键菜单状态](docs/images/integration-dark.png) |
+## 开发与反馈
 
-暖灰、樱粉均可搭配浅色或深色，也可跟随 Windows 明暗模式。文件关联决定哪些格式出现在「打开方式」中，默认打开方式另行设置。
+[构建与测试](DEVELOPMENT.md) · [界面规范](DEVELOPMENT.md#界面规范) · [控件规格](docs/DESIGN.md) · [配置与命令行](docs/CONFIG.md) · [开发计划](ROADMAP.md) · [更新记录](CHANGELOG.md)
 
-## 参与开发
-
-项目使用 Rust、eframe 和 egui。请从 [Windows 构建与测试](DEVELOPMENT.md) 开始。报告问题时请附版本、格式、分卷情况、复现步骤与错误信息，先隐去密码和私人路径。
+在 [Issues](https://github.com/MioruRin/MioCompression/issues) 报告问题时，请附版本、文件格式、分卷情况、复现步骤与错误信息，先隐去密码和私人路径。
 
 本项目采用 [MIT 许可证](LICENSE)。原生引擎和依赖各自适用上游许可，参见 [7-Zip 许可说明](packforge/native/LICENSE-7-Zip.txt) 和[第三方组件](DEVELOPMENT.md#第三方组件)。
 
