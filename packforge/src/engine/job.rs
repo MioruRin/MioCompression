@@ -30,6 +30,7 @@ pub enum Mode {
 pub enum Format {
     Csa,
     Zip,
+    Sfx,
     SevenZ,
     Tar,
     Raw,
@@ -40,6 +41,7 @@ impl Format {
     pub fn ext(self, algo: Algo) -> String {
         match self {
             Format::Csa => "csa".into(),
+            Format::Sfx => "exe".into(),
             Format::Zip => "zip".into(),
             Format::SevenZ => "7z".into(),
             Format::Tar => match algo.stream_ext() {
@@ -54,6 +56,7 @@ impl Format {
     pub fn code(self) -> &'static str {
         match self {
             Format::Csa => "csa",
+            Format::Sfx => "exe",
             Format::Zip => "zip",
             Format::SevenZ => "7z",
             Format::Tar => "tar",
@@ -64,6 +67,7 @@ impl Format {
     pub fn label(self) -> &'static str {
         match self {
             Format::Csa => "CSA",
+            Format::Sfx => "EXE",
             Format::Zip => "ZIP",
             Format::SevenZ => "7z",
             Format::Tar => "TAR",
@@ -78,7 +82,7 @@ impl Format {
     /// 借用会把 ZIP 压成 0 级、把 7z 夹成 Copy 仅存储。
     pub fn level_range(self, algo: Algo) -> (i32, i32) {
         match self {
-            Format::Zip | Format::SevenZ => (0, 9),
+            Format::Sfx | Format::Zip | Format::SevenZ => (0, 9),
             Format::Csa | Format::Tar | Format::Raw => algo.level_range(),
         }
     }
@@ -96,7 +100,7 @@ impl Format {
     /// 其余编码器的流式封装都是单线程——这种时候不画线程行，免得给了假开关。
     pub fn uses_threads(self, algo: Algo) -> bool {
         match self {
-            Format::Csa | Format::Zip | Format::SevenZ => true,
+            Format::Csa | Format::Sfx | Format::Zip | Format::SevenZ => true,
             Format::Tar | Format::Raw => algo.native_mt(),
         }
     }
@@ -121,6 +125,10 @@ pub struct JobOptions {
     pub level: i32,
     pub block_mb: u32,
     /// 7z / ZIP 分卷大小（MB）。0 = 不分卷；其它格式忽略。
+    #[serde(default)]
+    pub sfx_title: String,
+    #[serde(default)]
+    pub sfx_desktop: bool,
     pub codec: u32,
     pub volume_mb: u32,
     /// 7z 头加密（`-hp`）：文件名也一起加密，必须有密码
@@ -427,6 +435,15 @@ pub(super) fn run_job(
                         files += 1;
                     } else {
                         let _ = tx.send(Event::Log(format!("跳过同名输出：{name}")));
+                    }
+                }
+                Format::Sfx => {
+                    let name = named("exe");
+                    if let Some(dst) = ask_dst(conflicts, prog, opts.out_dir.join(&name), true)? {
+                        anyhow::ensure!(!opts.inputs.iter().any(|p| p == &dst), "不能覆盖源文件");
+                        out_bytes += super::sfx::create(opts, &pool, &dst, level, prog)?;
+                        files += 1;
+                        let _ = tx.send(Event::Log(format!("✔ 自解压程序 → {}", dst.display())));
                     }
                 }
                 Format::Zip => {
@@ -758,6 +775,8 @@ mod name_tests {
             algo: Algo::Deflate,
             level: 3,
             block_mb: 4,
+            sfx_title: String::new(),
+            sfx_desktop: false,
             codec: 0,
             volume_mb: 0,
             head_encrypt: false,
@@ -790,6 +809,8 @@ mod name_tests {
                 algo: Algo::Store,
                 level: 0,
                 block_mb: 1,
+                sfx_title: String::new(),
+                sfx_desktop: false,
                 codec: 0,
                 volume_mb: 1,
                 head_encrypt: false,
@@ -847,6 +868,8 @@ mod name_tests {
                     algo: Algo::Deflate,
                     level: 5,
                     block_mb: 4,
+                    sfx_title: String::new(),
+                    sfx_desktop: false,
                     codec: 0,
                     volume_mb: 0,
                     head_encrypt: false,
@@ -950,6 +973,8 @@ mod format_tests {
             algo: Algo::Store,
             level: 7,
             block_mb: 4,
+            sfx_title: String::new(),
+            sfx_desktop: false,
             codec: 0,
             volume_mb: 0,
             head_encrypt: false,

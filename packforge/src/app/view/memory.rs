@@ -42,7 +42,7 @@ impl Model {
             Format::Csa => (threads * 2).max(8) * block + threads * (block + work),
             // 加密 ZIP 走串行 ZipWriter，普通 ZIP 按 zipwrite 的分块窗口估算。
             Format::Zip if self.encrypted => 6,
-            Format::Zip => {
+            Format::Zip | Format::Sfx => {
                 (threads * 4).clamp(8, 64) * (crate::engine::zipwrite::CHUNK as u64 >> 20)
                     + 3 * threads
             }
@@ -83,7 +83,11 @@ impl Model {
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     let o = &mut app.opt;
     let model = Model {
-        format: o.format,
+        format: if o.format == Format::Sfx && o.codec == 2 {
+            Format::SevenZ
+        } else {
+            o.format
+        },
         algo: o.algo,
         level: o.level,
         threads: o.threads,

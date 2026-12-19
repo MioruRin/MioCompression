@@ -49,6 +49,8 @@ pub fn convert(path: &Path, format: Format, password: &str, p: &Arc<Progress>) -
         level: 3,
         threads: 4,
         block_mb: 4,
+        sfx_title: String::new(),
+        sfx_desktop: false,
         codec: 0,
         volume_mb: 0,
         solid: true,

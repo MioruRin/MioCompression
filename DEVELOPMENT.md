@@ -83,7 +83,7 @@ Pop-Location
 - `widgets::check` 与 `check_cell` 共享 15 × 15 方框、主题色对勾和 26 高的点击区。点击文字也要触发一次状态更新，禁用行不能响应。格式分组后仍按 `assoc::KINDS` 的原始下标提交关联。
 - `paint_switch` 的轨道为 28 × 14。密码输入框右侧给 `reveal` 留出按钮区域，分别检查文本编辑区和控件外框的位置。
 - `sidebar_motion` 控制约 220 ms 的面板过渡。中途反向切换应从当前宽度继续。设置选项卡使用 `segmented_ex` 的导航样式。
-- 新增页面时检查 `Page`、`desk.rs` 的导航与工作区分发、`app/hooks.rs` 的截图映射。新增压缩参数时同步核对预设、提权作业、命令行和[参数说明](docs/CONFIG.md)。
+- 新增页面时检查 `Page`、`desk.rs` 的导航与工作区分发、`app/hooks.rs` 的截图映射。新增压缩参数时同步核对各格式参数持久化、提权作业、命令行和[参数说明](docs/CONFIG.md)。
 
 ## 任务如何运行
 
@@ -283,3 +283,7 @@ Get-FileHash .\dist\MioCompression-Setup.exe, .\dist\MioCompression-Portable.zip
 | 注册表读写 | [gentoo90/winreg-rs](https://github.com/gentoo90/winreg-rs) |
 
 </details>
+
+### 自解压模块
+
+`packforge/sfx` 是独立的 Windows x64 Rust 工程。主程序的 build.rs 在编译时构建其 release 版本并嵌入。解压模块只负责用户确认后的解压，禁止自动启动归档内容。修改尾部格式时同时更新 engine/sfx.rs 与 sfx/src/unpack.rs，运行 standalone_roundtrip，并在 sfx 目录单独执行 cargo fmt 和 cargo clippy。

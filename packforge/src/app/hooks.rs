@@ -94,9 +94,10 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
         Some("0" | "expanded" | "off") => app.ui.nav_collapsed = false,
         _ => {}
     }
-    // MIO_FORMAT=csa|zip|7z|tar|raw：压缩页的输出格式（ZIP 才出密码卡）
+    // MIO_FORMAT=csa|zip|7z|exe|tar|raw：压缩页的输出格式
     if let Some(v) = env("MIO_FORMAT") {
         app.opt.format = match v.to_ascii_lowercase().as_str() {
+            "exe" => engine::Format::Sfx,
             "zip" => engine::Format::Zip,
             "7z" => engine::Format::SevenZ,
             "tar" => engine::Format::Tar,
@@ -182,6 +183,8 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
                 level: 5,
                 threads: 4,
                 block_mb: 4,
+                sfx_title: String::new(),
+                sfx_desktop: false,
                 codec: 0,
                 volume_mb: 0,
                 solid: false,

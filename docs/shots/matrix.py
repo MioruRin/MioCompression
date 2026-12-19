@@ -77,8 +77,7 @@ CASES = [
     ("tools-format", {"MIO_PAGE": "history", "MIO_HISTORY_DEMO": "1", "MIO_TOOL_MODE": "3",
                       "MIO_TOOL_DEMO": "1", "MIO_INPUTS": ZIPIN}, False),
     ("menu-format", {"MIO_FORMAT": "zip", "MIO_INPUTS": INPUTS, "MIO_OPEN": "format"}, False),
-    ("menu-preset", {"MIO_FORMAT": "zip", "MIO_INPUTS": INPUTS, "MIO_ADVANCED": "1",
-                     "MIO_OPEN": "preset"}, False),
+
     ("vault", {"MIO_PAGE": "vault", "MIO_DEMO_VAULT": "1"}, False),
     ("engine", {"MIO_PAGE": "engine"}, False),
     ("appearance", {"MIO_PAGE": "appearance"}, False),
@@ -118,7 +117,7 @@ CASES = [
     ("pv-image", {"MIO_PREVIEW": ZIPIN, "MIO_PVSHOT": "1", "MIO_WAIT_CONTENT": "1", "MIO_ENTRY": "images/banner.png", "MIO_MANUAL_PREVIEW": "1"}, False),
     ("t-password-picker", {"MIO_PWASK": "pick", "MIO_TASK": "fail", "MIO_DEMO_VAULT": "1"}, True),
     *[(f"compress-{fmt}", {"MIO_FORMAT": fmt, "MIO_ADVANCED": "1", "MIO_INPUTS": ZIPIN}, False)
-      for fmt in ("7z", "csa", "tar", "raw")],
+      for fmt in ("7z", "exe", "csa", "tar", "raw")],
     *[(f"tools-{mode}", {"MIO_PAGE": "history", "MIO_TOOL_MODE": str(mode)}, False)
       for mode in (1, 2, 4)],
 ]

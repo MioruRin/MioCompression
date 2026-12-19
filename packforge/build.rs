@@ -11,6 +11,17 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
+    for input in ["sfx/src", "sfx/Cargo.toml", "sfx/Cargo.lock"] {
+        println!("cargo:rerun-if-changed={input}");
+    }
+    let status = Command::new(std::env::var_os("CARGO").unwrap())
+        .args(["build", "--locked", "--release", "--target-dir", "target"])
+        .env_remove("RUSTC_WORKSPACE_WRAPPER")
+        .env_remove("CLIPPY_ARGS")
+        .current_dir("sfx")
+        .status()
+        .expect("构建自解压模块");
+    assert!(status.success(), "无法构建自解压模块");
     println!("cargo:rerun-if-changed=res/miocompression.ico");
     println!("cargo:rerun-if-changed=build.rs");
 

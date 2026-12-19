@@ -110,6 +110,8 @@ pub(crate) struct Opt {
     pub level: i32,
     pub block_mb: u32,
     /// 7z / ZIP 分卷大小（MB）；0 = 不分卷
+    pub sfx_title: String,
+    pub sfx_desktop: bool,
     pub codec: u32,
     pub vol_mb: u32,
     /// 7z 头加密（-hp）：文件名也加密，需配合密码
@@ -436,6 +438,8 @@ impl App {
                 },
                 // 分卷有六个预设，也允许自定义（1..=格式上限）；旧配置里的 10 / 50 MB
                 // 会落进自定义档，仍然可用
+                sfx_title: prefs.sfx_title.clone(),
+                sfx_desktop: prefs.sfx_desktop,
                 codec: prefs.codec,
                 vol_mb: if prefs.vol_mb <= 65_536 {
                     prefs.vol_mb
@@ -645,6 +649,9 @@ impl App {
     /// 切换输出格式：把只属于旧格式的参数收回来，避免留下「选了却不生效」的值。
     pub(super) fn set_format(&mut self, f: Format) {
         self.opt.format = f;
+        if f == Format::Sfx {
+            self.opt.vol_mb = 0;
+        }
         // 单文件流没有「仅存储」这条流：换回默认算法，而不是让开始按钮报错
         if f == Format::Raw && self.opt.algo == Algo::Store {
             self.opt.algo = Algo::Zstd;
@@ -717,7 +724,7 @@ impl App {
             let pw2 = self.pw.comp_pw2.as_str();
             // 压缩侧只有 ZIP / 7z 带标准加密：别的格式收了密码却做不出加密包，等于骗人
             if (!pw.is_empty() || !pw2.is_empty())
-                && !matches!(self.opt.format, Format::Zip | Format::SevenZ)
+                && !matches!(self.opt.format, Format::Sfx | Format::Zip | Format::SevenZ)
             {
                 return Some("密码只对 ZIP / 7z 生效：把输出格式换回 ZIP 或 7z，或清空密码");
             }
@@ -763,10 +770,11 @@ impl App {
             open_after: self.opt.open_after,
             update_check: self.ui.prefs.update_check,
             format: format_code(self.opt.format).to_string(),
-            profiles: self.ui.prefs.profiles.clone(),
             algo: algo_code(self.opt.algo).to_string(),
             level: self.opt.level,
             block_mb: self.opt.block_mb,
+            sfx_title: self.opt.sfx_title.clone(),
+            sfx_desktop: self.opt.sfx_desktop,
             codec: self.opt.codec,
             vol_mb: self.opt.vol_mb,
             head_encrypt: self.opt.head_encrypt,
@@ -964,6 +972,7 @@ impl App {
 pub(super) fn format_code(f: Format) -> &'static str {
     match f {
         Format::Csa => "csa",
+        Format::Sfx => "exe",
         Format::Zip => "zip",
         Format::SevenZ => "7z",
         Format::Tar => "tar",
@@ -973,6 +982,7 @@ pub(super) fn format_code(f: Format) -> &'static str {
 
 pub(super) fn format_from_code(s: &str) -> Format {
     match s {
+        "exe" => Format::Sfx,
         "zip" => Format::Zip,
         "7z" => Format::SevenZ,
         "tar" => Format::Tar,

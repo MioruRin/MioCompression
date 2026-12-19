@@ -1,15 +1,15 @@
-//! 输出格式、压缩参数、预设和保存位置。
+//! 输出格式、压缩参数和保存位置。
 use super::*;
 fn profile(f: Format, n: usize) -> (Algo, i32) {
     match f {
-        Format::Zip => (Algo::Deflate, [1, 5, 9][n]),
+        Format::Sfx | Format::Zip => (Algo::Deflate, [1, 5, 9][n]),
         Format::SevenZ => (Algo::Xz, [1, 5, 9][n]),
         _ => [(Algo::Lz4, 0), (Algo::Zstd, 3), (Algo::Xz, 9)][n],
     }
 }
 fn preset(app: &mut App, n: usize) {
     let (a, l) = profile(app.opt.format, n);
-    if !matches!(app.opt.format, Format::Zip | Format::SevenZ) {
+    if !matches!(app.opt.format, Format::Sfx | Format::Zip | Format::SevenZ) {
         app.set_algo(a);
     }
     app.opt.level = l;
@@ -59,7 +59,7 @@ fn apply_parameters(app: &mut App, data: &str) -> bool {
 }
 
 pub(super) fn switch_format(app: &mut App, f: Format) {
-    // 当前格式随主配置保存，离开时另存一份，避免覆盖手动预设。
+    // 当前格式随主配置保存，离开时另存一份，切换回来时恢复。
     app.ui
         .prefs
         .last_options
@@ -127,12 +127,13 @@ fn formats(app: &mut App, ui: &mut Ui, p: &Pal) {
                 (Format::SevenZ, "7z   ·   高压缩率"),
                 (Format::Csa, "CSA   ·   高速多核"),
                 (Format::Tar, "TAR   ·   打包归档"),
+                (Format::Sfx, "EXE   ·   自解压程序"),
                 (Format::Raw, "单文件流   ·   仅一个文件"),
             ],
         );
     });
     if f != app.opt.format {
-        if !matches!(f, Format::Zip | Format::SevenZ)
+        if !matches!(f, Format::Sfx | Format::Zip | Format::SevenZ)
             && (app.desk.encrypt || !app.pw.comp_pw.is_empty() || !app.pw.comp_pw2.is_empty())
         {
             app.desk.pending = Some(f);
@@ -141,6 +142,9 @@ fn formats(app: &mut App, ui: &mut Ui, p: &Pal) {
         }
     }
     let f = app.opt.format;
+    if f == Format::Sfx {
+        caption(ui, p, "Windows x64 独立程序。双击后选择位置，确认后解压。");
+    }
     if f == Format::Csa {
         caption(ui, p, "适合本地备份。接收方需使用支持 CSA 的工具。");
     }
@@ -166,7 +170,7 @@ fn formats(app: &mut App, ui: &mut Ui, p: &Pal) {
             preset(app, 0);
         }
     }
-    let fixed = matches!(f, Format::Zip | Format::SevenZ);
+    let fixed = matches!(f, Format::Sfx | Format::Zip | Format::SevenZ);
     let active = (0..3).find(|&i| {
         let (algo, level) = profile(f, i);
         level == app.opt.level && (fixed || algo == app.opt.algo)
@@ -215,7 +219,8 @@ fn formats(app: &mut App, ui: &mut Ui, p: &Pal) {
                     .desired_width(f32::INFINITY),
             );
 
-            if f == Format::SevenZ {
+            if f == Format::SevenZ || (f == Format::Sfx && app.opt.codec == 2 && app.opt.level > 0)
+            {
                 widgets::check(ui, p, &mut app.opt.head_encrypt, "同时加密文件名");
             }
             if app.pw.comp_pw != app.pw.comp_pw2 {
@@ -242,9 +247,6 @@ fn formats(app: &mut App, ui: &mut Ui, p: &Pal) {
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked();
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            preset_trigger(app, ui, p);
-        });
     });
     if toggle {
         header.toggle();
@@ -440,8 +442,10 @@ fn parameter_row(ui: &mut Ui, p: &Pal, label: &str, hint: &str, control: impl Fn
 
 fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
     let f = app.opt.format;
-    if matches!(f, Format::Zip | Format::SevenZ) {
-        let methods: &[(u32, &str)] = if f == Format::Zip {
+    if matches!(f, Format::Sfx | Format::Zip | Format::SevenZ) {
+        let methods: &[(u32, &str)] = if f == Format::Sfx {
+            &[(0, "Deflate"), (1, "Zstandard"), (2, "LZMA2")]
+        } else if f == Format::Zip {
             &[(0, "Deflate"), (1, "Zstandard"), (2, "BZip2"), (3, "LZMA")]
         } else {
             &[(0, "LZMA2"), (1, "LZMA"), (2, "BZip2"), (3, "PPMd")]
@@ -466,10 +470,13 @@ fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
                 }
             },
         );
-        if f == Format::SevenZ {
+        if f == Format::SevenZ || (f == Format::Sfx && app.opt.codec == 2 && app.opt.level > 0) {
             widgets::switch_row(ui, p, &mut app.opt.solid, "固实压缩");
         }
-        if f == Format::SevenZ && app.opt.level > 0 && app.opt.codec != 2 {
+        if app.opt.level > 0
+            && ((f == Format::SevenZ && app.opt.codec != 2)
+                || (f == Format::Sfx && app.opt.codec == 2))
+        {
             parameter_row(
                 ui,
                 p,
@@ -544,7 +551,7 @@ fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
     let (lo, hi) = f.level_range(app.opt.algo);
     if f.has_level(app.opt.algo) {
         let recommended = match f {
-            Format::Zip | Format::SevenZ => profile(f, 1).1,
+            Format::Sfx | Format::Zip | Format::SevenZ => profile(f, 1).1,
             _ => app.opt.algo.default_level(),
         };
         rail(ui, p, "压缩等级", &mut app.opt.level, lo..=hi, recommended);
@@ -560,71 +567,40 @@ fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
         );
     }
     super::super::memory::show(app, ui, p);
-    if f != Format::Raw {
+    if f == Format::Sfx {
+        field_label(ui, p, "解压窗口标题");
+        widgets::line_edit(
+            ui,
+            p,
+            TextEdit::singleline(&mut app.opt.sfx_title)
+                .char_limit(60)
+                .hint_text("默认使用文件名")
+                .margin(theme::FIELD_PAD)
+                .desired_width(f32::INFINITY),
+        );
+        app.opt.sfx_title.retain(|c| !c.is_control());
+        parameter_row(
+            ui,
+            p,
+            "默认解压位置",
+            "将在所选位置新建同名文件夹，收件人仍可修改。",
+            |ui| {
+                widgets::choice(
+                    ui,
+                    p,
+                    "sfx-dest",
+                    &mut app.opt.sfx_desktop,
+                    &[(false, "程序所在目录"), (true, "桌面")],
+                );
+            },
+        );
+    }
+    if !matches!(f, Format::Raw | Format::Sfx) {
         ui.separator();
         volume::row(ui, p, f, &mut app.vol_text, &mut app.opt.vol_mb);
     }
 }
 
-fn preset_trigger(app: &mut App, ui: &mut Ui, p: &Pal) {
-    let width = ui.available_width().min(204.);
-    let format = app.opt.format;
-    ui.add_enabled_ui(!app.busy(), |ui| {
-        widgets::show_dropdown(
-            ui,
-            p,
-            "preset",
-            width,
-            "预设",
-            widgets::MENU_ROW * 3. + 11.,
-            |ui| {
-                preset_menu(app, ui, p, format);
-            },
-        )
-    });
-}
-
-fn preset_menu(app: &mut App, ui: &mut Ui, p: &Pal, f: Format) {
-    if widgets::menu_item(ui, p, "恢复推荐值", Some(Ic::Bolt), false).clicked() {
-        ui.memory_mut(|m| m.close_popup());
-        preset(app, 1);
-        app.opt.block_mb = 4;
-        app.opt.verify = true;
-        app.opt.vol_mb = 0;
-        app.sync_volume();
-        app.opt.solid = true;
-        app.opt.dict_mb = 16;
-        app.opt.threads = engine::sys::recommended_threads().min(app.sys.hw.logical.max(1));
-    }
-    let key = f.code();
-    let can_save = !app.invalid_volume();
-    let saved = app.ui.prefs.profiles.get(key).cloned();
-    if saved.is_some() {
-        widgets::menu_separator(ui, p);
-    }
-    let save = ui
-        .add_enabled_ui(can_save, |ui| {
-            widgets::menu_item(ui, p, "保存预设", Some(Ic::Doc), false)
-        })
-        .inner
-        .on_hover_text("保存当前格式的参数，不包含密码和路径");
-    if save.clicked() && can_save {
-        ui.memory_mut(|m| m.close_popup());
-        app.ui
-            .prefs
-            .profiles
-            .insert(key.into(), parameters(&app.opt));
-        app.toast(format!("已保存 {} 预设", f.label()), false);
-    }
-    if let Some(data) = saved {
-        if widgets::menu_item(ui, p, "套用预设", Some(Ic::Play), false).clicked() {
-            ui.memory_mut(|m| m.close_popup());
-            if !apply_parameters(app, &data) {
-                app.toast("预设无效，请重新保存", true);
-            }
-        }
-    }
-}
 pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
     let ext = app.ui.page == Page::Extract;
     // 表单节奏：标签→控件、控件→说明都 8，分组之间另补 group_gap() 到 16。
@@ -857,6 +833,9 @@ pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
 }
 
 fn fixed_single_thread(f: Format, codec: u32, level: i32) -> bool {
-    matches!(f, Format::Zip | Format::SevenZ)
-        && (level == 0 || (f == Format::Zip && codec != 0) || (f == Format::SevenZ && codec == 3))
+    matches!(f, Format::Sfx | Format::Zip | Format::SevenZ)
+        && (level == 0
+            || (f == Format::Sfx && codec == 1)
+            || (f == Format::Zip && codec != 0)
+            || (f == Format::SevenZ && codec == 3))
 }

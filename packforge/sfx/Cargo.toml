@@ -1,0 +1,16 @@
+[package]
+name="mio-sfx"
+version="0.1.0"
+edition="2021"
+[dependencies]
+eframe={version="0.31",default-features=false,features=["default_fonts","glow"]}
+rfd="0.15"
+tempfile="3.27"
+anyhow="1"
+sha2="0.10"
+zip={version="2",default-features=false,features=["deflate","zstd","aes-crypto"]}
+sevenz-rust2={version="0.27",default-features=false,features=["aes256"]}
+[profile.release]
+strip=true
+opt-level="s"
+panic="abort"

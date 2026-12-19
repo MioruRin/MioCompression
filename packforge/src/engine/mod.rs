@@ -35,3 +35,5 @@ pub use conflicts::{ConflictAct, ConflictHook, ConflictReq, Conflicts};
 pub use error::Fail;
 pub use job::{start, start_with, Event, Format, Job, JobOptions, Mode, Outcome, Summary};
 pub use progress::{Progress, Row, RowState};
+
+mod sfx;

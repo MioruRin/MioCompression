@@ -40,6 +40,8 @@ pub struct JobSpec {
     pub level: i32,
     pub block_mb: u32,
     /// 7z / ZIP 分卷大小（MB），0 = 不分卷
+    pub sfx_title: String,
+    pub sfx_desktop: bool,
     pub codec: u32,
     pub volume_mb: u32,
     /// 7z 头加密（-hp）
@@ -68,6 +70,8 @@ impl Default for JobSpec {
             algo: super::algo::Algo::Zstd,
             level: 0,
             block_mb: 4,
+            sfx_title: String::new(),
+            sfx_desktop: false,
             codec: 0,
             volume_mb: 0,
             head_encrypt: false,
@@ -110,6 +114,8 @@ impl JobSpec {
         line("algo", &self.algo.id().to_string());
         line("lvl", &self.level.to_string());
         line("blk", &self.block_mb.to_string());
+        line("sfx_title", &self.sfx_title);
+        line("sfx_desktop", if self.sfx_desktop { "1" } else { "0" });
         line("codec", &self.codec.to_string());
         line("vol", &self.volume_mb.to_string());
         line("hp", if self.head_encrypt { "1" } else { "0" });
@@ -155,6 +161,7 @@ impl JobSpec {
                 }
                 Some(("fmt", v)) => {
                     spec.format = match v {
+                        "exe" => super::Format::Sfx,
                         "zip" => super::Format::Zip,
                         "7z" => super::Format::SevenZ,
                         "tar" => super::Format::Tar,
@@ -177,6 +184,8 @@ impl JobSpec {
                         spec.block_mb = n;
                     }
                 }
+                Some(("sfx_title", v)) => spec.sfx_title = v.to_owned(),
+                Some(("sfx_desktop", v)) => spec.sfx_desktop = v == "1",
                 Some(("codec", v)) => spec.codec = v.parse().unwrap_or(0),
                 Some(("vol", v)) => {
                     if let Ok(n) = v.parse::<u32>() {
@@ -617,6 +626,8 @@ fn opts_of(spec: &JobSpec) -> super::JobOptions {
         algo: spec.algo,
         level: spec.level,
         block_mb: spec.block_mb,
+        sfx_title: spec.sfx_title.clone(),
+        sfx_desktop: spec.sfx_desktop,
         codec: spec.codec,
         volume_mb: spec.volume_mb,
         head_encrypt: spec.head_encrypt,
@@ -654,6 +665,8 @@ mod spec_tests {
             algo: Algo::Brotli,
             level: 7,
             block_mb: 8,
+            sfx_title: String::new(),
+            sfx_desktop: false,
             codec: 0,
             volume_mb: 50,
             head_encrypt: true,

@@ -231,6 +231,8 @@ impl App {
             algo: self.opt.algo,
             level: self.opt.level,
             block_mb: self.opt.block_mb,
+            sfx_title: self.opt.sfx_title.clone(),
+            sfx_desktop: self.opt.sfx_desktop,
             codec: self.opt.codec,
             volume_mb: self.opt.vol_mb,
             head_encrypt: self.opt.head_encrypt,

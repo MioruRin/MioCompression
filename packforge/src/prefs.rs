@@ -32,7 +32,6 @@ pub struct Prefs {
     // ---- 工作状态：下次启动沿用上次的设置 ----
     /// 输出格式：csa / zip / 7z / tar / raw
     pub format: String,
-    pub profiles: std::collections::BTreeMap<String, String>,
     /// 压缩算法：zstd / lz4 / snappy / brotli / deflate / bzip2 / xz / store
     pub algo: String,
     /// 压缩等级；-1 表示沿用算法的默认等级
@@ -40,6 +39,8 @@ pub struct Prefs {
     /// .csa 分块大小（MB）
     pub block_mb: u32,
     /// 7z / ZIP 分卷大小（MB）；0 = 不分卷
+    pub sfx_title: String,
+    pub sfx_desktop: bool,
     pub codec: u32,
     pub vol_mb: u32,
     /// 7z 头加密（-hp）：文件名也加密
@@ -91,10 +92,11 @@ impl Default for Prefs {
             open_after: true,
             update_check: true,
             format: "zip".into(),
-            profiles: Default::default(),
             algo: "zstd".into(),
             level: 5,
             block_mb: 4,
+            sfx_title: String::new(),
+            sfx_desktop: false,
             codec: 0,
             vol_mb: 0,
             head_encrypt: false,
@@ -181,7 +183,7 @@ impl Prefs {
                 }
                 "encrypt" => me.encrypt = on,
                 "advanced" => me.advanced = on,
-                "last_zip" | "last_7z" | "last_tar" | "last_raw" | "last_csa" => {
+                "last_exe" | "last_zip" | "last_7z" | "last_tar" | "last_raw" | "last_csa" => {
                     me.last_options.insert(k[5..].to_owned(), v.to_owned());
                 }
                 "dark" => me.dark = on,
@@ -194,13 +196,15 @@ impl Prefs {
                 "open_after" => me.open_after = on,
                 "update_check" => me.update_check = on,
                 "format" => me.format = v.to_ascii_lowercase(),
-                "preset_zip" | "preset_7z" | "preset_tar" | "preset_raw" | "preset_csa" => {
-                    me.profiles.insert(k[7..].to_owned(), v.to_owned());
-                }
+
                 "algo" => me.algo = v.to_ascii_lowercase(),
                 // 数字解析失败就保持默认，不让一行坏数据毁掉全部偏好
                 "level" => me.level = v.parse().unwrap_or(-1),
                 "block_mb" => me.block_mb = v.parse().unwrap_or(4),
+                "sfx_title" => {
+                    me.sfx_title = v.chars().filter(|c| !c.is_control()).take(60).collect()
+                }
+                "sfx_desktop" => me.sfx_desktop = v == "1",
                 "codec" => me.codec = v.parse().unwrap_or(0),
                 "vol_mb" => me.vol_mb = v.parse().unwrap_or(0),
                 "head_encrypt" => me.head_encrypt = v.trim() == "1",
@@ -287,6 +291,8 @@ impl Prefs {
             algo,
             level,
             block_mb,
+            sfx_title,
+            sfx_desktop,
             codec,
             vol_mb,
             head_encrypt,
@@ -296,14 +302,11 @@ impl Prefs {
             threads,
             verify
         );
-        for (now, before, target) in [
-            (&self.profiles, &old.profiles, &mut disk.profiles),
-            (
-                &self.last_options,
-                &old.last_options,
-                &mut disk.last_options,
-            ),
-        ] {
+        for (now, before, target) in [(
+            &self.last_options,
+            &old.last_options,
+            &mut disk.last_options,
+        )] {
             for (key, value) in now {
                 if before.get(key) != Some(value) {
                     target.insert(key.clone(), value.clone());
@@ -348,7 +351,7 @@ impl Prefs {
              algo={}\n\
              level={}\n\
              block_mb={}\n\
-             codec={}\nvol_mb={}\n\
+             sfx_title={}\nsfx_desktop={}\ncodec={}\nvol_mb={}\n\
              head_encrypt={}\n\
              solid={}\n\
              dict_mb={}\n\
@@ -374,6 +377,8 @@ impl Prefs {
             self.algo,
             self.level,
             self.block_mb,
+            self.sfx_title,
+            self.sfx_desktop as u8,
             self.codec,
             self.vol_mb,
             u8::from(self.head_encrypt),
@@ -411,9 +416,7 @@ impl Prefs {
                 colors.map(crate::theme::hex).join(",")
             ));
         }
-        for (format, values) in &self.profiles {
-            text.push_str(&format!("\npreset_{format}={values}\n"));
-        }
+
         let route = match self.route {
             Route::SourceFolders => "source_folders",
             Route::Direct => "direct",
@@ -515,14 +518,23 @@ mod tests {
     }
 
     #[test]
-    fn defaults_and_format_profiles() {
+    fn exe_settings_restore() {
+        let p = Prefs::parse_text(
+            "format=exe\nlast_exe=4,5,8,4,1,0,1,16,2\nsfx_title=资料\nsfx_desktop=1\ncodec=2\n",
+        );
+        assert_eq!(p.format, "exe");
+        assert_eq!(p.sfx_title, "资料");
+        assert!(p.sfx_desktop);
+        assert_eq!(p.codec, 2);
+        assert_eq!(p.last_options["exe"], "4,5,8,4,1,0,1,16,2");
+    }
+    #[test]
+    fn legacy_profiles_are_ignored() {
         let p = Prefs::parse_text(
             "preset_zip=4,5,8,4,1,0,1,16\npreset_raw=3,3,8,4,1,0,1,16\nsave_pw=0",
         );
         assert_eq!(p.format, "zip");
         assert!(!p.save_pw && !p.dark);
-        assert_eq!(p.profiles.get("zip").unwrap(), "4,5,8,4,1,0,1,16");
-        assert_eq!(p.profiles.len(), 2);
     }
 
     #[test]
@@ -560,7 +572,6 @@ mod tests {
                 };
                 p.last_options
                     .insert("zip".into(), "4,3,4,4,1,200,1,16".into());
-                p.profiles.insert("zip".into(), "4,5,8,4,1,0,1,16".into());
                 assert!(Prefs::parse_text(&p.encode()) == p);
             }
         }
