@@ -899,7 +899,7 @@ impl App {
                 return;
             }
         }
-        if ctx.wants_keyboard_input() {
+        if ctx.wants_keyboard_input() || ctx.memory(|m| m.any_popup_open()) {
             return;
         }
         let modal = self.pw.picker

@@ -313,6 +313,14 @@ fn readable(mut c: Color32, bg: Color32, target: f32) -> Color32 {
     c
 }
 impl Pal {
+    /// Keep form hosts distinct from the standard input fill, including in custom palettes.
+    pub fn form_surface(&self) -> Color32 {
+        if lum(self.card) < 0.18 {
+            mix(self.card, Color32::BLACK, 0.24)
+        } else {
+            mix(self.card, self.text, 0.055)
+        }
+    }
     pub fn sidebar_palette(mut self) -> Self {
         if contrast_ink(self.sidebar) != contrast_ink(self.bg) {
             let base = pal(contrast_ink(self.sidebar).r() > 128);
@@ -570,7 +578,7 @@ pub fn apply_style(ctx: &Context, p: &Pal) {
     v.menu_corner_radius = egui::CornerRadius::same(RADIUS);
     v.button_frame = false;
     v.panel_fill = p.bg;
-    v.window_fill = p.card;
+    v.window_fill = p.form_surface();
     v.window_stroke = egui::Stroke::new(1.0, p.border);
     v.extreme_bg_color = p.card_alt;
     v.faint_bg_color = p.card_alt;

@@ -131,6 +131,8 @@ pub(super) fn nav(app: &mut App, ctx: &egui::Context, p: &Pal) {
         .frame(Frame::new().fill(rail.surface).inner_margin(12))
         .show(ctx, |ui| {
             let p = &rail;
+            let page = app.ui.page;
+            let marker = ui.painter().add(egui::Shape::Noop);
             ui.spacing_mut().item_spacing.y = 5.;
             let (r, _) = ui.allocate_exact_size(
                 vec2(ui.available_width(), 44. + 28. * phase),
@@ -160,7 +162,7 @@ pub(super) fn nav(app: &mut App, ctx: &egui::Context, p: &Pal) {
                     p,
                     if wide { "收起侧栏" } else { "展开侧栏" },
                     Ic::PanelLeft,
-                    false,
+                    None,
                     opacity,
                 )
             {
@@ -178,20 +180,21 @@ pub(super) fn nav(app: &mut App, ctx: &egui::Context, p: &Pal) {
                     ui.separator();
                     ui.add_space(10.);
                 }
-                if widgets::nav_item(ui, p, title, ic, app.ui.page == pg, opacity) {
+                if widgets::nav_item(ui, p, title, ic, (page == pg).then_some(marker), opacity) {
                     app.ui.page = pg;
                 }
             }
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                 let setting = matches!(
-                    app.ui.page,
+                    page,
                     Page::Settings
                         | Page::Appearance
                         | Page::About
                         | Page::Engine
                         | Page::Integrate
                 );
-                if widgets::nav_item(ui, p, "设置", Ic::Gear, setting, opacity) {
+                if widgets::nav_item(ui, p, "设置", Ic::Gear, setting.then_some(marker), opacity)
+                {
                     app.ui.page = Page::Settings;
                 }
                 if widgets::nav_item(
@@ -203,7 +206,7 @@ pub(super) fn nav(app: &mut App, ctx: &egui::Context, p: &Pal) {
                         "深色模式"
                     },
                     if p.dark { Ic::Sun } else { Ic::Moon },
-                    false,
+                    None,
                     opacity,
                 ) {
                     app.ui.prefs.follow_dark = false;

@@ -4,15 +4,17 @@ type Nested = Result<(tempfile::TempDir, PathBuf), String>;
 #[derive(Default)]
 pub(crate) struct Tabs {
     inactive: Vec<PvWin>,
+    // The active window lives in app.pv; this is its gap in the visual order.
+    active: usize,
 }
-fn exchange(app: &mut App, mut next: PvWin) -> PvWin {
-    next.placed = app.pv.placed;
-    next.geom = app.pv.geom;
-    next.panel = app.pv.panel;
-    next.side = app.pv.side;
-    next.hwnd = app.pv.hwnd;
+fn exchange(pv: &mut PvWin, mut next: PvWin) -> PvWin {
+    next.placed = pv.placed;
+    next.geom = pv.geom;
+    next.panel = pv.panel;
+    next.side = pv.side;
+    next.hwnd = pv.hwnd;
     next.focus_requested = true;
-    std::mem::replace(&mut app.pv, next)
+    std::mem::replace(pv, next)
 }
 pub(super) fn prepare(app: &mut App, path: &PathBuf) -> bool {
     if !app.pv.open || app.pv.path.as_ref() == Some(path) {
@@ -23,13 +25,25 @@ pub(super) fn prepare(app: &mut App, path: &PathBuf) -> bool {
         .inactive
         .iter()
         .position(|v| v.path.as_ref() == Some(path));
-    let next = old
-        .map(|i| app.tabs.inactive.remove(i))
-        .unwrap_or_else(|| PvWin::new(&app.ui.prefs));
-    let previous = exchange(app, next);
-    app.tabs.inactive.push(previous);
+    if let Some(i) = old {
+        activate_tab(&mut app.tabs, &mut app.pv, i);
+    } else {
+        let next = PvWin::new(&app.ui.prefs);
+        let previous = exchange(&mut app.pv, next);
+        app.tabs.inactive.insert(app.tabs.active, previous);
+        app.tabs.active = app.tabs.inactive.len();
+    }
     old.is_some()
 }
+fn activate_tab(tabs: &mut Tabs, pv: &mut PvWin, i: usize) {
+    let slot = i + usize::from(i >= tabs.active);
+    let next = tabs.inactive.remove(i);
+    let old = exchange(pv, next);
+    tabs.inactive
+        .insert(tabs.active - usize::from(i < tabs.active), old);
+    tabs.active = slot;
+}
+
 fn extract(path: PathBuf, name: String, pw: String) -> Nested {
     let rel = fsutil::safe_rel(std::path::Path::new(&name)).ok_or("无效的归档路径")?;
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
@@ -103,46 +117,73 @@ pub(super) fn bar(app: &mut App, ui: &mut egui::Ui) {
                         app.pick(PendingPick::PreviewOpen);
                     }
                     ui.add_enabled_ui(can, |ui| {
-                        widgets::text_toggle(ui, &pal, &app.pv.name, true).on_hover_text(
-                            if app.pv.temp.is_some() {
-                                "内层归档 · 只读"
-                            } else {
-                                "当前归档"
-                            },
-                        );
-                        if !app.tabs.inactive.is_empty()
-                            && widgets::quiet_action(ui, &pal, "×", false)
-                                .on_hover_text("关闭归档")
-                                .clicked()
-                        {
-                            let next = app.tabs.inactive.pop().unwrap();
-                            exchange(app, next);
-                        }
-                        for (i, v) in app.tabs.inactive.iter().enumerate() {
-                            ui.separator();
-                            if widgets::text_toggle(ui, &pal, &v.name, false)
-                                .on_hover_text(v.path.as_ref().unwrap().display().to_string())
-                                .clicked()
-                            {
-                                activate = Some(i)
+                        let active = app.tabs.active;
+                        let count = app.tabs.inactive.len();
+                        for slot in 0..=count {
+                            if slot != 0 {
+                                ui.separator();
                             }
-                            if widgets::quiet_action(ui, &pal, "×", false)
-                                .on_hover_text("关闭归档")
-                                .clicked()
+                            let on = slot == active;
+                            let v = if on {
+                                &app.pv
+                            } else {
+                                &app.tabs.inactive[slot - usize::from(slot > active)]
+                            };
+                            let hit = widgets::archive_tab(ui, &pal, &v.name, slot, on);
+                            if on
+                                && ui.data(|d| {
+                                    d.get_temp::<usize>(egui::Id::new("archive-active"))
+                                        != Some(slot)
+                                })
                             {
-                                remove = Some(i)
+                                ui.data_mut(|d| {
+                                    d.insert_temp(egui::Id::new("archive-active"), slot)
+                                });
+                                hit.scroll_to_me(None);
+                            }
+                            if hit
+                                .on_hover_text(if on {
+                                    if v.temp.is_some() {
+                                        "内层归档 · 只读".to_string()
+                                    } else {
+                                        "当前归档".to_string()
+                                    }
+                                } else {
+                                    v.path
+                                        .as_ref()
+                                        .map(|s| s.display().to_string())
+                                        .unwrap_or_default()
+                                })
+                                .clicked()
+                                && !on
+                            {
+                                activate = Some(slot - usize::from(slot > active));
+                            }
+                            if count > 0
+                                && widgets::quiet_action(ui, &pal, "×", false)
+                                    .on_hover_text("关闭归档")
+                                    .clicked()
+                            {
+                                remove = Some(slot);
                             }
                         }
                     });
                 });
             });
         if let Some(i) = activate {
-            let next = app.tabs.inactive.remove(i);
-            let prev = exchange(app, next);
-            app.tabs.inactive.insert(i, prev);
+            activate_tab(&mut app.tabs, &mut app.pv, i);
         }
-        if let Some(i) = remove {
-            app.tabs.inactive.remove(i);
+        if let Some(slot) = remove {
+            let active = app.tabs.active;
+            if slot == active {
+                let new = active.min(app.tabs.inactive.len() - 1);
+                let next = app.tabs.inactive.remove(new);
+                exchange(&mut app.pv, next);
+                app.tabs.active = new;
+            } else {
+                app.tabs.inactive.remove(slot - usize::from(slot > active));
+                app.tabs.active -= usize::from(slot < active);
+            }
         }
     });
 }
@@ -164,4 +205,29 @@ fn nested_zip() {
     assert_eq!(std::fs::read(&file).unwrap(), inner);
     drop(dir);
     assert!(!file.exists());
+}
+
+#[test]
+fn switching_archives_preserves_order() {
+    let window = |name: &str| {
+        let mut v = PvWin::new(&Default::default());
+        v.name = name.into();
+        v
+    };
+    let mut pv = window("a");
+    let mut tabs = Tabs {
+        inactive: vec![window("b"), window("c")],
+        active: 0,
+    };
+    for (i, slot) in [(1, 2), (1, 1), (0, 0), (0, 1)] {
+        activate_tab(&mut tabs, &mut pv, i);
+        assert_eq!(tabs.active, slot);
+        let mut names = tabs
+            .inactive
+            .iter()
+            .map(|v| v.name.as_str())
+            .collect::<Vec<_>>();
+        names.insert(slot, &pv.name);
+        assert_eq!(names, ["a", "b", "c"]);
+    }
 }

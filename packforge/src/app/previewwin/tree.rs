@@ -10,6 +10,11 @@ pub(super) fn draw_side(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
     let mut toggle = None;
     let mut navigate = None;
     let guide = |level: usize| r.left() + 22. + level.min(7) as f32 * 16.;
+    let origin = drawn
+        .first()
+        .map(|(i, row)| row.min - Vec2::new(0., *i as f32 * 34.))
+        .unwrap_or(r.min);
+    let mut marker = None;
     for (i, row) in drawn {
         let (path, depth, children) = rows[i];
         let selected = app.pv.dir == path;
@@ -64,10 +69,14 @@ pub(super) fn draw_side(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         }
         if selected && depth > 0 {
             let gx = guide((depth - 1).min(6));
-            sk.painter().line_segment(
-                [Pos2::new(gx, cy - 9.), Pos2::new(gx, cy + 9.)],
-                Stroke::new(2., p.accent),
-            );
+            let bar = Rect::from_center_size(Pos2::new(gx, cy), Vec2::new(2., 18.));
+            marker = Some(widgets::slide_rect(
+                sk.ui.ctx(),
+                sk.ui.id().with(("directory-marker", &app.pv.path)),
+                path,
+                origin,
+                bar,
+            ));
         }
         if children {
             let tri = Rect::from_center_size(Pos2::new(x, cy), Vec2::new(16., 28.));
@@ -117,6 +126,9 @@ pub(super) fn draw_side(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
                 p.text2
             },
         );
+    }
+    if let Some(bar) = marker {
+        sk.painter().with_clip_rect(r).rect_filled(bar, 0, p.mark);
     }
     if let Some((path, open)) = toggle {
         if open {

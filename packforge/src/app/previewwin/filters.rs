@@ -260,7 +260,7 @@ pub(super) fn bar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                     f.reverse = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::text_toggle(ui, p, "重置", false).clicked() {
+                    if widgets::quiet_action(ui, p, "重置", false).clicked() {
                         *f = Filters {
                             expanded: true,
                             ..Default::default()

@@ -22,6 +22,86 @@ pub(crate) fn noanim() -> bool {
     *V.get_or_init(|| std::env::var_os("MIO_NOANIM").is_some())
 }
 
+/// One painted marker per selection group. Coordinates are relative to the
+/// group so scrolling never changes the destination or starts an animation.
+#[derive(Clone, Copy)]
+struct Slide {
+    key: Id,
+    offset: Vec2,
+    size_delta: Vec2,
+    start: f64,
+    pass: u64,
+}
+impl Slide {
+    fn rect(self, target: Rect, now: f64) -> Rect {
+        let t = ((now - self.start) / 0.16).clamp(0., 1.) as f32;
+        let remaining = 1. - t * t * (3. - 2. * t);
+        Rect::from_min_size(
+            target.min + self.offset * remaining,
+            target.size() + self.size_delta * remaining,
+        )
+    }
+}
+
+pub fn slide_rect(
+    ctx: &Context,
+    group: Id,
+    selection: impl std::hash::Hash,
+    origin: Pos2,
+    target: Rect,
+) -> Rect {
+    if noanim() {
+        return target;
+    }
+    let now = ctx.input(|i| i.time);
+    let pass = ctx.cumulative_pass_nr();
+    let key = Id::new(selection);
+    let local = target.translate(-origin.to_vec2());
+    let id = group.with(("slide", ctx.viewport_id()));
+    let (rect, moving) = ctx.data_mut(|data| {
+        let (mut slide, prior) = data.get_temp::<(Slide, Rect)>(id).unwrap_or((
+            Slide {
+                key,
+                offset: Vec2::ZERO,
+                size_delta: Vec2::ZERO,
+                start: now - 1.,
+                pass,
+            },
+            local,
+        ));
+        if pass.saturating_sub(slide.pass) > 1 {
+            slide = Slide {
+                key,
+                offset: Vec2::ZERO,
+                size_delta: Vec2::ZERO,
+                start: now - 1.,
+                pass,
+            };
+        } else if slide.key != key {
+            let from = slide.rect(prior, now);
+            slide = Slide {
+                key,
+                offset: from.min - local.min,
+                size_delta: from.size() - local.size(),
+                start: now,
+                pass,
+            };
+        }
+        slide.pass = pass;
+        data.insert_temp(id, (slide, local));
+        (slide.rect(local, now), now - slide.start < 0.16)
+    });
+    if moving {
+        ctx.request_repaint();
+    }
+    rect.translate(origin.to_vec2())
+}
+
+pub fn sliding_line(ui: &Ui, group: Id, item: usize, origin: Pos2, rect: Rect, color: Color32) {
+    let line = slide_rect(ui.ctx(), group, item, origin, rect);
+    ui.painter().rect_filled(line, 0, color);
+}
+
 /// 布尔状态 → 0..1 动画值。所有悬停 / 选中 / 展开过渡都必须走这里，
 /// 这样深色浅色、截图模式的节奏才一致。
 pub fn anim_bool(ctx: &Context, id: Id, on: bool, secs: f32) -> f32 {
@@ -220,7 +300,7 @@ pub fn dialog_frame(ctx: &Context, p: &Pal) -> egui::Frame {
     egui::Frame::new()
         .inner_margin(20)
         .corner_radius(theme::RADIUS)
-        .fill(p.card)
+        .fill(p.form_surface())
         .stroke(Stroke::new(1., p.border))
         .shadow(ctx.style().visuals.window_shadow)
 }
@@ -502,7 +582,7 @@ pub fn ghost_action_at(
 }
 
 /// 二级工具带 / 标签行上的文字切换钮：无底，选中用强调色文字 + 2px 下划线。
-pub fn text_toggle(ui: &mut Ui, p: &Pal, label: &str, on: bool) -> Response {
+pub fn archive_tab(ui: &mut Ui, p: &Pal, label: &str, index: usize, on: bool) -> Response {
     let font = if on {
         theme::semibold(13.)
     } else {
@@ -510,7 +590,7 @@ pub fn text_toggle(ui: &mut Ui, p: &Pal, label: &str, on: bool) -> Response {
     };
     let tw = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), font.clone(), p.text)
+        .layout_no_wrap(label.to_owned(), theme::semibold(13.), p.text)
         .size()
         .x;
     let (r, resp) = ui.allocate_exact_size(Vec2::new(tw + 20., 32.), Sense::click());
@@ -529,7 +609,14 @@ pub fn text_toggle(ui: &mut Ui, p: &Pal, label: &str, on: bool) -> Response {
     if on {
         let mark =
             Rect::from_center_size(Pos2::new(r.center().x, r.bottom() - 2.), Vec2::new(tw, 2.));
-        ui.painter().rect_filled(mark, theme::RADIUS, p.accent);
+        sliding_line(
+            ui,
+            ui.id().with("archive-tabs"),
+            index,
+            ui.min_rect().min,
+            mark,
+            p.mark,
+        );
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -597,23 +684,34 @@ pub fn seg_cell(sk: &mut crate::layout::Sk, r: Rect, ic: Ic, on: bool, tip: &str
     resp.clicked()
 }
 
-/// 侧栏导航项：图标 + 文字，选中用卡片底 + 左侧强调竖条。
-pub fn nav_item(ui: &mut Ui, p: &Pal, label: &str, ic: Ic, on: bool, opacity: f32) -> bool {
+/// The reserved layer keeps the moving background behind all labels and icons.
+pub fn nav_item(
+    ui: &mut Ui,
+    p: &Pal,
+    label: &str,
+    ic: Ic,
+    layer: Option<egui::layers::ShapeIdx>,
+    opacity: f32,
+) -> bool {
     let (r, res) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.), Sense::click());
     let hover = motion(ui.ctx(), res.id.with("hover"), res.hovered(), 0.12);
-    let selected = motion(ui.ctx(), res.id.with("selected"), on, 0.16);
+    let selected = motion(ui.ctx(), res.id.with("selected"), layer.is_some(), 0.16);
     ui.painter()
         .rect_filled(r, theme::RADIUS, fade(p.hover, hover * (1. - selected)));
-    ui.painter()
-        .rect_filled(r, theme::RADIUS, fade(p.card, selected));
-    ui.painter().rect_filled(
-        Rect::from_center_size(
-            Pos2::new(r.left() + 2., r.center().y),
-            Vec2::new(3., 18. * selected),
-        ),
-        theme::RADIUS,
-        fade(p.accent, selected),
-    );
+    if let Some(slot) = layer {
+        let moving = slide_rect(ui.ctx(), Id::new("main-rail-marker"), label, Pos2::ZERO, r);
+        let mark = Rect::from_center_size(
+            Pos2::new(moving.left() + 2., moving.center().y),
+            Vec2::new(3., 18.),
+        );
+        ui.painter().set(
+            slot,
+            egui::Shape::Vec(vec![
+                egui::Shape::rect_filled(moving, theme::RADIUS, p.card),
+                egui::Shape::rect_filled(mark, 0, p.mark),
+            ]),
+        );
+    }
     let c = theme::mix(p.text2, p.accent, selected);
     icon(
         ui.painter(),
@@ -705,29 +803,22 @@ pub fn segment_indicator(
     count: usize,
     selected: usize,
 ) {
-    let id = ui.id().with(("segment-slide", key, count));
-    let valid = selected < count;
-    let was_valid = ui.data_mut(|data| {
-        let old = data.get_temp::<bool>(id).unwrap_or(false);
-        data.insert_temp(id, valid);
-        old
-    });
-    if !valid || unit <= 6. {
+    if selected >= count || unit <= 6. {
         return;
     }
-    let target = selected as f32;
-    let pos = if was_valid {
-        anim_f32(ui.ctx(), id, target, 0.16)
+    let left = group.left() + unit * selected as f32;
+    let right = if selected + 1 == count {
+        group.right()
     } else {
-        anim_f32(ui.ctx(), id, target, 0.);
-        target
+        left + unit
     };
-    let last = (count - 1) as f32;
-    let extra = (group.width() - unit * count as f32).max(0.);
-    let width = unit + extra * (pos - last + 1.).clamp(0., 1.);
-    let tile = Rect::from_min_size(
-        group.min + Vec2::new(pos * unit, 0.),
-        Vec2::new(width, group.height()),
+    let cell = group.with_min_x(left).with_max_x(right);
+    let tile = slide_rect(
+        ui.ctx(),
+        ui.id().with(("segment", key, count)),
+        selected,
+        group.min,
+        cell,
     )
     .shrink(3.);
     let painter = ui.painter().with_clip_rect(group);
@@ -807,20 +898,26 @@ pub fn segmented_ex(
             let text = ui
                 .painter()
                 .text(pos, Align2::LEFT_CENTER, *label, font, color);
-            if on || resp.has_focus() {
-                ui.painter().hline(
-                    text.x_range(),
-                    cell.bottom() - 2.,
-                    Stroke::new(if on { 2. } else { 1. }, color),
+            if on {
+                let line = Rect::from_min_size(
+                    Pos2::new(text.left(), cell.bottom() - 3.),
+                    Vec2::new(text.width(), 2.),
                 );
+                sliding_line(ui, ui.id().with(key), i, inner.min, line, color);
+            } else if resp.has_focus() {
+                ui.painter()
+                    .hline(text.x_range(), cell.bottom() - 2., Stroke::new(1., color));
             }
         } else if on || resp.has_focus() {
             let mark = Rect::from_center_size(
                 Pos2::new(cell.center().x, cell.bottom() - 2.),
                 Vec2::new(cell.width().min(40.), if on { 2. } else { 1. }),
             );
-            ui.painter()
-                .rect_filled(mark, 0, if on { p.accent } else { p.text2 });
+            if on {
+                sliding_line(ui, ui.id().with(key), i, inner.min, mark, p.mark);
+            } else {
+                ui.painter().rect_filled(mark, 0, p.text2);
+            }
         }
         let (font, col) = if on {
             (theme::semibold(13.), p.text)
@@ -1793,15 +1890,13 @@ pub fn fixed_edit(
 }
 
 pub fn sized_edit(ui: &mut Ui, p: &Pal, width: f32, edit: egui::TextEdit<'_>) -> Response {
-    let bg = ui.painter().add(egui::Shape::Noop);
-    let resp = ui.add_sized(
-        [width, theme::CONTROL_H],
-        edit.frame(false)
+    line_edit(
+        ui,
+        p,
+        edit.min_size(Vec2::new(width, theme::CONTROL_H))
             .margin(theme::FIELD_PAD)
             .desired_width(width - theme::FIELD_PAD.sum().x),
-    );
-    field_surface(ui, p, bg, &resp);
-    resp
+    )
 }
 
 pub fn line_edit(ui: &mut Ui, p: &Pal, edit: egui::TextEdit<'_>) -> Response {
@@ -2208,6 +2303,7 @@ fn input_hover_preserves_fill_and_line() {
             };
             let (r, _, fill, line) = frame(vec![], false);
             assert_eq!(fill, Some(p.card));
+            assert_ne!(fill, Some(p.form_surface()));
             assert_eq!(line, Some(Stroke::new(1., p.field)));
             assert_eq!(
                 frame(vec![egui::Event::PointerMoved(r.center())], true),
@@ -2262,4 +2358,41 @@ fn segment_moves_and_reverses_without_moving_labels() {
         assert_eq!(frame(0.42, last), Some(end));
         assert_eq!(frame(0.43, last), Some(end));
     }
+}
+
+#[test]
+fn slide_tracks_scrolling_and_resizes_without_lag() {
+    if noanim() {
+        return;
+    }
+    let ctx = Context::default();
+    let frame = |time, key, y: f32, width| {
+        let mut actual = Rect::NOTHING;
+        let _ = ctx.run(
+            egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            },
+            |ctx| {
+                let origin = egui::pos2(0., y);
+                actual = slide_rect(
+                    ctx,
+                    Id::new("rail-test"),
+                    key,
+                    origin,
+                    Rect::from_min_size(
+                        origin + Vec2::new(0., key as f32 * 80.),
+                        Vec2::new(width, 30.),
+                    ),
+                );
+            },
+        );
+        actual
+    };
+    assert_eq!(frame(0., 0, 0., 120.).top(), 0.);
+    assert_eq!(frame(0.1, 1, 0., 120.).top(), 0.);
+    let mid = frame(0.18, 1, -20., 120.);
+    assert!((mid.top() - 20.).abs() < 0.01);
+    assert_eq!(frame(0.18, 0, -20., 120.), mid);
+    assert_eq!(frame(0.4, 0, -20., 48.).width(), 48.);
 }

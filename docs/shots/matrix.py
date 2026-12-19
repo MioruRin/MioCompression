@@ -83,6 +83,7 @@ CASES = [
     ("engine", {"MIO_PAGE": "engine"}, False),
     ("appearance", {"MIO_PAGE": "appearance"}, False),
     ("appearance-custom", {"MIO_PAGE": "appearance", "MIO_PALETTE": "mint", "MIO_CUSTOM": "1"}, False),
+    ("appearance-picker", {"MIO_PAGE": "appearance", "MIO_PALETTE": "mint", "MIO_CUSTOM": "1", "MIO_OPEN": "color-picker"}, False),
     ("appearance-narrow", {"MIO_PAGE": "appearance", "MIO_PALETTE": "pink", "MIO_CUSTOM": "1", "MIO_W": "760", "MIO_H": "680"}, False),
     ("integrate", {"MIO_PAGE": "integrate"}, False),
     ("about", {"MIO_PAGE": "about"}, False),

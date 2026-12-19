@@ -43,126 +43,153 @@ pub(super) fn grid(
     let first = ((off - 14.0).max(0.0) / (cell_h + CELL_GAP)).floor() as usize;
     let last = (((off + r.height()) / (cell_h + CELL_GAP)).ceil() as usize + 1).min(rows_n);
 
-    for rw in first..last {
-        for c in 0..cols {
-            let i = rw * cols + c;
-            if i >= n {
-                break;
-            }
-            let cell = Rect::from_min_size(
-                Pos2::new(
-                    r.left() + GRID_PAD + c as f32 * step,
-                    r.top() + 14.0 + rw as f32 * (cell_h + CELL_GAP) - off,
-                ),
-                Vec2::new(card_width, cell_h),
-            );
-            if cell.bottom() < r.top() || cell.top() > r.bottom() {
-                continue;
-            }
-            let (name, is_dir) = if i < dirs.len() {
-                (dirs[i].clone(), true)
-            } else {
-                (files[i - dirs.len()].name.clone(), false)
-            };
-            let resp =
-                s.ui.interact(cell, egui::Id::new(("pv-cell", i)), Sense::click_and_drag());
-            s.fill(cell, theme::RADIUS as f32, p.card);
-            let on = app.pv.sel.contains(&name);
-            let hv = widgets::anim_bool(
-                s.ui.ctx(),
-                resp.id.with("h"),
-                s.ui.rect_contains_pointer(cell),
-                0.1,
-            );
-            if on {
-                s.fill(cell, theme::RADIUS as f32, p.accent_dim);
-                s.stroke(cell, theme::RADIUS as f32, p.accent, 1.2);
-            } else if hv > 0.001 {
-                s.fill(
-                    cell,
-                    theme::RADIUS as f32,
-                    theme::alpha(p.text, (14.0 * hv) as u8),
-                );
-            }
-
-            let thumb = Rect::from_min_size(
-                Pos2::new(cell.left() + 6.0, cell.top() + 6.0),
-                Vec2::new(card_width - 12.0, thumb_h),
-            );
-            // 不再铺一块灰底：缩略图 / 图标自己就是内容，大面积灰块只会让网格
-            // 看起来像一排没画完的占位板。
-            if is_dir {
-                let center = thumb.center();
-                let dark = theme::mix(p.border, p.accent, 0.44);
-                let tray = Rect::from_center_size(center, Vec2::new(56., 38.));
-                s.fill(
-                    Rect::from_min_size(tray.min - Vec2::new(0., 5.), Vec2::new(23., 9.)),
-                    theme::RADIUS as f32,
-                    dark,
-                );
-                s.fill(tray, theme::RADIUS as f32, dark);
-                s.fill(tray.shrink(4.), theme::RADIUS as f32, p.card);
-                s.fill(
-                    Rect::from_min_max(tray.min + Vec2::new(0., 9.), tray.max),
-                    theme::RADIUS as f32,
-                    theme::mix(p.border, p.accent, 0.16),
-                );
-            } else if let Some(t) = pv_tex(app, &name) {
-                fit_image(&s, thumb, &t);
-            } else {
-                let kind = preview::kind_of(&name, false);
-                if kind == Kind::Image {
-                    enqueue(app, &name);
-                }
-                let icon = thumb.center() - Vec2::new(0., 7.);
-                s.icon(icon, 31., kind_icon(kind), p.text2, 1.6, p.card);
-                let ext = preview::ext_of(&name).to_uppercase();
-                let ext = widgets::ellipsize(s.ui, &ext, &theme::mono(10.), thumb.width() - 12.);
-                s.text(
-                    icon.x,
-                    icon.y + 26.,
-                    Align2::CENTER_CENTER,
-                    ext,
-                    theme::mono(10.),
-                    p.text3,
-                );
-            }
-            let mark = staged_mark(app, &name);
-            s.text_clip(
-                cell.left() + 7.0,
-                cell.bottom() - 15.0,
-                card_width - 14.0,
-                preview::base_of(&name),
-                theme::ui(12.),
-                if mark.is_some() {
-                    p.warn
-                } else if on {
-                    p.text
+    let cell_at = |i: usize| {
+        Rect::from_min_size(
+            Pos2::new(
+                r.left() + GRID_PAD + (i % cols) as f32 * step,
+                r.top() + 14. + (i / cols) as f32 * (cell_h + CELL_GAP) - off,
+            ),
+            Vec2::new(card_width, cell_h),
+        )
+    };
+    let visible = first * cols..(last * cols).min(n);
+    let marker = if let [selected] = app.pv.sel.as_slice() {
+        visible
+            .clone()
+            .find(|&i| {
+                if i < dirs.len() {
+                    dirs[i] == *selected
                 } else {
-                    p.text2
-                },
-            );
-            if let Some(m) = mark {
-                let tag = Rect::from_min_size(
-                    Pos2::new(cell.left() + 6.0, cell.top() + 4.0),
-                    Vec2::new(44.0, 16.0),
-                );
-                s.fill(tag, theme::RADIUS as f32, theme::alpha(p.warn, 46));
-                s.text(
-                    tag.center().x,
-                    tag.center().y,
-                    Align2::CENTER_CENTER,
-                    m,
-                    theme::ui(9.5),
-                    p.warn,
-                );
-            }
-
-            if resp.hovered() {
-                s.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            handle_row(app, &name, is_dir, &resp, i, dirs);
+                    files[i - dirs.len()].name == *selected
+                }
+            })
+            .map(|i| {
+                let id =
+                    s.ui.id()
+                        .with(("grid-selection", &app.pv.path, &app.pv.dir, cols));
+                widgets::slide_rect(s.ui.ctx(), id, selected, cell_at(0).min, cell_at(i))
+            })
+    } else {
+        None
+    };
+    for i in visible {
+        let cell = cell_at(i);
+        if cell.bottom() < r.top() || cell.top() > r.bottom() {
+            continue;
         }
+        let (name, is_dir) = if i < dirs.len() {
+            (dirs[i].clone(), true)
+        } else {
+            (files[i - dirs.len()].name.clone(), false)
+        };
+        let resp =
+            s.ui.interact(cell, egui::Id::new(("pv-cell", i)), Sense::click_and_drag());
+        s.fill(cell, theme::RADIUS as f32, p.card);
+        let on = app.pv.sel.contains(&name);
+        let hv = widgets::anim_bool(
+            s.ui.ctx(),
+            resp.id.with("h"),
+            s.ui.rect_contains_pointer(cell),
+            0.1,
+        );
+        if on && marker.is_none() {
+            s.fill(cell, theme::RADIUS as f32, p.accent_dim);
+            s.stroke(cell, theme::RADIUS as f32, p.accent, 1.2);
+        } else if hv > 0.001 {
+            s.fill(
+                cell,
+                theme::RADIUS as f32,
+                theme::alpha(p.text, (14.0 * hv) as u8),
+            );
+        }
+
+        if let Some(tile) = marker.filter(|tile| tile.intersects(cell)) {
+            let paint = s.painter().with_clip_rect(cell);
+            paint.rect_filled(tile, 0, p.accent_dim);
+            paint.rect_stroke(
+                tile,
+                0,
+                Stroke::new(1.2, p.accent),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let thumb = Rect::from_min_size(
+            Pos2::new(cell.left() + 6.0, cell.top() + 6.0),
+            Vec2::new(card_width - 12.0, thumb_h),
+        );
+        // 不再铺一块灰底：缩略图 / 图标自己就是内容，大面积灰块只会让网格
+        // 看起来像一排没画完的占位板。
+        if is_dir {
+            let center = thumb.center();
+            let dark = theme::mix(p.border, p.accent, 0.44);
+            let tray = Rect::from_center_size(center, Vec2::new(56., 38.));
+            s.fill(
+                Rect::from_min_size(tray.min - Vec2::new(0., 5.), Vec2::new(23., 9.)),
+                theme::RADIUS as f32,
+                dark,
+            );
+            s.fill(tray, theme::RADIUS as f32, dark);
+            s.fill(tray.shrink(4.), theme::RADIUS as f32, p.card);
+            s.fill(
+                Rect::from_min_max(tray.min + Vec2::new(0., 9.), tray.max),
+                theme::RADIUS as f32,
+                theme::mix(p.border, p.accent, 0.16),
+            );
+        } else if let Some(t) = pv_tex(app, &name) {
+            fit_image(&s, thumb, &t);
+        } else {
+            let kind = preview::kind_of(&name, false);
+            if kind == Kind::Image {
+                enqueue(app, &name);
+            }
+            let icon = thumb.center() - Vec2::new(0., 7.);
+            s.icon(icon, 31., kind_icon(kind), p.text2, 1.6, p.card);
+            let ext = preview::ext_of(&name).to_uppercase();
+            let ext = widgets::ellipsize(s.ui, &ext, &theme::mono(10.), thumb.width() - 12.);
+            s.text(
+                icon.x,
+                icon.y + 26.,
+                Align2::CENTER_CENTER,
+                ext,
+                theme::mono(10.),
+                p.text3,
+            );
+        }
+        let mark = staged_mark(app, &name);
+        s.text_clip(
+            cell.left() + 7.0,
+            cell.bottom() - 15.0,
+            card_width - 14.0,
+            preview::base_of(&name),
+            theme::ui(12.),
+            if mark.is_some() {
+                p.warn
+            } else if on {
+                p.text
+            } else {
+                p.text2
+            },
+        );
+        if let Some(m) = mark {
+            let tag = Rect::from_min_size(
+                Pos2::new(cell.left() + 6.0, cell.top() + 4.0),
+                Vec2::new(44.0, 16.0),
+            );
+            s.fill(tag, theme::RADIUS as f32, theme::alpha(p.warn, 46));
+            s.text(
+                tag.center().x,
+                tag.center().y,
+                Align2::CENTER_CENTER,
+                m,
+                theme::ui(9.5),
+                p.warn,
+            );
+        }
+
+        if resp.hovered() {
+            s.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        handle_row(app, &name, is_dir, &resp, i, dirs);
     }
     let near_bottom = sp.max > 0.0 && off >= sp.max - (cell_h + CELL_GAP) * 2.0;
     crate::layout::scroll_end(s.ui, sp, p);

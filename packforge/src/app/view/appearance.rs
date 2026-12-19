@@ -1,8 +1,11 @@
 use super::*;
+mod picker;
 pub(super) fn appearance(app: &mut App, sk: &mut Sk) -> f32 {
     use theme::Preset;
     let p = *sk.pal;
     sk.head("外观", "选择预设，或为不同页面单独配色。");
+    let current = app.ui.prefs.colors.preset;
+    let mut marker = None;
     for (i, (preset, name, en)) in [
         (Preset::Warm, "暖灰", "WARM GREY"),
         (Preset::Pink, "樱粉", "BLOSSOM"),
@@ -18,17 +21,17 @@ pub(super) fn appearance(app: &mut App, sk: &mut Sk) -> f32 {
             .ui
             .interact(r, egui::Id::new(("palette", i)), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
-        let selected = app.ui.prefs.colors.preset == preset;
+        let selected = current == preset;
         sk.fill(r, 0., sw.surface);
         sk.stroke(
             r,
             0.,
-            if selected || hit.hovered() || hit.has_focus() {
+            if !selected && (hit.hovered() || hit.has_focus()) {
                 sw.accent
             } else {
                 sw.divider
             },
-            if selected { 1.5 } else { 1. },
+            1.,
         );
         sk.text(
             x + 16.,
@@ -58,6 +61,10 @@ pub(super) fn appearance(app: &mut App, sk: &mut Sk) -> f32 {
             sk.fill(sk.rect(x + 151. + j as f32 * 31., 94., 30., 28.), 0., c);
         }
         if selected {
+            marker = Some((
+                widgets::slide_rect(sk.ui.ctx(), sk.ui.id().with("palette-frame"), i, sk.o, r),
+                sw.accent,
+            ));
             sk.icon(
                 egui::pos2(x + 298., 108.),
                 16.,
@@ -72,6 +79,9 @@ pub(super) fn appearance(app: &mut App, sk: &mut Sk) -> f32 {
             app.ui.prefs.colors.enabled = false;
             app.retarget(sk.ui.ctx(), p, 0.20);
         }
+    }
+    if let Some((r, c)) = marker {
+        sk.stroke(r, 0., c, 1.5);
     }
     let cy = 20.;
     let mode = if app.ui.prefs.follow_dark {
@@ -152,7 +162,11 @@ pub(super) fn appearance(app: &mut App, sk: &mut Sk) -> f32 {
     } else {
         400.
     };
-    sk.card(0., top, DW, h);
+    sk.fill(
+        sk.rect(0., top, DW, h),
+        theme::RADIUS as f32,
+        p.form_surface(),
+    );
     sk.text(
         PAD_X,
         top + 32.,
@@ -188,7 +202,8 @@ fn custom(app: &mut App, sk: &mut Sk, top: f32, short: bool) {
     let id = egui::Id::new("palette-scope");
     let mut index = sk.ui.data(|d| d.get_temp::<usize>(id)).unwrap_or(0);
     sk.hair(PAD_X, top + 60., DW - PAD_X * 2.);
-    let w = (DW - 2. * PAD_X) / 8.;
+    let w = (DW - 2. * PAD_X) / theme::SCOPES.len() as f32;
+    let active = index;
     for (i, (_, name)) in theme::SCOPES.iter().enumerate() {
         let r = sk.rect(PAD_X + i as f32 * w, top + 70., w, 34.);
         let hit = sk
@@ -199,7 +214,7 @@ fn custom(app: &mut App, sk: &mut Sk, top: f32, short: bool) {
             index = i;
             sk.ui.data_mut(|d| d.insert_temp(id, i));
         }
-        let on = i == index;
+        let on = i == active;
         let c = if on || hit.hovered() {
             p.accent
         } else {
@@ -216,7 +231,13 @@ fn custom(app: &mut App, sk: &mut Sk, top: f32, short: bool) {
             },
             c,
         );
-        if on || hit.has_focus() {
+        if on {
+            let line = Rect::from_min_size(
+                Pos2::new(text.left(), r.bottom() - 1.),
+                Vec2::new(text.width(), 2.),
+            );
+            widgets::sliding_line(sk.ui, id, i, sk.o, line, p.mark);
+        } else if hit.has_focus() {
             sk.painter()
                 .hline(text.x_range(), r.bottom(), Stroke::new(2., c));
         }
@@ -259,6 +280,7 @@ fn custom(app: &mut App, sk: &mut Sk, top: f32, short: bool) {
     let sw = colors.resolve(dark, scope);
     let mut values = [sw.bg, sw.sidebar, sw.primary, sw.mark];
     let initial = values;
+    let mut restore_inheritance = false;
     let area = sk.rect(
         PAD_X,
         top + 160.,
@@ -282,10 +304,7 @@ fn custom(app: &mut App, sk: &mut Sk, top: f32, short: bool) {
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
             |ui| {
                 ui.spacing_mut().interact_size = egui::vec2(32., 30.);
-                let mut rgb = values[i].to_array()[..3].try_into().unwrap();
-                if ui.color_edit_button_srgb(&mut rgb).changed() {
-                    values[i] = egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
-                }
+                restore_inheritance |= picker::swatch(ui, &p, uid, name, &mut values[i], local);
                 let mut draft = ui
                     .data(|d| d.get_temp::<String>(uid))
                     .unwrap_or_else(|| format!("#{}", theme::hex(values[i])));
@@ -295,7 +314,6 @@ fn custom(app: &mut App, sk: &mut Sk, top: f32, short: bool) {
                     egui::TextEdit::singleline(&mut draft)
                         .id(uid.with("hex"))
                         .margin(theme::FIELD_PAD)
-                        .font(theme::mono(13.))
                         .desired_width((ui.available_width() - 20.).min(114.)),
                 );
                 if field.changed() {
@@ -314,7 +332,9 @@ fn custom(app: &mut App, sk: &mut Sk, top: f32, short: bool) {
             },
         );
     }
-    if values != initial {
+    if restore_inheritance {
+        colors.overrides.remove(&key);
+    } else if values != initial {
         colors.overrides.insert(key, values);
     }
     let preview = if short {

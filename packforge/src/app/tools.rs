@@ -168,12 +168,18 @@ fn shortcut(ui: &mut Ui, p: &Pal, index: usize, selected: bool, width: f32) -> b
         },
         color,
     );
-    if active {
-        paint.hline(
-            x..=x + 75.,
-            r.bottom() - 1.,
-            egui::Stroke::new(if selected { 2. } else { 1. }, color),
+    if selected {
+        let line = egui::Rect::from_min_size(egui::pos2(x, r.bottom() - 2.), vec2(75., 2.));
+        widgets::sliding_line(
+            ui,
+            ui.id().with("tools-line"),
+            index,
+            ui.min_rect().min,
+            line,
+            p.mark,
         );
+    } else if active {
+        paint.hline(x..=x + 75., r.bottom() - 1., egui::Stroke::new(1., color));
     }
     res.on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(detail)
@@ -227,8 +233,9 @@ pub(super) fn panel(app: &mut super::App, ui: &mut Ui, p: &Pal) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.;
                     let width = ((ui.available_width() - 40.) / 5.).floor();
+                    let active = t.expanded.then_some(t.mode);
                     for i in 0..TOOL_LIST.len() {
-                        if shortcut(ui, p, i, t.expanded && i == t.mode, width) {
+                        if shortcut(ui, p, i, active == Some(i), width) {
                             if i != t.mode {
                                 t.set_paths(Vec::new(), ui.ctx().clone());
                                 t.report.clear();

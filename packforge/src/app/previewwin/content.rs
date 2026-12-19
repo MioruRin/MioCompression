@@ -371,11 +371,17 @@ fn search_results(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
     let off = sp.off;
     let first = (off / ROW_H).floor() as usize;
     let last = (((off + list.height()) / ROW_H).ceil() as usize + 1).min(count);
-    for i in first..last {
-        let row = Rect::from_min_size(
+    let row_at = |i: usize| {
+        Rect::from_min_size(
             Pos2::new(list.left(), list.top() + i as f32 * ROW_H - off),
             Vec2::new(list.width(), ROW_H),
-        );
+        )
+    };
+    table::paint_selection(app, &s, p, first..last, row_at, |i| {
+        app.pv.hits.as_ref()?.get(i).map(|f| f.name.as_str())
+    });
+    for i in first..last {
+        let row = row_at(i);
         let Some(file) = app.pv.hits.as_ref().and_then(|v| v.get(i)) else {
             break;
         };

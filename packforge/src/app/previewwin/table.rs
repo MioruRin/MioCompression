@@ -29,11 +29,21 @@ pub(super) fn table(
     let off = sp.off;
     let first = (off / ROW_H).floor() as usize;
     let last = (((off + r.height()) / ROW_H).ceil() as usize + 1).min(n);
-    for i in first..last {
-        let row = Rect::from_min_size(
+    let row_at = |i: usize| {
+        Rect::from_min_size(
             Pos2::new(r.left(), r.top() + i as f32 * ROW_H - off),
             Vec2::new(r.width(), ROW_H),
-        );
+        )
+    };
+    paint_selection(app, &s, p, first..last, row_at, |i| {
+        if i < dirs.len() {
+            Some(dirs[i].as_str())
+        } else {
+            Some(files[i - dirs.len()].name.as_str())
+        }
+    });
+    for i in first..last {
+        let row = row_at(i);
         let is_dir = i < dirs.len();
         let file = (!is_dir).then(|| &files[i - dirs.len()]);
         let name = file.map_or_else(|| dirs[i].as_str(), |f| f.name.as_str());
@@ -95,6 +105,38 @@ pub(super) fn paint_header(sk: &Sk, p: &Pal, header: Rect, r: Rect) {
     );
 }
 
+fn selected_row(sk: &Sk, p: &Pal, r: Rect) {
+    sk.fill(r, 0., p.sel);
+    sk.fill(
+        Rect::from_min_size(r.min + egui::vec2(0., 5.), egui::vec2(3., r.height() - 10.)),
+        0.,
+        p.mark,
+    );
+}
+
+pub(super) fn paint_selection<'a>(
+    app: &App,
+    s: &Sk,
+    p: &Pal,
+    mut range: std::ops::Range<usize>,
+    row: impl Fn(usize) -> Rect,
+    name: impl Fn(usize) -> Option<&'a str>,
+) {
+    let [selected] = app.pv.sel.as_slice() else {
+        return;
+    };
+    if let Some(i) = range.find(|&i| name(i) == Some(selected.as_str())) {
+        let id = s.ui.id().with((
+            "file-selection",
+            &app.pv.path,
+            &app.pv.dir,
+            app.pv.hits.is_some(),
+        ));
+        let marker = widgets::slide_rect(s.ui.ctx(), id, selected, row(0).min, row(i));
+        selected_row(s, p, marker);
+    }
+}
+
 pub(super) fn paint_entry(
     app: &App,
     s: &Sk,
@@ -120,15 +162,9 @@ pub(super) fn paint_entry(
         0.1,
     );
     if on {
-        s.fill(row, theme::RADIUS as f32, p.sel);
-        s.fill(
-            egui::Rect::from_min_size(
-                row.min + egui::vec2(0., 5.),
-                egui::vec2(3., row.height() - 10.),
-            ),
-            0.,
-            p.mark,
-        );
+        if app.pv.sel.len() > 1 {
+            selected_row(s, p, row);
+        }
     } else if hv > 0.001 {
         s.fill(
             row,
