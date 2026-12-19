@@ -81,8 +81,8 @@ pub fn extract(
     let had_pw = !pw.is_empty();
 
     // 先列目录：拿到体积（进度条用）、布局、加密状态
-    let arc =
-        sevenz_rust2::Archive::open_with_password(path, &pw).map_err(|e| map_err(e, had_pw))?;
+    let mut reader = open(path, pw).map_err(|e| map_err(e, had_pw))?;
+    let arc = reader.archive();
     let mut total = 0u64;
     let mut encrypted = false;
     let mut items: Vec<(String, bool)> = Vec::with_capacity(arc.files.len());
@@ -106,7 +106,6 @@ pub fn extract(
     prog.set_total_floor(prog.done().saturating_add(total));
     prog.set_phase("展开 7z…");
 
-    let mut reader = sevenz_rust2::ArchiveReader::from_archive(arc, File::open(path)?, pw);
     reader.set_thread_count(super::sys::recommended_threads().clamp(1, 64) as u32);
 
     let cancelled = Cell::new(false);
@@ -197,4 +196,65 @@ pub fn extract(
     res?;
     prog.clear_current();
     Ok(Outcome { files, bytes })
+}
+
+use std::io::{self, Read, Seek, SeekFrom};
+pub(crate) struct Volumes {
+    parts: Vec<(u64, PathBuf)>,
+    len: u64,
+    pos: u64,
+    current: Option<(usize, File)>,
+}
+impl Seek for Volumes {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let pos = match to {
+            SeekFrom::Start(n) => Some(n),
+            SeekFrom::Current(n) => self.pos.checked_add_signed(n),
+            SeekFrom::End(n) => self.len.checked_add_signed(n),
+        };
+        self.pos = pos.ok_or(io::ErrorKind::InvalidInput)?;
+        Ok(self.pos)
+    }
+}
+impl Read for Volumes {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.pos >= self.len || buf.is_empty() {
+            return Ok(0);
+        }
+        let i = self.parts.partition_point(|(start, _)| *start <= self.pos) - 1;
+        let (start, path) = &self.parts[i];
+        if self.current.as_ref().map(|p| p.0) != Some(i) {
+            self.current = Some((i, File::open(path)?));
+        }
+        let file = &mut self.current.as_mut().unwrap().1;
+        file.seek(SeekFrom::Start(self.pos - start))?;
+        let end = self.parts.get(i + 1).map_or(self.len, |p| p.0);
+        let n = file.take(end - self.pos).read(buf)?;
+        if n == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+pub(crate) fn open(path: &Path, pw: Password) -> SzResult<sevenz_rust2::ArchiveReader<Volumes>> {
+    let paths = super::archive::split_set(path).unwrap_or_else(|| vec![path.to_owned()]);
+    let mut len = 0u64;
+    let mut parts = Vec::new();
+    for p in paths {
+        let n = fs::metadata(&p)?.len();
+        parts.push((len, p));
+        len = len
+            .checked_add(n)
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+    }
+    sevenz_rust2::ArchiveReader::new(
+        Volumes {
+            parts,
+            len,
+            pos: 0,
+            current: None,
+        },
+        pw,
+    )
 }

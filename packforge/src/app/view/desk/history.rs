@@ -344,6 +344,7 @@ impl Record {
             algo: o.algo,
             level: o.level,
             block_mb: o.block_mb,
+            codec: o.codec,
             vol_mb: o.volume_mb,
             head_encrypt: o.head_encrypt,
             solid: o.solid,

@@ -51,7 +51,7 @@ sha2 = "0.10"
 # aes-crypto：支持解 WinZip AES 加密的 ZIP（传统 ZipCrypto 由库原生支持）
 zip = { version = "2", default-features = false, features = [
     "deflate",
-    "bzip2",
+    "bzip2", "zstd",
     "time",
     "aes-crypto",
 ] }

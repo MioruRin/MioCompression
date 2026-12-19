@@ -278,7 +278,7 @@ fn zip_bytes(path: &Path, index: usize, password: Option<&str>, cap: u64) -> Opt
 
 fn sevenz_bytes(path: &Path, name: &str, password: Option<&str>, cap: u64) -> Option<Vec<u8>> {
     let pw = password.unwrap_or("");
-    let mut rd = sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::from(pw)).ok()?;
+    let mut rd = crate::engine::sevenz::open(path, sevenz_rust2::Password::from(pw)).ok()?;
     // 7z 内部有时用反斜杠存名字，两种写法都试一次
     let data = rd
         .read_file(name)

@@ -317,6 +317,7 @@ fn cli_extract(src: &Path, out: Option<&str>, pw: Option<&str>, skip: bool) -> b
         algo: Algo::Zstd,
         level: 0,
         block_mb: 4,
+        codec: 0,
         volume_mb: 0,
         head_encrypt: false,
         solid: true,

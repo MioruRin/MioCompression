@@ -251,6 +251,9 @@ pub fn base_stem(path: &Path) -> String {
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "output".into());
 
+    if name.to_ascii_lowercase().ends_with(".7z.001") {
+        name.truncate(name.len() - 4);
+    }
     let suffixes = [
         ".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tar.lz4", ".tar.br", ".tgz", ".tbz2",
         ".txz", ".tzst", ".csa", ".zip", ".rar", ".cbr", ".7z", ".cb7", ".gz", ".xz", ".bz2",
@@ -289,7 +292,8 @@ impl VolumeJoin {
 fn split_parts(path: &Path) -> Option<Vec<PathBuf>> {
     let name = path.file_name()?.to_str()?;
     let (stem, ext) = name.rsplit_once('.')?;
-    if stem.is_empty() || ext.len() != 3 || !ext.bytes().all(|b| b.is_ascii_digit()) {
+    if stem.is_empty() || !(3..=4).contains(&ext.len()) || !ext.bytes().all(|b| b.is_ascii_digit())
+    {
         return None;
     }
     let dir = path.parent()?;
@@ -314,7 +318,8 @@ fn split_parts(path: &Path) -> Option<Vec<PathBuf>> {
 pub fn split_set(path: &Path) -> Option<Vec<PathBuf>> {
     let name = path.file_name()?.to_str()?;
     let (stem, ext) = name.rsplit_once('.')?;
-    if stem.is_empty() || ext.len() != 3 || !ext.bytes().all(|b| b.is_ascii_digit()) {
+    if stem.is_empty() || !(3..=4).contains(&ext.len()) || !ext.bytes().all(|b| b.is_ascii_digit())
+    {
         return None;
     }
     let first = path.with_file_name(format!("{stem}.001"));
@@ -385,6 +390,33 @@ pub fn join_volumes(path: &Path, prog: Option<&Progress>) -> Result<Option<Volum
     let Some(parts) = split_parts(path) else {
         return Ok(None);
     };
+    let first = &parts[0];
+    let prefix = format!(
+        "{}.",
+        first.file_stem().unwrap_or_default().to_string_lossy()
+    );
+    let parent = first
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let gap = fs::read_dir(parent)?.flatten().any(|entry| {
+        let name = entry.file_name();
+        name.to_string_lossy()
+            .strip_prefix(&prefix)
+            .is_some_and(|suffix| {
+                (3..=4).contains(&suffix.len())
+                    && suffix.parse::<usize>().is_ok_and(|n| n > parts.len() + 1)
+                    && entry.path().is_file()
+            })
+    });
+    if gap || !parts.iter().any(|p| p == path) {
+        anyhow::bail!("缺少分卷 {:03}", parts.len() + 1);
+    }
+    if head(first, 6)?.starts_with(b"7z\xbc\xaf\x27\x1c") {
+        return Ok(Some(VolumeJoin {
+            path: first.clone(),
+        }));
+    }
     let sig = volume_sig(&parts);
     if let Some(hit) = cache_lookup(&parts[0], &sig) {
         return Ok(Some(VolumeJoin { path: hit }));
@@ -832,7 +864,7 @@ fn unpack_tar(
 
 pub(crate) fn zip_needs_native(method: zip::CompressionMethod) -> bool {
     use zip::CompressionMethod::*;
-    !matches!(method, Stored | Deflated | Bzip2)
+    !matches!(method, Stored | Deflated | Bzip2 | Zstd)
 }
 
 // 复用解压前的大小统计。None 表示整次请求交给原生引擎，避免中途切换重复写出。
@@ -1118,11 +1150,9 @@ pub fn extract_entries(
             }
         }
         Container::SevenZ => {
-            let mut rd = sevenz_rust2::ArchiveReader::open(
-                path,
-                sevenz_rust2::Password::from(pw.unwrap_or("")),
-            )
-            .map_err(|e| super::sevenz::map_err(e, pw.is_some()))?;
+            let mut rd =
+                crate::engine::sevenz::open(path, sevenz_rust2::Password::from(pw.unwrap_or("")))
+                    .map_err(|e| super::sevenz::map_err(e, pw.is_some()))?;
             let total = rd
                 .archive()
                 .files
@@ -1456,6 +1486,13 @@ pub fn split_volumes(src: &Path, first: &Path, volume_bytes: u64, prog: &Progres
     let s = first.to_string_lossy();
     let base = s.strip_suffix(".001").unwrap_or(&s).to_string();
     let count = size.div_ceil(volume_bytes).max(1);
+    if count > 9999 {
+        anyhow::bail!("分卷数量超过 9999，请调大分卷大小");
+    }
+    let mut staged = Vec::new();
+    if PathBuf::from(format!("{base}.{:03}", count + 1)).exists() {
+        anyhow::bail!("已有同名后续分卷，请更换输出名称");
+    }
     prog.set_total_floor(prog.done() + size);
     prog.set_phase(&format!("切分 {count} 卷…"));
 
@@ -1466,14 +1503,18 @@ pub fn split_volumes(src: &Path, first: &Path, volume_bytes: u64, prog: &Progres
         check(prog)?;
         let want = (size - done).min(volume_bytes);
         let path = PathBuf::from(format!("{base}.{:03}", i + 1));
-        let mut w = BufWriter::with_capacity(1 << 20, File::create(&path)?);
+        if path.exists() {
+            anyhow::bail!("分卷已存在，请更换输出名称 {}", path.display());
+        }
+        let tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+        let mut w = BufWriter::with_capacity(1 << 20, tmp);
         let mut left = want;
         while left > 0 {
             check(prog)?;
             let cap = (buf.len() as u64).min(left) as usize;
             let n = r.read(&mut buf[..cap])?;
             if n == 0 {
-                break;
+                anyhow::bail!("分卷源文件提前结束");
             }
             w.write_all(&buf[..n])?;
             left -= n as u64;
@@ -1481,8 +1522,20 @@ pub fn split_volumes(src: &Path, first: &Path, volume_bytes: u64, prog: &Progres
             prog.add_done(n as u64);
         }
         w.flush()?;
+        staged.push((path, w.into_inner()?.into_temp_path()));
     }
     prog.clear_current();
+    check(prog)?;
+    let mut committed = Vec::new();
+    for (path, tmp) in staged.into_iter().rev() {
+        if let Err(e) = tmp.persist_noclobber(&path) {
+            for p in committed {
+                let _ = fs::remove_file(p);
+            }
+            return Err(e.into());
+        }
+        committed.push(path);
+    }
     Ok(done)
 }
 
@@ -1847,12 +1900,40 @@ pub fn create_zip(
     prog: &Progress,
     password: Option<&str>,
 ) -> Result<u64> {
+    create_zip_method(pool, inputs, dst, level, prog, password, 0)
+}
+pub fn create_zip_method(
+    pool: &rayon::ThreadPool,
+    inputs: &[PathBuf],
+    dst: &Path,
+    level: i32,
+    prog: &Progress,
+    password: Option<&str>,
+    codec: u32,
+) -> Result<u64> {
+    let codec = if level == 0 { 0 } else { codec };
+    if codec == 3 {
+        return super::native::create_encoded(
+            inputs,
+            dst,
+            super::native::SevenZOptions {
+                level,
+                threads: 1,
+                password,
+                header_encrypt: false,
+                solid: false,
+                dict_mb: 16,
+            },
+            prog,
+            3,
+            true,
+        );
+    }
     let pw = password.filter(|s| !s.is_empty());
-    if pw.is_none() {
+    if pw.is_none() && codec == 0 {
         return super::zipwrite::write_zip(pool, inputs, dst, level, prog);
     }
-    let pw = pw.unwrap_or_default();
-    prog.set_phase("写入加密 ZIP…");
+    prog.set_phase("写入 ZIP…");
     let f = File::create(dst)?;
     let mut zw = zip::ZipWriter::new(BufWriter::with_capacity(1 << 20, f));
     let base: zip::write::SimpleFileOptions =
@@ -1860,10 +1941,19 @@ pub fn create_zip(
     let base = if level == 0 {
         base.compression_method(zip::CompressionMethod::Stored)
     } else {
-        base.compression_method(zip::CompressionMethod::Deflated)
-            .compression_level(Some(level as i64))
+        base.compression_method(match codec {
+            0 => zip::CompressionMethod::Deflated,
+            1 => zip::CompressionMethod::Zstd,
+            2 => zip::CompressionMethod::Bzip2,
+            _ => anyhow::bail!("未知 ZIP 算法"),
+        })
+        .compression_level(Some(level as i64))
     };
-    let opt = base.with_aes_encryption(zip::AesMode::Aes256, pw);
+    let opt = if let Some(pw) = pw {
+        base.with_aes_encryption(zip::AesMode::Aes256, pw)
+    } else {
+        base
+    };
     zip_all(&mut zw, inputs, opt, prog)?;
     zw.finish()?;
     Ok(fs::metadata(dst)?.len())

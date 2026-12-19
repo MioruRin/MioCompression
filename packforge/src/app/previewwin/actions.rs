@@ -465,6 +465,7 @@ impl App {
             algo: self.opt.algo,
             level: self.opt.level,
             block_mb: self.opt.block_mb,
+            codec: self.opt.codec,
             volume_mb: self.opt.vol_mb,
             head_encrypt: false,
             solid: true,

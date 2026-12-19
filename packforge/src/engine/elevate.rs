@@ -40,6 +40,7 @@ pub struct JobSpec {
     pub level: i32,
     pub block_mb: u32,
     /// 7z / ZIP 分卷大小（MB），0 = 不分卷
+    pub codec: u32,
     pub volume_mb: u32,
     /// 7z 头加密（-hp）
     pub head_encrypt: bool,
@@ -67,6 +68,7 @@ impl Default for JobSpec {
             algo: super::algo::Algo::Zstd,
             level: 0,
             block_mb: 4,
+            codec: 0,
             volume_mb: 0,
             head_encrypt: false,
             solid: true,
@@ -108,6 +110,7 @@ impl JobSpec {
         line("algo", &self.algo.id().to_string());
         line("lvl", &self.level.to_string());
         line("blk", &self.block_mb.to_string());
+        line("codec", &self.codec.to_string());
         line("vol", &self.volume_mb.to_string());
         line("hp", if self.head_encrypt { "1" } else { "0" });
         line("sld", if self.solid { "1" } else { "0" });
@@ -174,6 +177,7 @@ impl JobSpec {
                         spec.block_mb = n;
                     }
                 }
+                Some(("codec", v)) => spec.codec = v.parse().unwrap_or(0),
                 Some(("vol", v)) => {
                     if let Ok(n) = v.parse::<u32>() {
                         spec.volume_mb = n;
@@ -613,6 +617,7 @@ fn opts_of(spec: &JobSpec) -> super::JobOptions {
         algo: spec.algo,
         level: spec.level,
         block_mb: spec.block_mb,
+        codec: spec.codec,
         volume_mb: spec.volume_mb,
         head_encrypt: spec.head_encrypt,
         solid: spec.solid,
@@ -649,6 +654,7 @@ mod spec_tests {
             algo: Algo::Brotli,
             level: 7,
             block_mb: 8,
+            codec: 0,
             volume_mb: 50,
             head_encrypt: true,
             solid: false,

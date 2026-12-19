@@ -617,6 +617,16 @@ pub fn create_7z(
     options: SevenZOptions<'_>,
     prog: &Progress,
 ) -> Result<u64> {
+    create_encoded(inputs, dst, options, prog, 0, false)
+}
+pub fn create_encoded(
+    inputs: &[PathBuf],
+    dst: &Path,
+    options: SevenZOptions<'_>,
+    prog: &Progress,
+    codec: u32,
+    zip: bool,
+) -> Result<u64> {
     let SevenZOptions {
         level,
         threads,
@@ -636,7 +646,11 @@ pub fn create_7z(
 
     let api = super::api().ok_or_else(|| anyhow!("缺少原生引擎 7z.dll"))?;
     let mut obj: *mut c_void = std::ptr::null_mut();
-    let hr = unsafe { (api.create_object)(&CLSID_7Z, &IID_IOUTARCHIVE, &mut obj) };
+    let mut class = CLSID_7Z;
+    if zip {
+        class.d4[5] = 1;
+    }
+    let hr = unsafe { (api.create_object)(&class, &IID_IOUTARCHIVE, &mut obj) };
     if hr != S_OK || obj.is_null() {
         bail!("创建 7z 处理器失败：{}", hr_text(hr));
     }
@@ -645,7 +659,6 @@ pub fn create_7z(
         OutArchiveGuard { ptr: obj, vtbl }
     };
 
-    // 属性只是锦上添花：失败就按处理器默认值走。
     // 必须一次传完：7-Zip 的 SetProperties 会先重置全部方法属性，分两次调用
     // 会把前一次的等级冲掉（表现为等级永远退回默认值）。
     unsafe {
@@ -654,25 +667,34 @@ pub fn create_7z(
             PropVariant::ui4(level.clamp(0, 9) as u32),
             PropVariant::ui4(threads.max(1) as u32),
         ];
-        // 没有密码时打开 `he` 没有意义，还会让 7-Zip 在头部写入失败
-        if header_encrypt && password.is_some_and(|p| !p.is_empty()) {
-            names.push("he");
-            values.push(PropVariant::boolean(true));
+        if zip {
+            names.push("m");
+            values.push(PropVariant::bstr_text("LZMA"));
+            if password.is_some_and(|s| !s.is_empty()) {
+                names.push("em");
+                values.push(PropVariant::bstr_text("AES256"));
+            }
+        } else {
+            if header_encrypt && password.is_some_and(|p| !p.is_empty()) {
+                names.push("he");
+                values.push(PropVariant::boolean(true));
+            }
+            names.push("s");
+            values.push(PropVariant::boolean(solid));
+            if level > 0 {
+                let mb = dict_mb.clamp(1, 1536);
+                let method = match codec {
+                    0 => format!("LZMA2:d={mb}m"),
+                    1 => format!("LZMA:d={mb}m"),
+                    2 => "BZip2".into(),
+                    3 => format!("PPMd:mem={mb}m"),
+                    _ => bail!("未知 7z 算法"),
+                };
+                names.push("0");
+                values.push(PropVariant::bstr_text(&method));
+            }
         }
-        // `s` = 固实，`d` = 字典大小（带单位的字符串，如 "64m"）。
-        // 它们和 x/mt 同一次传，否则 SetProperties 重置会把前面的等级冲掉。
-        names.push("s");
-        values.push(PropVariant::boolean(solid));
-        // 等级 0 是 Copy（仅存储），它不认识字典参数；传了会让
-        // SetProperties 整体失败，等级也跟着退回默认值。
-        if level > 0 {
-            names.push("d");
-            values.push(PropVariant::bstr_text(&format!(
-                "{}m",
-                dict_mb.clamp(1, 1536)
-            )));
-        }
-        set_props(arch.ptr, arch.vtbl, &names, &values);
+        set_props(arch.ptr, arch.vtbl, &names, &values)?;
     }
 
     let out = Box::into_raw(Box::new(FileOut {
@@ -709,7 +731,7 @@ pub fn create_7z(
     };
     let cb_ptr = &cb as *const UpdateCb as *mut c_void;
 
-    prog.set_phase("写入 7z…");
+    prog.set_phase(if zip { "写入 ZIP…" } else { "写入 7z…" });
     let hr = unsafe {
         ((*arch.vtbl).update_items)(arch.ptr, out as *mut c_void, items.len() as u32, cb_ptr)
     };
@@ -734,11 +756,16 @@ unsafe fn set_props(
     vtbl: *const OutArchiveVtbl,
     names: &[&str],
     values: &[PropVariant],
-) {
+) -> Result<()> {
     let mut p: *mut c_void = std::ptr::null_mut();
     let qi = ((*vtbl).qi)(arch, &IID_ISETPROPERTIES, &mut p);
     if qi != S_OK || p.is_null() {
-        return;
+        for v in values {
+            if v.vt == VT_BSTR {
+                windows_sys::Win32::Foundation::SysFreeString(v.data[0] as *const u16);
+            }
+        }
+        bail!("引擎无法设置压缩属性");
     }
     let spv = (*(p as *const SetProps)).vtbl;
     let wide: Vec<Vec<u16>> = names
@@ -746,7 +773,7 @@ unsafe fn set_props(
         .map(|n| n.encode_utf16().chain([0]).collect())
         .collect();
     let ptrs: Vec<*const u16> = wide.iter().map(|w| w.as_ptr()).collect();
-    let _ = ((*spv).set_properties)(
+    let hr = ((*spv).set_properties)(
         p,
         ptrs.as_ptr(),
         values.as_ptr(),
@@ -759,6 +786,10 @@ unsafe fn set_props(
         }
     }
     ((*spv).release)(p);
+    if hr != S_OK {
+        bail!("引擎拒绝压缩参数 {}", hr_text(hr));
+    }
+    Ok(())
 }
 
 fn collect(inputs: &[PathBuf], out: &mut Vec<Item>, prog: &Progress) -> Result<()> {

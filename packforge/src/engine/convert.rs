@@ -49,6 +49,7 @@ pub fn convert(path: &Path, format: Format, password: &str, p: &Arc<Progress>) -
         level: 3,
         threads: 4,
         block_mb: 4,
+        codec: 0,
         volume_mb: 0,
         solid: true,
         head_encrypt: false,

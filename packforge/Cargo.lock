@@ -4618,6 +4618,7 @@ dependencies = [
  "time",
  "zeroize",
  "zopfli",
+ "zstd 0.13.5",
 ]
 
 [[package]]

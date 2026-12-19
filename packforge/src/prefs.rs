@@ -40,6 +40,7 @@ pub struct Prefs {
     /// .csa 分块大小（MB）
     pub block_mb: u32,
     /// 7z / ZIP 分卷大小（MB）；0 = 不分卷
+    pub codec: u32,
     pub vol_mb: u32,
     /// 7z 头加密（-hp）：文件名也加密
     pub head_encrypt: bool,
@@ -94,6 +95,7 @@ impl Default for Prefs {
             algo: "zstd".into(),
             level: 5,
             block_mb: 4,
+            codec: 0,
             vol_mb: 0,
             head_encrypt: false,
             solid: true,
@@ -199,6 +201,7 @@ impl Prefs {
                 // 数字解析失败就保持默认，不让一行坏数据毁掉全部偏好
                 "level" => me.level = v.parse().unwrap_or(-1),
                 "block_mb" => me.block_mb = v.parse().unwrap_or(4),
+                "codec" => me.codec = v.parse().unwrap_or(0),
                 "vol_mb" => me.vol_mb = v.parse().unwrap_or(0),
                 "head_encrypt" => me.head_encrypt = v.trim() == "1",
                 "solid" => me.solid = v.trim() != "0",
@@ -284,6 +287,7 @@ impl Prefs {
             algo,
             level,
             block_mb,
+            codec,
             vol_mb,
             head_encrypt,
             encrypt,
@@ -344,7 +348,7 @@ impl Prefs {
              algo={}\n\
              level={}\n\
              block_mb={}\n\
-             vol_mb={}\n\
+             codec={}\nvol_mb={}\n\
              head_encrypt={}\n\
              solid={}\n\
              dict_mb={}\n\
@@ -370,6 +374,7 @@ impl Prefs {
             self.algo,
             self.level,
             self.block_mb,
+            self.codec,
             self.vol_mb,
             u8::from(self.head_encrypt),
             u8::from(self.solid),

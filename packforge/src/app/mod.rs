@@ -110,6 +110,7 @@ pub(crate) struct Opt {
     pub level: i32,
     pub block_mb: u32,
     /// 7z / ZIP 分卷大小（MB）；0 = 不分卷
+    pub codec: u32,
     pub vol_mb: u32,
     /// 7z 头加密（-hp）：文件名也加密，需配合密码
     pub head_encrypt: bool,
@@ -435,6 +436,7 @@ impl App {
                 },
                 // 分卷有六个预设，也允许自定义（1..=格式上限）；旧配置里的 10 / 50 MB
                 // 会落进自定义档，仍然可用
+                codec: prefs.codec,
                 vol_mb: if prefs.vol_mb <= 65_536 {
                     prefs.vol_mb
                 } else {
@@ -662,7 +664,7 @@ impl App {
     }
 
     pub(super) fn invalid_volume(&self) -> bool {
-        matches!(self.opt.format, Format::Zip | Format::SevenZ)
+        self.opt.format != Format::Raw
             && view::desk::volume::parse(&self.vol_text, self.opt.format).is_none()
     }
 
@@ -765,6 +767,7 @@ impl App {
             algo: algo_code(self.opt.algo).to_string(),
             level: self.opt.level,
             block_mb: self.opt.block_mb,
+            codec: self.opt.codec,
             vol_mb: self.opt.vol_mb,
             head_encrypt: self.opt.head_encrypt,
             solid: self.opt.solid,

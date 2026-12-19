@@ -136,6 +136,7 @@ mod tests {
             algo: Algo::Deflate,
             level: 6,
             block_mb: 8,
+            codec: 0,
             volume_mb: 0,
             head_encrypt: false,
             solid: true,

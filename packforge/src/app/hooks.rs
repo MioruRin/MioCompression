@@ -182,6 +182,7 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
                 level: 5,
                 threads: 4,
                 block_mb: 4,
+                codec: 0,
                 volume_mb: 0,
                 solid: false,
                 head_encrypt: false,

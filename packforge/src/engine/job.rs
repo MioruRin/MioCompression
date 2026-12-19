@@ -121,6 +121,7 @@ pub struct JobOptions {
     pub level: i32,
     pub block_mb: u32,
     /// 7z / ZIP 分卷大小（MB）。0 = 不分卷；其它格式忽略。
+    pub codec: u32,
     pub volume_mb: u32,
     /// 7z 头加密（`-hp`）：文件名也一起加密，必须有密码
     pub head_encrypt: bool,
@@ -361,6 +362,11 @@ pub(super) fn run_job(
             match opts.format {
                 Format::Csa => {
                     let name = named("csa");
+                    let name = if opts.volume_mb > 0 {
+                        format!("{name}.001")
+                    } else {
+                        name
+                    };
                     // 先问冲突再动手：跳过时不必白建一遍 tar
                     if let Some(dst) = ask_dst(conflicts, prog, opts.out_dir.join(&name), true)? {
                         let (src, is_tar, tmp) = if multi || preserve_names {
@@ -394,7 +400,17 @@ pub(super) fn run_job(
                         // 先写临时文件再改名：失败 / 取消时目标目录不会留半截产物
                         let part = TempFile::beside(&dst);
                         let n = csa::compress(&pool, &src, part.path(), &copt, prog)?;
-                        part.commit(&dst)?;
+                        if opts.volume_mb > 0 {
+                            archive::split_volumes(
+                                part.path(),
+                                &dst,
+                                u64::from(opts.volume_mb) << 20,
+                                prog,
+                            )?;
+                            part.discard();
+                        } else {
+                            part.commit(&dst)?;
+                        }
                         if let Some(id) = row {
                             prog.set_row(id, RowState::Done, "");
                         }
@@ -419,7 +435,7 @@ pub(super) fn run_job(
                     // 分卷以最后一卷 `.zip` 落名，同名检查也按它来
                     if let Some(dst) = ask_dst(conflicts, prog, opts.out_dir.join(&name), true)? {
                         let part = TempFile::beside(&dst);
-                        let n = archive::create_zip(
+                        let n = archive::create_zip_method(
                             &pool,
                             &opts.inputs,
                             part.path(),
@@ -427,6 +443,7 @@ pub(super) fn run_job(
                             prog,
                             // ZIP 是唯一带标准加密的输出格式；其它格式带着密码却悄悄不加密才是事故
                             opts.password.as_deref().filter(|s| !s.is_empty()),
+                            opts.codec,
                         )?;
                         if split {
                             archive::split_zip_volumes(
@@ -469,7 +486,7 @@ pub(super) fn run_job(
                     if let Some(dst) = ask_dst(conflicts, prog, opts.out_dir.join(&probe), true)? {
                         // 先写临时文件再改名：编码失败或取消时不留半截包
                         let part = TempFile::beside(&dst);
-                        let n = archive::create_7z(
+                        let n = crate::engine::native::create_encoded(
                             &opts.inputs,
                             part.path(),
                             crate::engine::native::SevenZOptions {
@@ -481,6 +498,8 @@ pub(super) fn run_job(
                                 dict_mb: opts.dict_mb,
                             },
                             prog,
+                            opts.codec,
+                            false,
                         )?;
                         if split {
                             archive::split_volumes(
@@ -519,6 +538,11 @@ pub(super) fn run_job(
                         format!("tar.{ext}")
                     };
                     let name = named(&suffix);
+                    let name = if opts.volume_mb > 0 {
+                        format!("{name}.001")
+                    } else {
+                        name
+                    };
                     if let Some(dst) = ask_dst(conflicts, prog, opts.out_dir.join(&name), true)? {
                         let tmp = archive::build_tar(&opts.inputs, prog)?;
                         let tar_len = std::fs::metadata(tmp.path()).map(|m| m.len()).unwrap_or(0);
@@ -540,7 +564,17 @@ pub(super) fn run_job(
                             },
                             prog,
                         )?;
-                        part.commit(&dst)?;
+                        if opts.volume_mb > 0 {
+                            archive::split_volumes(
+                                part.path(),
+                                &dst,
+                                u64::from(opts.volume_mb) << 20,
+                                prog,
+                            )?;
+                            part.discard();
+                        } else {
+                            part.commit(&dst)?;
+                        }
                         prog.set_row(row, RowState::Done, "");
                         prog.clear_current();
                         out_bytes += n;
@@ -724,6 +758,7 @@ mod name_tests {
             algo: Algo::Deflate,
             level: 3,
             block_mb: 4,
+            codec: 0,
             volume_mb: 0,
             head_encrypt: false,
             solid: true,
@@ -741,6 +776,63 @@ mod name_tests {
     }
 
     #[test]
+    fn numeric_volume_jobs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let data = vec![8u8; 1_300_000];
+        let src = root.join("source.bin");
+        std::fs::write(&src, &data).unwrap();
+        for (format, name) in [(Format::Tar, "a.tar"), (Format::Csa, "b.csa")] {
+            let out = root.join("packs");
+            finish(start(JobOptions {
+                mode: Mode::Compress,
+                format,
+                algo: Algo::Store,
+                level: 0,
+                block_mb: 1,
+                codec: 0,
+                volume_mb: 1,
+                head_encrypt: false,
+                solid: false,
+                dict_mb: 16,
+                threads: 2,
+                verify: true,
+                inputs: vec![src.clone()],
+                out_dir: out.clone(),
+                out_name: Some(name.into()),
+                password: None,
+                entries: None,
+            }))
+            .unwrap();
+            let first = out.join(format!("{name}.001"));
+            assert_eq!(first.metadata().unwrap().len(), 1 << 20);
+            let second = first.with_extension("002");
+            assert!(second.exists());
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(2)
+                .build()
+                .unwrap();
+            let dest = root.join(name);
+            archive::extract(
+                &pool,
+                &second,
+                &dest,
+                &Progress::new(),
+                None,
+                &Conflicts::with_policy(super::super::ConflictAct::Overwrite),
+                &mut PathBuf::new(),
+            )
+            .unwrap();
+            let output = std::fs::read_dir(&dest)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path();
+            assert_eq!(std::fs::read(output).unwrap(), data);
+        }
+    }
+    #[test]
     fn extraction_destinations_and_conflicts() {
         use super::super::conflicts::{ConflictAct, Route};
         let (dir, out) = case("destinations", Some("archive.zip"));
@@ -755,6 +847,7 @@ mod name_tests {
                     algo: Algo::Deflate,
                     level: 5,
                     block_mb: 4,
+                    codec: 0,
                     volume_mb: 0,
                     head_encrypt: false,
                     solid: true,
@@ -857,6 +950,7 @@ mod format_tests {
             algo: Algo::Store,
             level: 7,
             block_mb: 4,
+            codec: 0,
             volume_mb: 0,
             head_encrypt: false,
             solid: true,

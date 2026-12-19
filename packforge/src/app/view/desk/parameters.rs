@@ -16,7 +16,7 @@ fn preset(app: &mut App, n: usize) {
 }
 fn parameters(o: &crate::app::Opt) -> String {
     format!(
-        "{},{},{},{},{},{},{},{}",
+        "{},{},{},{},{},{},{},{},{}",
         o.algo.id(),
         o.level,
         o.threads,
@@ -24,7 +24,8 @@ fn parameters(o: &crate::app::Opt) -> String {
         o.verify as u8,
         o.vol_mb,
         o.solid as u8,
-        o.dict_mb
+        o.dict_mb,
+        o.codec
     )
 }
 
@@ -36,7 +37,7 @@ fn apply_parameters(app: &mut App, data: &str) -> bool {
     else {
         return false;
     };
-    let [id, l, t, b, v, vol, s, d] = values[..] else {
+    let [id, l, t, b, v, vol, s, d, ..] = values[..] else {
         return false;
     };
     let Some(a) = u8::try_from(id).ok().and_then(Algo::from_id) else {
@@ -44,6 +45,7 @@ fn apply_parameters(app: &mut App, data: &str) -> bool {
     };
     let o = &mut app.opt;
     let f = o.format;
+    o.codec = values.get(8).copied().unwrap_or(0);
     o.algo = a;
     o.level = l.min(i32::MAX as u32) as i32;
     o.threads = (t as usize).clamp(1, app.sys.hw.logical.max(1));
@@ -62,6 +64,8 @@ pub(super) fn switch_format(app: &mut App, f: Format) {
         .prefs
         .last_options
         .insert(app.opt.format.code().into(), parameters(&app.opt));
+    app.opt.codec = 0;
+    app.opt.vol_mb = 0;
     app.set_format(f);
     if let Some(data) = app.ui.prefs.last_options.get(f.code()).cloned() {
         if apply_parameters(app, &data) {
@@ -437,24 +441,35 @@ fn parameter_row(ui: &mut Ui, p: &Pal, label: &str, hint: &str, control: impl Fn
 fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
     let f = app.opt.format;
     if matches!(f, Format::Zip | Format::SevenZ) {
-        ui.horizontal(|ui| {
-            field_label(ui, p, "压缩算法");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                caption(
-                    ui,
-                    p,
+        let methods: &[(u32, &str)] = if f == Format::Zip {
+            &[(0, "Deflate"), (1, "Zstandard"), (2, "BZip2"), (3, "LZMA")]
+        } else {
+            &[(0, "LZMA2"), (1, "LZMA"), (2, "BZip2"), (3, "PPMd")]
+        };
+        parameter_row(
+            ui,
+            p,
+            "压缩算法",
+            "等级 0 仅存储。ZIP 使用 Deflate 时兼容性最佳，其他算法需要接收方支持。",
+            |ui| {
+                let mut selected = if app.opt.level == 0 { 4 } else { app.opt.codec };
+                let mut choices = methods.to_vec();
+                choices.push((4, "仅存储"));
+                widgets::choice(ui, p, "archive-method", &mut selected, &choices);
+                if selected == 4 {
+                    app.opt.level = 0;
+                } else {
+                    app.opt.codec = selected;
                     if app.opt.level == 0 {
-                        "仅存储"
-                    } else if f == Format::Zip {
-                        "Deflate"
-                    } else {
-                        "LZMA2"
-                    },
-                );
-            });
-        });
+                        app.opt.level = 5;
+                    }
+                }
+            },
+        );
         if f == Format::SevenZ {
             widgets::switch_row(ui, p, &mut app.opt.solid, "固实压缩");
+        }
+        if f == Format::SevenZ && app.opt.level > 0 && app.opt.codec != 2 {
             parameter_row(
                 ui,
                 p,
@@ -534,7 +549,7 @@ fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
         };
         rail(ui, p, "压缩等级", &mut app.opt.level, lo..=hi, recommended);
     }
-    if f.uses_threads(app.opt.algo) {
+    if f.uses_threads(app.opt.algo) && !(fixed_single_thread(f, app.opt.codec, app.opt.level)) {
         rail(
             ui,
             p,
@@ -545,7 +560,7 @@ fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
         );
     }
     super::super::memory::show(app, ui, p);
-    if matches!(f, Format::Zip | Format::SevenZ) {
+    if f != Format::Raw {
         ui.separator();
         volume::row(ui, p, f, &mut app.vol_text, &mut app.opt.vol_mb);
     }
@@ -839,4 +854,9 @@ pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
         }
     }
     ui.add_space(4.);
+}
+
+fn fixed_single_thread(f: Format, codec: u32, level: i32) -> bool {
+    matches!(f, Format::Zip | Format::SevenZ)
+        && (level == 0 || (f == Format::Zip && codec != 0) || (f == Format::SevenZ && codec == 3))
 }

@@ -177,7 +177,7 @@ pub fn rar_stream(path: &Path, tx: &Sender<LoadMsg>) {
 
 pub fn sevenz_stream(path: &Path, password: Option<&str>, tx: &Sender<LoadMsg>) {
     // 头部被加密时先尝试已有密码；没有密码或密码不对都回 Locked，让窗口给出输入框
-    let reader = match sevenz_rust2::ArchiveReader::open(
+    let reader = match crate::engine::sevenz::open(
         path,
         sevenz_rust2::Password::from(password.unwrap_or("")),
     ) {
@@ -487,7 +487,7 @@ pub fn sevenz_dir(
     password: Option<&str>,
     tx: &Sender<DirMsg>,
 ) {
-    let reader = match sevenz_rust2::ArchiveReader::open(
+    let reader = match crate::engine::sevenz::open(
         path,
         sevenz_rust2::Password::from(password.unwrap_or("")),
     ) {

@@ -1087,3 +1087,114 @@ fn zip_mixed_native_extract() {
         assert_eq!(fs::read(top.join(name)).unwrap(), name.as_bytes());
     }
 }
+
+#[test]
+fn advanced_codecs_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    let src = root.join("data.txt");
+    let data = b"archive data".repeat(2000);
+    fs::write(&src, &data).unwrap();
+    for zip in [true, false] {
+        for codec in 1..=3 {
+            for password in [None, Some("test")] {
+                let tag = format!("{zip}-{codec}-{}", password.is_some());
+                let path = root.join(format!("{tag}.{}", if zip { "zip" } else { "7z" }));
+                let inputs = std::slice::from_ref(&src);
+                if zip {
+                    create_zip_method(&pool, inputs, &path, 5, &Progress::new(), password, codec)
+                        .unwrap();
+                    let mut ar = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+                    let e = ar.by_index_raw(0).unwrap();
+                    assert_eq!(e.encrypted(), password.is_some());
+                    assert_eq!(
+                        e.compression(),
+                        [
+                            zip::CompressionMethod::ZSTD,
+                            zip::CompressionMethod::BZIP2,
+                            zip::CompressionMethod::LZMA
+                        ][codec as usize - 1]
+                    );
+                } else {
+                    super::super::native::create_encoded(
+                        inputs,
+                        &path,
+                        super::super::native::SevenZOptions {
+                            level: 5,
+                            threads: 2,
+                            password,
+                            header_encrypt: true,
+                            solid: true,
+                            dict_mb: 16,
+                        },
+                        &Progress::new(),
+                        codec,
+                        false,
+                    )
+                    .unwrap();
+                }
+                if zip {
+                    let tail = root.join(format!("split-{tag}.zip"));
+                    split_zip_volumes(&path, &tail, 128, &Progress::new()).unwrap();
+                    let dest = root.join(format!("split-{tag}"));
+                    extract(
+                        &pool,
+                        &tail,
+                        &dest,
+                        &Progress::new(),
+                        password,
+                        &Conflicts::with_policy(ConflictAct::Overwrite),
+                        &mut PathBuf::new(),
+                    )
+                    .unwrap_or_else(|e| panic!("split {tag}: {e:?}"));
+                    assert_eq!(fs::read(dest.join("data.txt")).unwrap(), data);
+                }
+                let first = root.join(format!("{tag}.7z.001"));
+                let path = if zip {
+                    path
+                } else {
+                    split_volumes(&path, &first, 80, &Progress::new()).unwrap();
+                    assert_eq!(join_volumes(&first, None).unwrap().unwrap().path(), first);
+                    first
+                };
+                let out = root.join(&tag);
+                extract(
+                    &pool,
+                    &path,
+                    &out,
+                    &Progress::new(),
+                    password,
+                    &Conflicts::with_policy(ConflictAct::Overwrite),
+                    &mut PathBuf::new(),
+                )
+                .unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+                assert_eq!(fs::read(out.join("data.txt")).unwrap(), data);
+            }
+        }
+    }
+}
+
+#[test]
+fn numeric_volume_guards() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("input");
+    fs::write(&src, [1; 1024]).unwrap();
+    let first = dir.path().join("sample.tar.001");
+    let second = first.with_extension("002");
+    fs::write(&second, "original").unwrap();
+    assert!(split_volumes(&src, &first, 256, &Progress::new()).is_err());
+    assert_eq!(fs::read(&second).unwrap(), b"original");
+    assert!(!first.exists());
+    fs::remove_file(second).unwrap();
+    let p = Progress::new();
+    p.cancel();
+    assert!(split_volumes(&src, &first, 256, &p).is_err());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    fs::write(&first, "first").unwrap();
+    fs::write(first.with_extension("004"), "fourth").unwrap();
+    assert!(join_volumes(&first, None).is_err());
+}
