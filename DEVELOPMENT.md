@@ -287,3 +287,7 @@ Get-FileHash .\dist\MioCompression-Setup.exe, .\dist\MioCompression-Portable.zip
 ### 自解压模块
 
 `packforge/sfx` 是独立的 Windows x64 Rust 工程。主程序的 build.rs 在编译时构建其 release 版本并嵌入。解压模块只负责用户确认后的解压，禁止自动启动归档内容。修改尾部格式时同时更新 engine/sfx.rs 与 sfx/src/unpack.rs，运行 standalone_roundtrip，并在 sfx 目录单独执行 cargo fmt 和 cargo clippy。
+
+自解压器与主程序共用 `sfx/src/controls.rs`，独立解压器只读取自身附带的归档。创建时先更新临时 EXE 图标资源，然后写入 64 × 64 RGBA 窗口图标、归档数据和 MIOSFX02 尾部。测试时设置 `MIO_SFX_TEST_OUT` 为已有目录可导出两份测试样包。
+
+解压到同卷临时目录后先解决所有冲突，再提交移动。已有目录合并，文件与目录冲突时禁止覆盖。覆盖仅替换普通文件，拒绝重解析点。提交阶段按条目移动，写入失败时不保证整个目录回滚。

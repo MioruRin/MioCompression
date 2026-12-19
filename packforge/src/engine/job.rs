@@ -124,7 +124,9 @@ pub struct JobOptions {
     pub algo: Algo,
     pub level: i32,
     pub block_mb: u32,
-    /// 7z / ZIP 分卷大小（MB）。0 = 不分卷；其它格式忽略。
+    /// 自解压程序图标路径，空值使用默认图标
+    #[serde(default)]
+    pub sfx_icon: String,
     #[serde(default)]
     pub sfx_title: String,
     #[serde(default)]
@@ -775,6 +777,7 @@ mod name_tests {
             algo: Algo::Deflate,
             level: 3,
             block_mb: 4,
+            sfx_icon: String::new(),
             sfx_title: String::new(),
             sfx_desktop: false,
             codec: 0,
@@ -809,6 +812,7 @@ mod name_tests {
                 algo: Algo::Store,
                 level: 0,
                 block_mb: 1,
+                sfx_icon: String::new(),
                 sfx_title: String::new(),
                 sfx_desktop: false,
                 codec: 0,
@@ -868,6 +872,7 @@ mod name_tests {
                     algo: Algo::Deflate,
                     level: 5,
                     block_mb: 4,
+                    sfx_icon: String::new(),
                     sfx_title: String::new(),
                     sfx_desktop: false,
                     codec: 0,
@@ -973,6 +978,7 @@ mod format_tests {
             algo: Algo::Store,
             level: 7,
             block_mb: 4,
+            sfx_icon: String::new(),
             sfx_title: String::new(),
             sfx_desktop: false,
             codec: 0,

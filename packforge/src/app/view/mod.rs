@@ -5,7 +5,7 @@ use std::time::Instant;
 use egui::{Align2, CornerRadius, Pos2, Rect, Sense, Stroke, Vec2};
 
 use crate::engine::{self, Format};
-use crate::layout::{overlay_ui, scroll_begin, scroll_end, Btn, Sk, DW, PAD_X, TAIL_DY};
+use crate::layout::{overlay_ui, scroll_begin, scroll_end, Sk, DW, PAD_X, TAIL_DY};
 use crate::preview;
 use crate::theme::{self, Pal};
 use crate::widgets::{self, Ic};
@@ -46,7 +46,7 @@ pub(in crate::app) use compress::compress_stem;
 pub(super) const TITLE_H: f32 = 44.0;
 
 /// 页面内容顶端留白（页头与分割线之间）
-const PAD_TOP: f32 = 8.0;
+const PAD_TOP: f32 = crate::widgets::PAGE_TOP as f32;
 /// 滚到底时最后一张卡与状态行之间留的余量
 const PAD_BOTTOM: f32 = 8.0;
 

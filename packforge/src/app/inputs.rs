@@ -231,6 +231,7 @@ impl App {
             algo: self.opt.algo,
             level: self.opt.level,
             block_mb: self.opt.block_mb,
+            sfx_icon: self.opt.sfx_icon.clone(),
             sfx_title: self.opt.sfx_title.clone(),
             sfx_desktop: self.opt.sfx_desktop,
             codec: self.opt.codec,

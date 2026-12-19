@@ -417,35 +417,28 @@ impl<'a, 'b> Sk<'a, 'b> {
     // ---- 行内动作（设计规范）----------------------------------------------
     //
     // 密码库行尾的「填入 / 显示 / 编辑 / 删除」是标准样式：
-    // 无边框、24 高、hover 才浮出 22/255 的底色、文字 11.5、动作间距 2。
+    // 无边框、24 高、悬停显示细线、文字 11.5、动作间距 2。
     // 新增的行内入口（打开 / 清空 / 当前目录 …）一律走这两个方法，别再各画一套。
     pub fn text_action(&self, r: Rect, id: egui::Id, label: &str, enabled: bool) -> egui::Response {
         let resp = self.ui.interact(r, id, egui::Sense::click());
-        let hv = widgets::anim_bool(
-            self.ui.ctx(),
-            resp.id.with("h"),
-            enabled && resp.hovered(),
-            0.1,
-        );
-        if hv > 0.001 {
-            self.fill(
-                r,
-                theme::RADIUS as f32,
-                theme::alpha(self.pal.text2, (22.0 * hv) as u8),
-            );
-        }
+        let hv = if enabled {
+            widgets::action_motion(&resp)
+        } else {
+            0.
+        };
         let color = if enabled {
             theme::mix(self.pal.text2, self.pal.text, hv)
         } else {
             theme::alpha(self.pal.text3, 110)
         };
-        self.painter().text(
+        let text = self.painter().text(
             r.center(),
             Align2::CENTER_CENTER,
             label,
             theme::ui(11.5),
             color,
         );
+        widgets::underline(&self.painter(), text, self.pal.accent, hv);
         if enabled && resp.hovered() {
             self.ui
                 .ctx()
@@ -543,7 +536,7 @@ impl<'a, 'b> Sk<'a, 'b> {
     /// 按钮。宽度由 `btn_w` 算，调用方给矩形；外观统一走 `widgets::paint_button`。
     pub fn button(&self, r: Rect, label: &str, icon: Option<Ic>, kind: Btn) -> Response {
         let resp = self.ui.interact(r, self.id(r), Sense::click());
-        let hov = widgets::anim_bool(self.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.10);
+        let hov = widgets::action_motion(&resp);
         let press = resp.is_pointer_button_down_on();
         let k = match kind {
             Btn::Primary => widgets::BtnKind::Primary,
@@ -568,14 +561,6 @@ impl<'a, 'b> Sk<'a, 'b> {
                 .set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         resp
-    }
-
-    pub fn btn_w(&self, label: &str, icon: bool, kind: Btn) -> f32 {
-        let font = match kind {
-            Btn::Primary => theme::semibold(13.5),
-            Btn::Ghost => theme::ui(13.),
-        };
-        self.measure(label, &font) + 32.0 + if icon { 20.0 } else { 0.0 }
     }
 
     /// 弹窗按钮：主键用 Primary，其余用 Secondary（浅底 + 描边）。
@@ -613,13 +598,20 @@ impl<'a, 'b> Sk<'a, 'b> {
     fn field_frame(
         &self,
         r: Rect,
-        focused: bool,
+        fid: egui::Id,
         idle: Color32,
         acts: &[&str],
         tag: &str,
     ) -> (Rect, Option<usize>) {
         self.fill(r, theme::RADIUS as f32, self.pal.card);
-        widgets::field_line(self.ui, self.pal, r, focused, idle);
+        widgets::field_line(
+            self.ui,
+            self.pal,
+            r,
+            fid,
+            self.ui.memory(|m| m.has_focus(fid)),
+            idle,
+        );
         let mut right = r.right() - self.w(6.0);
         let mut hit = None;
         let bh = 24.0;
@@ -633,23 +625,16 @@ impl<'a, 'b> Sk<'a, 'b> {
             let resp = self
                 .ui
                 .interact(br, self.id(r).with((tag, i)), Sense::click());
-            if resp.hovered() || resp.has_focus() {
-                self.fill(br, theme::RADIUS as f32, self.pal.hover);
-                self.ui
-                    .ctx()
-                    .set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            self.painter().text(
+            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+            let h = widgets::action_motion(&resp);
+            let text = self.painter().text(
                 br.center(),
                 Align2::CENTER_CENTER,
                 *a,
                 f,
-                theme::mix(
-                    self.pal.text2,
-                    self.pal.text,
-                    if resp.hovered() { 1.0 } else { 0.0 },
-                ),
+                theme::mix(self.pal.text2, self.pal.accent, h),
             );
+            widgets::underline(&self.painter(), text, self.pal.accent, h);
             if resp.clicked() {
                 hit = Some(i);
             }
@@ -712,7 +697,7 @@ impl<'a, 'b> Sk<'a, 'b> {
         } else {
             self.pal.warn
         };
-        let (tr, hit) = self.field_frame(r, focused, idle, acts, "addr-act");
+        let (tr, hit) = self.field_frame(r, fid, idle, acts, "addr-act");
 
         let te = egui::TextEdit::singleline(text)
             .id(fid)
@@ -765,8 +750,6 @@ impl<'a, 'b> Sk<'a, 'b> {
         let r = self.rect(x, y, bounds.width(), bounds.height());
         // id 必须跨帧稳定：跟着设计坐标走，而不是跟着绘制顺序
         let fid = self.ui.id().with(("edf", x.to_bits(), y.to_bits()));
-        // 焦点查的是上一帧的状态：晚一帧看不出，但能避免本帧改描边导致重排
-        let focused = self.ui.memory(|m| m.has_focus(fid));
         // 框内文字区以外的地方点了也要进编辑：TextEdit 只占文字区
         if self
             .ui
@@ -776,7 +759,7 @@ impl<'a, 'b> Sk<'a, 'b> {
             self.ui.memory_mut(|m| m.request_focus(fid));
         }
 
-        let (tr, hit) = self.field_frame(r, focused, self.pal.field, acts, "edit-act");
+        let (tr, hit) = self.field_frame(r, fid, self.pal.field, acts, "edit-act");
 
         let mut te = egui::TextEdit::singleline(text)
             .id(fid)

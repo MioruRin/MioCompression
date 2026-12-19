@@ -114,27 +114,7 @@ fn hero(app: &mut App, ui: &mut Ui, p: &Pal, ext: bool) {
         let hit = ui
             .interact(r, ui.id().with(("add", i)), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
-        let color = if hit.hovered() {
-            p.accent_hover
-        } else {
-            p.text
-        };
-        widgets::icon(
-            painter,
-            r.left_center() + vec2(8., 0.),
-            15.,
-            Ic::Plus,
-            color,
-            1.5,
-            p.bg,
-        );
-        painter.text(
-            r.left_center() + vec2(23., 0.),
-            Align2::LEFT_CENTER,
-            title,
-            theme::semibold(14.),
-            color,
-        );
+        widgets::add_action(ui, p, &hit, title);
         if hit.clicked() {
             app.pick(if i == 0 {
                 PendingPick::AddInputs

@@ -109,7 +109,8 @@ pub(crate) struct Opt {
     pub algo: Algo,
     pub level: i32,
     pub block_mb: u32,
-    /// 7z / ZIP 分卷大小（MB）；0 = 不分卷
+    /// 自解压程序图标路径，空值使用默认图标
+    pub sfx_icon: String,
     pub sfx_title: String,
     pub sfx_desktop: bool,
     pub codec: u32,
@@ -438,6 +439,7 @@ impl App {
                 },
                 // 分卷有六个预设，也允许自定义（1..=格式上限）；旧配置里的 10 / 50 MB
                 // 会落进自定义档，仍然可用
+                sfx_icon: prefs.sfx_icon.clone(),
                 sfx_title: prefs.sfx_title.clone(),
                 sfx_desktop: prefs.sfx_desktop,
                 codec: prefs.codec,
@@ -773,6 +775,7 @@ impl App {
             algo: algo_code(self.opt.algo).to_string(),
             level: self.opt.level,
             block_mb: self.opt.block_mb,
+            sfx_icon: self.opt.sfx_icon.clone(),
             sfx_title: self.opt.sfx_title.clone(),
             sfx_desktop: self.opt.sfx_desktop,
             codec: self.opt.codec,

@@ -464,16 +464,11 @@ pub fn paint_button(
                 let fill = theme::mix(p.card_alt, p.hover_strong, hover);
                 (fill, Color32::TRANSPARENT, p.text)
             }
-            BtnKind::Ghost => {
-                let fill = p
-                    .hover
-                    .gamma_multiply((hover + if press { 0.25 } else { 0.0 }).min(1.0));
-                (
-                    fill,
-                    Color32::TRANSPARENT,
-                    theme::mix(p.text2, p.text, hover),
-                )
-            }
+            BtnKind::Ghost => (
+                Color32::TRANSPARENT,
+                Color32::TRANSPARENT,
+                theme::mix(p.text2, p.accent, hover),
+            ),
             BtnKind::Danger => {
                 let fill = p.danger_fill(press, hover);
                 (fill, fill, p.on_status())
@@ -487,7 +482,7 @@ pub fn paint_button(
         painter.rect_stroke(r, radius, Stroke::new(1.0, bd), StrokeKind::Inside);
     }
     let font = match kind {
-        BtnKind::Primary | BtnKind::Danger => theme::semibold(13.5),
+        BtnKind::Primary | BtnKind::Danger => theme::semibold(14.),
         _ => theme::ui(13.),
     };
     let galley = painter.layout_no_wrap(label.to_owned(), font, fg);
@@ -508,6 +503,14 @@ pub fn paint_button(
             tint,
             1.8,
             bg,
+        );
+    }
+    if kind == BtnKind::Ghost && enabled {
+        underline(
+            painter,
+            Rect::from_center_size(Pos2::new(left + iw + tw / 2., r.center().y), galley.size()),
+            p.accent,
+            hover,
         );
     }
     painter.galley(
@@ -539,12 +542,7 @@ pub fn ghost_action_at(
             Sense::hover()
         },
     );
-    let h = motion(
-        ui.ctx(),
-        resp.id.with("hover"),
-        enabled && resp.hovered(),
-        0.12,
-    );
+    let h = if enabled { action_motion(&resp) } else { 0. };
     let color = if !enabled {
         theme::alpha(p.text3, 140)
     } else if danger {
@@ -552,12 +550,6 @@ pub fn ghost_action_at(
     } else {
         theme::mix(p.text2, p.accent, h)
     };
-    let bg = if danger {
-        theme::alpha(p.err, 28)
-    } else {
-        p.hover
-    };
-    ui.painter().rect_filled(r, theme::RADIUS, fade(bg, h));
     icon(
         ui.painter(),
         r.left_center() + Vec2::new(18., 0.),
@@ -567,13 +559,14 @@ pub fn ghost_action_at(
         1.5,
         p.bg,
     );
-    ui.painter().text(
+    let text = ui.painter().text(
         r.left_center() + Vec2::new(32., 0.),
         Align2::LEFT_CENTER,
         label,
         theme::ui(13.),
         color,
     );
+    underline(ui.painter(), text, color, h);
     if enabled {
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
@@ -759,6 +752,78 @@ pub fn switch_row(ui: &mut Ui, p: &Pal, value: &mut bool, label: &str) -> bool {
 
 /// 行内文字链接（表单里的「从密码库选择」「填入匹配密码」）：和 field_label 同字号，
 /// 只用强调色区分可点，悬停加深并浮出下划线。
+pub const PAGE_TOP: i8 = 22;
+pub fn description(ui: &mut Ui, p: &Pal, text: impl Into<String>) -> Response {
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(text.into())
+                .font(theme::ui(12.))
+                .color(p.text3),
+        )
+        .wrap(),
+    )
+}
+pub fn warning(ui: &mut Ui, p: &Pal, text: &str) {
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(text)
+                .font(theme::ui(12.5))
+                .color(p.warn),
+        )
+        .wrap(),
+    );
+}
+pub fn action_motion(resp: &Response) -> f32 {
+    motion(
+        &resp.ctx,
+        resp.id.with("text-action"),
+        resp.enabled() && (resp.hovered() || resp.has_focus()),
+        0.12,
+    )
+}
+#[path = "../sfx/src/controls.rs"]
+pub mod controls;
+pub use controls::underline;
+pub fn action_label(
+    ui: &Ui,
+    p: &Pal,
+    resp: &Response,
+    at: Pos2,
+    label: &str,
+    font: FontId,
+) -> Rect {
+    let h = action_motion(resp);
+    let rect = ui.painter().text(
+        at,
+        Align2::LEFT_CENTER,
+        label,
+        font,
+        theme::mix(p.text, p.accent, h),
+    );
+    underline(ui.painter(), rect, p.accent, h);
+    rect
+}
+
+pub fn add_action(ui: &Ui, p: &Pal, hit: &Response, title: &str) {
+    let r = hit.rect;
+    icon(
+        ui.painter(),
+        r.left_center() + egui::vec2(8., 0.),
+        15.,
+        Ic::Plus,
+        theme::mix(p.text, p.accent, action_motion(hit)),
+        1.5,
+        p.bg,
+    );
+    action_label(
+        ui,
+        p,
+        hit,
+        r.left_center() + egui::vec2(23., 0.),
+        title,
+        theme::semibold(14.),
+    );
+}
 pub fn inline_link(ui: &mut Ui, p: &Pal, label: &str) -> Response {
     let font = theme::ui(13.);
     let w = ui
@@ -767,23 +832,15 @@ pub fn inline_link(ui: &mut Ui, p: &Pal, label: &str) -> Response {
         .size()
         .x;
     let (r, resp) = ui.allocate_exact_size(Vec2::new(w + 4., 24.), Sense::click());
-    let h = anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
-    let x = r.left() + 2.;
-    let cy = r.center().y;
-    let painter = ui.painter();
-    painter.text(
-        Pos2::new(x, cy),
+    let h = action_motion(&resp);
+    let text = ui.painter().text(
+        r.left_center() + egui::vec2(2., 0.),
         Align2::LEFT_CENTER,
         label,
         font,
         theme::mix(p.accent, p.accent_hover, h),
     );
-    if h > 0.01 {
-        painter.line_segment(
-            [Pos2::new(x, cy + 9.5), Pos2::new(x + w * h, cy + 9.5)],
-            egui::Stroke::new(1., fade(p.accent, h)),
-        );
-    }
+    underline(ui.painter(), text, p.accent, h);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -938,6 +995,34 @@ pub fn segmented_ex(
     out
 }
 
+pub fn quick_start(ui: &mut Ui, p: &Pal, enabled: bool) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(
+        controls::START,
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    paint_button(
+        ui.painter(),
+        rect,
+        p,
+        "开始",
+        Some(Ic::Play),
+        BtnKind::Primary,
+        ButtonState {
+            enabled,
+            press: resp.is_pointer_button_down_on(),
+            hover: action_motion(&resp),
+        },
+    );
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
+}
 pub fn button(
     ui: &mut Ui,
     p: &Pal,
@@ -967,7 +1052,7 @@ pub fn button_ex(
 ) -> Response {
     let primary = kind == BtnKind::Primary;
     let font = match kind {
-        BtnKind::Primary | BtnKind::Danger => theme::semibold(13.5),
+        BtnKind::Primary | BtnKind::Danger => theme::semibold(14.),
         _ => theme::ui(13.),
     };
     let galley_w = ui
@@ -996,12 +1081,16 @@ pub fn button_ex(
     } else {
         resp.on_hover_text("当前不可用")
     };
-    let t = anim_bool(
-        ui.ctx(),
-        resp.id.with("h"),
-        (resp.hovered() || resp.has_focus()) && enabled,
-        0.14,
-    );
+    let t = if kind == BtnKind::Ghost && enabled {
+        action_motion(&resp)
+    } else {
+        anim_bool(
+            ui.ctx(),
+            resp.id.with("h"),
+            (resp.hovered() || resp.has_focus()) && enabled,
+            0.14,
+        )
+    };
     let press = enabled && resp.is_pointer_button_down_on();
     paint_button(
         ui.painter(),
@@ -1017,7 +1106,7 @@ pub fn button_ex(
         },
     );
     if enabled {
-        if resp.has_focus() {
+        if resp.has_focus() && kind != BtnKind::Ghost {
             ui.painter().hline(
                 slot.x_range(),
                 slot.bottom() - 1.,
@@ -1177,9 +1266,12 @@ pub fn toolbar_action(ui: &mut Ui, p: &Pal, ic: Ic, label: &str, compact: bool) 
     res
 }
 
-/// 文字级轻量动作：平时无底无框，悬停才浮出底色并换色。
+/// 文字级轻量动作：平时无底无框，悬停时从左向右展开细线。
 /// `danger` 用错误色提示不可逆（清空、移除），其余用正文色。
 pub fn quiet_action(ui: &mut Ui, p: &Pal, label: &str, danger: bool) -> Response {
+    quiet_sized(ui, p, label, danger, 26.)
+}
+pub fn quiet_sized(ui: &mut Ui, p: &Pal, label: &str, danger: bool, height: f32) -> Response {
     let font = theme::ui(13.);
     let w = ui
         .painter()
@@ -1187,10 +1279,9 @@ pub fn quiet_action(ui: &mut Ui, p: &Pal, label: &str, danger: bool) -> Response
         .size()
         .x
         + 16.;
-    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 26.), Sense::click());
-    let h = motion(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
-    ui.painter().rect_filled(r, theme::RADIUS, fade(p.hover, h));
-    ui.painter().text(
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, height), Sense::click());
+    let h = action_motion(&resp);
+    let text = ui.painter().text(
         r.center(),
         Align2::CENTER_CENTER,
         label,
@@ -1201,6 +1292,7 @@ pub fn quiet_action(ui: &mut Ui, p: &Pal, label: &str, danger: bool) -> Response
             theme::mix(p.text3, p.text, h)
         },
     );
+    underline(ui.painter(), text, if danger { p.err } else { p.accent }, h);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -1215,11 +1307,8 @@ pub fn link_action(ui: &mut Ui, p: &Pal, label: &str, enabled: bool) -> Response
         .x
         + 18.;
     let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 28.), Sense::click());
-    let h = motion(ui.ctx(), resp.id.with("h"), enabled && resp.hovered(), 0.12);
-    let tint = p.accent;
-    ui.painter()
-        .rect_filled(r, theme::RADIUS, fade(theme::alpha(tint, 26), h));
-    ui.painter().text(
+    let h = if enabled { action_motion(&resp) } else { 0. };
+    let text = ui.painter().text(
         r.center(),
         Align2::CENTER_CENTER,
         label,
@@ -1230,6 +1319,7 @@ pub fn link_action(ui: &mut Ui, p: &Pal, label: &str, enabled: bool) -> Response
             fade(p.text3, 120.0 / 255.0)
         },
     );
+    underline(ui.painter(), text, p.accent, h);
     if enabled {
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
@@ -1437,6 +1527,14 @@ fn paint_menu_row(
     let y = row.center().y;
     if selected {
         painter.rect_filled(row, theme::RADIUS, theme::mix(p.card, p.sel, 0.68));
+        painter.rect_filled(
+            Rect::from_min_size(
+                row.left_top() + egui::vec2(0., 6.),
+                egui::vec2(3., row.height() - 12.),
+            ),
+            0,
+            p.mark,
+        );
     } else if t > 0.001 {
         painter.rect_filled(row, theme::RADIUS, fade(p.hover, t * 0.7));
     }
@@ -1451,7 +1549,7 @@ fn paint_menu_row(
     let text_x = if ic.is_some() {
         row.left() + 36.
     } else {
-        row.left() + 7.
+        row.left() + 11.
     };
     if let Some(ic) = ic {
         icon(
@@ -1471,18 +1569,7 @@ fn paint_menu_row(
         );
     }
     let small = theme::ui(11.);
-    let reserve = if hint.is_empty() && selected && row.width() >= 100. {
-        icon(
-            painter,
-            Pos2::new(row.right() - 11., y),
-            14.,
-            Ic::Check,
-            p.accent,
-            1.5,
-            p.sel,
-        );
-        18.
-    } else if hint.is_empty() {
+    let reserve = if hint.is_empty() {
         0.
     } else {
         painter
@@ -1858,7 +1945,7 @@ fn field_surface(ui: &Ui, p: &Pal, bg: egui::layers::ShapeIdx, resp: &Response) 
     }
     ui.painter()
         .set(bg, egui::Shape::rect_filled(rect, theme::RADIUS, p.card));
-    field_line(ui, p, rect, resp.has_focus(), p.field);
+    field_line(ui, p, rect, resp.id, resp.has_focus(), p.field);
 }
 
 pub fn field_error(ui: &Ui, p: &Pal, r: Rect) {
@@ -1866,14 +1953,9 @@ pub fn field_error(ui: &Ui, p: &Pal, r: Rect) {
         .hline(r.x_range(), r.bottom() - 1., Stroke::new(2., p.err));
 }
 
-pub fn field_line(ui: &Ui, p: &Pal, r: Rect, focused: bool, idle: Color32) {
-    let stroke = if focused {
-        Stroke::new(2., p.accent)
-    } else {
-        Stroke::new(1., idle)
-    };
-    ui.painter()
-        .hline(r.x_range(), r.bottom() - stroke.width * 0.5, stroke);
+pub fn field_line(ui: &Ui, p: &Pal, r: Rect, id: Id, focused: bool, idle: Color32) {
+    let t = motion(ui.ctx(), id.with("focus-line"), focused, 0.16);
+    controls::baseline(ui, r, t, theme::mix(idle, p.accent, t));
 }
 
 pub fn fixed_edit(
@@ -1885,7 +1967,7 @@ pub fn fixed_edit(
 ) -> Response {
     ui.painter().rect_filled(r, theme::RADIUS, p.card);
     let resp = ui.put(inner, edit.frame(false));
-    field_line(ui, p, r, resp.has_focus(), p.field);
+    field_line(ui, p, r, resp.id, resp.has_focus(), p.field);
     resp
 }
 
@@ -1971,7 +2053,7 @@ pub fn show_dropdown(
     }
     let open = ui.memory(|m| m.is_popup_open(id));
     ui.painter().rect_filled(r, theme::RADIUS, p.card);
-    field_line(ui, p, r, open || resp.has_focus(), p.field);
+    field_line(ui, p, r, resp.id, open || resp.has_focus(), p.field);
     value_text(
         ui,
         p,
@@ -2309,6 +2391,16 @@ fn input_hover_preserves_fill_and_line() {
                 frame(vec![egui::Event::PointerMoved(r.center())], true),
                 (r, true, fill, line)
             );
+            for _ in 0..5 {
+                frame(vec![], false);
+            }
+            let mid = frame(vec![], false).3.unwrap();
+            if !noanim() {
+                assert!(mid.width > 1. && mid.width < 2.);
+            }
+            for _ in 0..12 {
+                frame(vec![], false);
+            }
             assert_eq!(frame(vec![], false).3, Some(Stroke::new(2., p.accent)));
         }
     }

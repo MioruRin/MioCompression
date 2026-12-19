@@ -317,6 +317,7 @@ fn cli_extract(src: &Path, out: Option<&str>, pw: Option<&str>, skip: bool) -> b
         algo: Algo::Zstd,
         level: 0,
         block_mb: 4,
+        sfx_icon: String::new(),
         sfx_title: String::new(),
         sfx_desktop: false,
         codec: 0,

@@ -275,7 +275,11 @@ pub(super) fn panel(app: &mut super::App, ui: &mut Ui, p: &Pal) {
                     t.expanded = false;
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(T::new(hint).size(12.).color(p.text3)).wrap());
+                    if t.mode >= 3 {
+                        widgets::warning(ui, p, hint);
+                    } else {
+                        widgets::description(ui, p, hint);
+                    }
                 });
             });
         });
@@ -345,15 +349,7 @@ pub(super) fn panel(app: &mut super::App, ui: &mut Ui, p: &Pal) {
                     (false, false) => "重新选择",
                 };
                 let (r, resp) = ui.allocate_exact_size(vec2(90., theme::CONTROL_H), Sense::click());
-                let hot = resp.hovered() || resp.has_focus();
-                let fg = if hot { p.accent_hover } else { p.accent };
-                if hot {
-                    ui.painter().rect_filled(r, 0., p.hover);
-                    if resp.has_focus() {
-                        ui.painter()
-                            .hline(r.x_range(), r.bottom() - 1., egui::Stroke::new(1., fg));
-                    }
-                }
+                let fg = theme::mix(p.accent, p.accent_hover, widgets::action_motion(&resp));
                 widgets::icon(
                     ui.painter(),
                     r.left_center() + vec2(9., 0.),
@@ -363,12 +359,13 @@ pub(super) fn panel(app: &mut super::App, ui: &mut Ui, p: &Pal) {
                     1.5,
                     p.bg,
                 );
-                ui.painter().text(
+                widgets::action_label(
+                    ui,
+                    p,
+                    &resp,
                     r.left_center() + vec2(24., 0.),
-                    Align2::LEFT_CENTER,
                     label,
                     theme::semibold(13.),
-                    fg,
                 );
                 pick = resp
                     .on_hover_cursor(egui::CursorIcon::PointingHand)

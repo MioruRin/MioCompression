@@ -46,8 +46,14 @@ pub(super) fn create(
         )?;
     }
     let out = TempFile::beside(dst);
-    let mut file = File::create(out.path())?;
-    file.write_all(include_bytes!("../../sfx/target/release/mio-sfx.exe"))?;
+    std::fs::write(
+        out.path(),
+        include_bytes!("../../sfx/target/release/mio-sfx.exe"),
+    )?;
+    let icon = super::sfx_icon::load(&opts.sfx_icon)?;
+    super::sfx_icon::embed(out.path(), &icon)?;
+    let mut file = File::options().append(true).open(out.path())?;
+    file.write_all(icon.thumbnail_exact(64, 64).to_rgba8().as_raw())?;
     let mut input = File::open(archive.path())?;
     let len = input.metadata()?.len();
     prog.set_phase("生成自解压程序…");
@@ -76,7 +82,7 @@ pub(super) fn create(
     ensure!(text.len() <= title.len(), "窗口标题过长");
     title[..text.len()].copy_from_slice(text);
     file.write_all(&title)?;
-    file.write_all(b"MIOSFX01")?;
+    file.write_all(b"MIOSFX02")?;
     file.flush()?;
     drop(file);
     super::error::check(prog)?;
@@ -106,6 +112,11 @@ fn standalone_roundtrip() -> Result<()> {
                 level,
                 codec,
                 block_mb: 4,
+                sfx_icon: if encrypted {
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/res/miocompression.ico").into()
+                } else {
+                    String::new()
+                },
                 sfx_title: "测试".into(),
                 sfx_desktop: true,
                 volume_mb: 0,
@@ -121,7 +132,16 @@ fn standalone_roundtrip() -> Result<()> {
                 entries: None,
             };
             create(&opts, &pool, &dst, level, &Progress::new())?;
+            if codec == 2 && level > 0 {
+                if let Some(dir) = std::env::var_os("MIO_SFX_TEST_OUT") {
+                    std::fs::copy(
+                        &dst,
+                        std::path::PathBuf::from(dir).join(format!("example-{encrypted}.exe")),
+                    )?;
+                }
+            }
             let pkg = unpack::Package::open(&dst)?;
+            assert_eq!(pkg.icon.len(), 16384);
             assert_eq!(pkg.title, "测试");
             assert!(pkg.desktop);
             assert_eq!(pkg.encrypted, encrypted);
@@ -138,12 +158,19 @@ fn standalone_roundtrip() -> Result<()> {
             if encrypted {
                 let (_tmp, w) = work()?;
                 assert!(w
-                    .unpack(unpack::Package::open(&dst)?, "bad", &dest)
+                    .unpack(unpack::Package::open(&dst)?, "bad", &dest, |_, _| {
+                        unpack::Choice::Cancel
+                    })
                     .is_err());
                 assert!(!dest.exists());
             }
             let (_tmp, w) = work()?;
-            w.unpack(pkg, opts.password.as_deref().unwrap_or(""), &dest)?;
+            w.unpack(
+                pkg,
+                opts.password.as_deref().unwrap_or(""),
+                &dest,
+                |_, _| unpack::Choice::Cancel,
+            )?;
             assert_eq!(fs::read_to_string(dest.join("样本.txt"))?, data);
             let mut bytes = fs::read(&dst)?;
             assert_eq!(&bytes[..2], b"MZ");
@@ -152,7 +179,12 @@ fn standalone_roundtrip() -> Result<()> {
             fs::write(&dst, bytes)?;
             let (_tmp, w) = work()?;
             assert!(w
-                .unpack(unpack::Package::open(&dst)?, "", &root.join("broken"))
+                .unpack(
+                    unpack::Package::open(&dst)?,
+                    "",
+                    &root.join("broken"),
+                    |_, _| unpack::Choice::Cancel
+                )
                 .is_err());
         }
     }

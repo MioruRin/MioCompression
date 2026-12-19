@@ -183,6 +183,7 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
                 level: 5,
                 threads: 4,
                 block_mb: 4,
+                sfx_icon: String::new(),
                 sfx_title: String::new(),
                 sfx_desktop: false,
                 codec: 0,

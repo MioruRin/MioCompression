@@ -38,7 +38,8 @@ pub struct Prefs {
     pub level: i32,
     /// .csa 分块大小（MB）
     pub block_mb: u32,
-    /// 7z / ZIP 分卷大小（MB）；0 = 不分卷
+    /// 自解压图标文件，空值使用程序图标
+    pub sfx_icon: String,
     pub sfx_title: String,
     pub sfx_desktop: bool,
     pub codec: u32,
@@ -95,6 +96,7 @@ impl Default for Prefs {
             algo: "zstd".into(),
             level: 5,
             block_mb: 4,
+            sfx_icon: String::new(),
             sfx_title: String::new(),
             sfx_desktop: false,
             codec: 0,
@@ -201,6 +203,7 @@ impl Prefs {
                 // 数字解析失败就保持默认，不让一行坏数据毁掉全部偏好
                 "level" => me.level = v.parse().unwrap_or(-1),
                 "block_mb" => me.block_mb = v.parse().unwrap_or(4),
+                "sfx_icon" => me.sfx_icon = v.to_owned(),
                 "sfx_title" => {
                     me.sfx_title = v.chars().filter(|c| !c.is_control()).take(60).collect()
                 }
@@ -291,6 +294,7 @@ impl Prefs {
             algo,
             level,
             block_mb,
+            sfx_icon,
             sfx_title,
             sfx_desktop,
             codec,
@@ -351,7 +355,7 @@ impl Prefs {
              algo={}\n\
              level={}\n\
              block_mb={}\n\
-             sfx_title={}\nsfx_desktop={}\ncodec={}\nvol_mb={}\n\
+             sfx_icon={}\nsfx_title={}\nsfx_desktop={}\ncodec={}\nvol_mb={}\n\
              head_encrypt={}\n\
              solid={}\n\
              dict_mb={}\n\
@@ -377,6 +381,7 @@ impl Prefs {
             self.algo,
             self.level,
             self.block_mb,
+            self.sfx_icon,
             self.sfx_title,
             self.sfx_desktop as u8,
             self.codec,

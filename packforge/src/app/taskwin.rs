@@ -1203,7 +1203,11 @@ fn spinner(painter: &egui::Painter, center: Pos2, t: f32, color: Color32) {
 
 fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
     let setup = app.taskwin.setup;
-    let height = if setup { 80. } else { FOOT_H };
+    let height = if setup {
+        widgets::controls::FOOTER
+    } else {
+        FOOT_H
+    };
     egui::TopBottomPanel::bottom("task-foot")
         .show_separator_line(false)
         .exact_height(height)
@@ -1263,7 +1267,7 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                         if setup {
                             // 准备页：主键「开始」贴右，「取消」在它左边（取消 = 不做了，关窗退出）
                             let en = !app.busy() && app.start_blocker().is_none();
-                            let b = widgets::button(ui, p, "开始", Some(Ic::Play), true, en, 44.0);
+                            let b = widgets::quick_start(ui, p, en);
                             btn_left = btn_left.min(b.rect.left());
                             if b.clicked() && en {
                                 app.start(ui.ctx());
@@ -1271,7 +1275,7 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                             if let Some(why) = app.start_blocker() {
                                 b.on_hover_text(why);
                             }
-                            let b = widgets::button(ui, p, "取消", None, false, true, 44.0);
+                            let b = widgets::quiet_sized(ui, p, "取消", false, 34.);
                             btn_left = btn_left.min(b.rect.left());
                             if b.clicked() {
                                 close_window(app);

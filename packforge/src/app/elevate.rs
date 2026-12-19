@@ -62,6 +62,7 @@ impl App {
             algo: o.algo,
             level: o.level,
             block_mb: o.block_mb,
+            sfx_icon: o.sfx_icon.clone(),
             sfx_title: o.sfx_title.clone(),
             sfx_desktop: o.sfx_desktop,
             codec: o.codec,

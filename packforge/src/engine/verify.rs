@@ -136,6 +136,7 @@ mod tests {
             algo: Algo::Deflate,
             level: 6,
             block_mb: 8,
+            sfx_icon: String::new(),
             sfx_title: String::new(),
             sfx_desktop: false,
             codec: 0,

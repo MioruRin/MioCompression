@@ -348,16 +348,17 @@ pub fn palette(dark: bool, preset: Preset) -> Pal {
         return p;
     }
     let color = |day, night| rgb(if dark { night } else { day });
-    p.bg = color(0xFAF9F6, 0x1B1C1D);
-    p.surface = color(0xF2F1ED, 0x222425);
-    p.sidebar = p.surface;
-    p.card = color(0xFFFEFB, 0x2B2D2E);
-    p.card_alt = color(0xE1E3DF, 0x373A3B);
-    p.border = color(0xA9ADA8, 0x656A69);
-    p.sel = color(0xECECE8, 0x2B2E2F);
-    p.hover_strong = color(0xD6D8D4, 0x383B3B);
-    p.text = color(0x272C2A, 0xEDEFEA);
     let pink = preset == Preset::Pink;
+    let tint = |rose, mint, night| color(if pink { rose } else { mint }, night);
+    p.bg = tint(0xFFF8FA, 0xF5FCF9, 0x1B1C1D);
+    p.surface = tint(0xF8EDF1, 0xE8F5EF, 0x222425);
+    p.sidebar = p.surface;
+    p.card = tint(0xFFFCFD, 0xFBFFFD, 0x2B2D2E);
+    p.card_alt = tint(0xEADBE1, 0xD7E8E1, 0x373A3B);
+    p.border = tint(0xB09FA7, 0x95ADA4, 0x656A69);
+    p.sel = tint(0xF8E2EB, 0xD7EFE6, 0x2B2E2F);
+    p.hover_strong = tint(0xDECED6, 0xC9DBD4, 0x383B3B);
+    p.text = tint(0x31282D, 0x272C2A, 0xEDEFEA);
     p.mark = if pink {
         color(0xA75772, 0xEFA9C0)
     } else {

@@ -138,7 +138,10 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
                 changes.join("、"),
                 widgets::human_bytes(lower.estimate())
             );
-            if ui.link("降低占用").on_hover_text(hint).clicked() {
+            if widgets::inline_link(ui, p, "降低占用")
+                .on_hover_text(hint)
+                .clicked()
+            {
                 o.threads = lower.threads;
                 o.dict_mb = lower.dict;
                 o.block_mb = lower.block;

@@ -103,7 +103,7 @@ fn overwrite_requires_explicit_opt_in() {
 }
 
 fn caption(ui: &mut Ui, p: &Pal, s: impl Into<String>) {
-    ui.label(T::new(s.into()).size(12.5).color(p.text2));
+    widgets::description(ui, p, s);
 }
 /// 表单字段标签：比正文小一档、降为次要色，让右边的当前值成为视觉主体。
 fn field_label(ui: &mut Ui, p: &Pal, s: &str) {
@@ -264,7 +264,7 @@ fn general(app: &mut App, ui: &mut Ui, p: &Pal) {
         );
         ui.separator();
         widgets::switch_row(ui, p, &mut app.pw.save_pw, "默认记住解压密码");
-        caption(ui, p, "密码库仅做混淆，共用电脑请勿保存敏感密码。");
+        widgets::warning(ui, p, "密码库仅做混淆，共用电脑请勿保存敏感密码。");
     });
     ui.add_space(20.);
     ui.label(T::new("快捷键").font(theme::semibold(16.)));
@@ -321,7 +321,7 @@ pub(super) fn workspace(
             .frame(
                 Frame::new()
                     .fill(p.bg)
-                    .inner_margin(egui::Margin::symmetric(30, 22)),
+                    .inner_margin(egui::Margin::symmetric(30, widgets::PAGE_TOP)),
             )
             .show(ctx, |ui| {
                 let ui = &mut transition.content(ui);

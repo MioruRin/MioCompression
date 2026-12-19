@@ -12,12 +12,14 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
         "仅在勾选记住密码后保存。密码库仅做混淆，共用电脑请勿保存敏感密码。",
     );
 
-    let bw = sk.btn_w("添加密码", true, Btn::Primary);
-    let br = sk.rect(DW - bw, 0.0, bw, 38.0);
-    if sk
-        .button(br, "添加密码", Some(Ic::Plus), Btn::Primary)
-        .clicked()
-    {
+    let bw = sk.measure("添加密码", &theme::semibold(14.)) + 23.;
+    let br = sk.rect(DW - bw, -4., bw, 34.);
+    let hit = sk
+        .ui
+        .interact(br, egui::Id::new("vault-add"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    widgets::add_action(sk.ui, &p, &hit, "添加密码");
+    if hit.clicked() {
         app.pw.pw_edit = Some(super::PwEdit {
             original: None,
             pw: String::new(),
@@ -185,6 +187,12 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
         let resp = sk
             .ui
             .interact(r, egui::Id::new("vault-wipe"), Sense::click());
+        widgets::underline(
+            &sk.painter(),
+            r.shrink2(egui::vec2(4., 3.)),
+            p.err,
+            widgets::action_motion(&resp),
+        );
         if resp.hovered() {
             sk.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }

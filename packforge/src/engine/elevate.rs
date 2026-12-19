@@ -40,6 +40,7 @@ pub struct JobSpec {
     pub level: i32,
     pub block_mb: u32,
     /// 7z / ZIP 分卷大小（MB），0 = 不分卷
+    pub sfx_icon: String,
     pub sfx_title: String,
     pub sfx_desktop: bool,
     pub codec: u32,
@@ -70,6 +71,7 @@ impl Default for JobSpec {
             algo: super::algo::Algo::Zstd,
             level: 0,
             block_mb: 4,
+            sfx_icon: String::new(),
             sfx_title: String::new(),
             sfx_desktop: false,
             codec: 0,
@@ -114,6 +116,7 @@ impl JobSpec {
         line("algo", &self.algo.id().to_string());
         line("lvl", &self.level.to_string());
         line("blk", &self.block_mb.to_string());
+        line("sfx_icon", &self.sfx_icon);
         line("sfx_title", &self.sfx_title);
         line("sfx_desktop", if self.sfx_desktop { "1" } else { "0" });
         line("codec", &self.codec.to_string());
@@ -184,6 +187,7 @@ impl JobSpec {
                         spec.block_mb = n;
                     }
                 }
+                Some(("sfx_icon", v)) => spec.sfx_icon = v.to_owned(),
                 Some(("sfx_title", v)) => spec.sfx_title = v.to_owned(),
                 Some(("sfx_desktop", v)) => spec.sfx_desktop = v == "1",
                 Some(("codec", v)) => spec.codec = v.parse().unwrap_or(0),
@@ -626,6 +630,7 @@ fn opts_of(spec: &JobSpec) -> super::JobOptions {
         algo: spec.algo,
         level: spec.level,
         block_mb: spec.block_mb,
+        sfx_icon: spec.sfx_icon.clone(),
         sfx_title: spec.sfx_title.clone(),
         sfx_desktop: spec.sfx_desktop,
         codec: spec.codec,
@@ -665,6 +670,7 @@ mod spec_tests {
             algo: Algo::Brotli,
             level: 7,
             block_mb: 8,
+            sfx_icon: String::new(),
             sfx_title: String::new(),
             sfx_desktop: false,
             codec: 0,

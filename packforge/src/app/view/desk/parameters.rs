@@ -143,14 +143,15 @@ fn formats(app: &mut App, ui: &mut Ui, p: &Pal) {
     }
     let f = app.opt.format;
     if f == Format::Sfx {
-        caption(ui, p, "Windows x64 独立程序。双击后选择位置，确认后解压。");
+        widgets::description(ui, p, "仅支持 Windows x64")
+            .on_hover_text("双击后选择位置，确认后解压。");
     }
     if f == Format::Csa {
-        caption(ui, p, "适合本地备份。接收方需使用支持 CSA 的工具。");
+        caption(ui, p, "需使用支持 CSA 的工具解压。");
     }
     if f == Format::Raw
         && (app.list().len() > 1 || app.list().first().is_some_and(|v| v.is_dir()))
-        && ui.link("多项或文件夹建议使用 ZIP，点击切换").clicked()
+        && widgets::inline_link(ui, p, "多项或文件夹建议使用 ZIP，点击切换").clicked()
     {
         switch_format(app, Format::Zip);
     }
@@ -165,10 +166,12 @@ fn formats(app: &mut App, ui: &mut Ui, p: &Pal) {
         })
         && !(f == Format::Tar && app.opt.algo == Algo::Store)
     {
-        caption(ui, p, "这些文件通常已压缩，建议快速打包。");
-        if ui.link("使用快速模式").clicked() {
-            preset(app, 0);
-        }
+        ui.horizontal_wrapped(|ui| {
+            widgets::description(ui, p, "文件通常已压缩，建议用");
+            if widgets::inline_link(ui, p, "快速模式").clicked() {
+                preset(app, 0);
+            }
+        });
     }
     let fixed = matches!(f, Format::Sfx | Format::Zip | Format::SevenZ);
     let active = (0..3).find(|&i| {
@@ -568,6 +571,37 @@ fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
     }
     super::super::memory::show(app, ui, p);
     if f == Format::Sfx {
+        field_label(ui, p, "程序图标");
+        ui.horizontal(|ui| {
+            let custom = !app.opt.sfx_icon.is_empty();
+            let name = std::path::Path::new(&app.opt.sfx_icon)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("MioCompression");
+            ui.add_sized(
+                [
+                    (ui.available_width() - if custom { 148. } else { 76. }).max(32.),
+                    28.,
+                ],
+                egui::Label::new(name).truncate(),
+            )
+            .on_hover_text(&app.opt.sfx_icon);
+            if widgets::inline_link(ui, p, "选择图标").clicked() {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("图标和图片", &["ico", "png", "jpg", "jpeg"])
+                    .pick_file()
+                {
+                    let value = path.to_string_lossy().into_owned();
+                    match crate::engine::sfx_icon::load(&value) {
+                        Ok(_) => app.opt.sfx_icon = value,
+                        Err(e) => app.toast(e.to_string(), true),
+                    }
+                }
+            }
+            if custom && widgets::inline_link(ui, p, "恢复默认").clicked() {
+                app.opt.sfx_icon.clear();
+            }
+        });
         field_label(ui, p, "解压窗口标题");
         widgets::line_edit(
             ui,
@@ -650,7 +684,7 @@ pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
             ui,
             p,
             if app.desk.extraction.smart() {
-                "只有一个顶层文件或目录时直接解压，多项时创建同名文件夹。"
+                "单项直接解压，多项新建同名文件夹。"
             } else if app.desk.extraction.creates_folder() {
                 "每个压缩包单独放入同名文件夹，重名时追加编号。"
             } else {
@@ -817,7 +851,7 @@ pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
                     .margin(theme::FIELD_PAD)
                     .desired_width(f32::INFINITY),
             );
-            caption(ui, p, "密码仅做混淆，勿在共用电脑上保存。");
+            widgets::warning(ui, p, "密码仅做混淆，勿在共用电脑上保存。");
         }
     }
     group_gap(ui);

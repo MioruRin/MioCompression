@@ -37,3 +37,5 @@ pub use job::{start, start_with, Event, Format, Job, JobOptions, Mode, Outcome, 
 pub use progress::{Progress, Row, RowState};
 
 mod sfx;
+
+pub(crate) mod sfx_icon;
