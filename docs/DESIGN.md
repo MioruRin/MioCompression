@@ -30,7 +30,7 @@
 | 文字层级 | 页面标题 21 semibold、分组 16 semibold、正文 14、表单标签 `field_label` 13 text2、辅助说明 12.5 text3、表格/行内说明 12.5。同一卡片内不混用两套标签字号 |
 | 文件表 | 与归档管理列表（`previewwin::table`）同一款式：表头 32 高、`mix(surface, bg, 0.3)` 底，列名 11.5 text3（名称 / 类型 / 大小）；行高 `FILE_ROW_H = 39`，图标 15 text3 → 名称 13 text → 类型 11.5 text2（列宽 54）→ 大小等宽 11.5 text2 右对齐（列宽 76）→ 行尾动作区（主窗口 102）。悬停 `alpha(text, 14)` 浅底，行间发丝线 `mix(bg, divider, 0.56)` 内缩 16 |
 | 选中态 | 侧栏保留左侧强调竖条。横向导航用短底线。压缩偏好、转换格式与主题使用紧凑分段，选中块内缩 3 点，淡色底和左侧强调竖线。菜单选中项保留底色，无右侧提示且宽度至少 100 点时显示勾选标记。悬停不改变命中区。 |
-| 下拉选择 | 普通选项使用 widgets::choice，可搜索选项共用 widgets::dropdown，右侧下箭头，菜单行高 36，当前项按上条"选中态"绘制；触发标签可用 `widgets::menu_trigger`。命令菜单与取值选择分开，命令菜单项之间用 `widgets::menu_separator` 分组 |
+| 下拉选择 | 普通选项使用 widgets::choice，预设与可搜索选项共用 widgets::show_dropdown，右侧下箭头，菜单行高 36，当前项按上条"选中态"绘制；触发器统一复用下拉框底色、底线及箭头。命令菜单与取值选择分开，命令菜单项之间用 `widgets::menu_separator` 分组 |
 | 复选框 | widgets::check / check_cell，15 × 15 小方框，主题色填底和对勾，整行点击高度 26。标签 13 text2，键盘焦点可见，禁用时不响应 |
 | 开关 | paint_switch，28 × 14 轨道、10 × 10 方形滑块，标签左对齐、开关右对齐。整行开关 `widgets::switch_row` 的标签统一 13 text2，与表单标签同级 |
 | 颜色与反馈 | 选中、悬停、按下、焦点和禁用需可区分。成功、警告、失败同时显示语义文字 |
@@ -56,7 +56,7 @@
 | 图标开关 / 分段格 | `widgets::icon_button(sk, rect, ic, on, tip)`、`widgets::seg_cell(sk, rect, ic, on, tip)` | 归档管理栏头与视图切换专用，纯图标必须给悬停说明 |
 | 复选框 | `widgets::check`、`widgets::check_cell` | 15×15，主题色填底打勾，整行可点 |
 | 输入与选择 | `widgets::integer_field`、`widgets::choice`、`widgets::dropdown`、`widgets::segmented(ui, p, key, options, selected)` | 数值框保留草稿与越界底线；下拉菜单行高 36；`segmented` 为等宽分段选择（高 34，所有选项平分可用宽度，当前项左侧加竖线），用于格式切换（工具面板、外观主题） |
-| 菜单辅助 | `widgets::menu_item`、`widgets::menu_separator`、`widgets::menu_trigger(ui, p, label, enabled)`、`widgets::popup_menu` | 菜单项选中/悬停由 `paint_menu_row` 统一绘制；分隔线内缩 10、上下留 5；`menu_trigger` 为带下箭头的轻量触发标签（高 26），配合 `popup_above_or_below_widget` 自动上下翻转 |
+| 菜单辅助 | `widgets::menu_item`、`widgets::menu_separator`、`widgets::show_dropdown`、`widgets::popup_menu` | 菜单项选中/悬停由 `paint_menu_row` 统一绘制；分隔线内缩 10、上下留 5；预设与输出格式触发器等高，宽度最多 204 点，配合 `popup_above_or_below_widget` 自动上下翻转 |
 | 列表与菜单 | `widgets::file_action`、`widgets::file_head`、`widgets::file_row_bg`、`widgets::file_cols`、`widgets::file_cells`、`widgets::menu_item`、`widgets::popup_menu` | 文件表统一入口：`file_head` 画表头，`file_cols(right, actions_w)` 给出类型/大小列的 x 坐标（表头与行共用，列线才能对齐），`file_row_bg` 画悬停底与发丝线并返回悬停进度，`file_cells` 画图标与三列文字。主窗口文件清单、包内目录、快捷任务、失败重试、工具输入和归档搜索共用表格样式。目录大小未知显示“—”，宽屏归档列表和搜索结果增加修改时间；`file_action` 为行尾 30×30 图标动作 |
 | 弹窗 | `widgets::dialog`、`widgets::dialog_option`、`widgets::dialog_frame` | 卡片圆角 `theme::RADIUS`，危险确认文案写明范围 |
 
@@ -94,7 +94,7 @@
 
 组件从主题调色板取色。成功绿、警告与取消琥珀色、失败与危险操作红色、关闭按钮悬停红色独立于主色。运行中进度使用主题色，结束后按结果着色。
 
-外观页并排展示暖灰、樱粉和薄荷，默认收起自定义区。预设采用近白或炭黑背景。主按钮、开关、选中标记与输入框底线承担主题色。下拉触发器与输入框共用底色和细底线，展开或聚焦时加深加粗。压缩偏好、转换格式和明暗模式统一用浅底、选中项淡色内衬和左侧竖线。短下划线留给导航。
+外观页并排展示暖灰、樱粉和薄荷，默认收起自定义区。预设采用近白或炭黑背景。主按钮、开关、选中标记与输入框底线承担主题色。下拉触发器与输入框共用底色和细底线，展开或聚焦时加深加粗。压缩偏好、转换格式和明暗模式统一用浅底、选中项淡色内衬和左侧竖线。选中块与左侧竖线在 160 毫秒内一起滑动，点击和文字位置保持固定；无选中档位时隐藏，关闭动画时直接就位。短下划线留给导航。
 
 自定义可按明暗模式分别指定页面背景、侧栏背景、主按钮、开关与标记。区分正文用色和大面积按钮用色。深浅反差明显的侧栏应独立匹配文字。窄窗口将实时预览移到字段下方。切换预设关闭自定义，但保留已有覆盖值。单页恢复后重新跟随全局。
 

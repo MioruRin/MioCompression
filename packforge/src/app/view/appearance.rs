@@ -86,6 +86,7 @@ pub(super) fn appearance(app: &mut App, sk: &mut Sk) -> f32 {
     );
     sk.fill(group, 0., p.card);
     let unit = (width - 28.) / 3.;
+    widgets::segment_indicator(sk.ui, &p, "appearance", group, unit, 3, mode);
     for (i, (icon, label)) in [
         (Ic::Sun, "浅色"),
         (Ic::Moon, "深色"),

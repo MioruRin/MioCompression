@@ -542,43 +542,26 @@ fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
 }
 
 fn preset_trigger(app: &mut App, ui: &mut Ui, p: &Pal) {
-    let id = ui.make_persistent_id("preset-menu");
-    #[cfg(feature = "shot")]
-    if std::env::var("MIO_OPEN").is_ok_and(|v| v.split(',').any(|x| x.trim() == "preset")) {
-        ui.memory_mut(|m| m.open_popup(id));
-    }
-    let trigger = widgets::menu_trigger(
-        ui,
-        p,
-        "预设",
-        !app.busy(),
-        ui.memory(|m| m.is_popup_open(id)),
-    );
-    if trigger.clicked() && !app.busy() {
-        ui.memory_mut(|m| m.toggle_popup(id));
-    }
-    let side = if ui.ctx().screen_rect().bottom() - trigger.rect.bottom() < 150. {
-        egui::AboveOrBelow::Above
-    } else {
-        egui::AboveOrBelow::Below
-    };
-    let mut anchor = trigger.clone();
-    anchor.rect.min.x = anchor.rect.right() - 186.;
-    anchor.rect = anchor.rect.expand2(vec2(0., 4.));
-    egui::popup::popup_above_or_below_widget(
-        ui,
-        id,
-        &anchor,
-        side,
-        egui::PopupCloseBehavior::CloseOnClick,
-        |ui| preset_menu(app, ui, p, app.opt.format),
-    );
+    let width = ui.available_width().min(204.);
+    let format = app.opt.format;
+    ui.add_enabled_ui(!app.busy(), |ui| {
+        widgets::show_dropdown(
+            ui,
+            p,
+            "preset",
+            width,
+            "预设",
+            widgets::MENU_ROW * 3. + 11.,
+            |ui| {
+                preset_menu(app, ui, p, format);
+            },
+        )
+    });
 }
 
 fn preset_menu(app: &mut App, ui: &mut Ui, p: &Pal, f: Format) {
-    ui.set_width(176.);
-    ui.spacing_mut().item_spacing.y = 0.;
     if widgets::menu_item(ui, p, "恢复推荐值", Some(Ic::Bolt), false).clicked() {
+        ui.memory_mut(|m| m.close_popup());
         preset(app, 1);
         app.opt.block_mb = 4;
         app.opt.verify = true;
@@ -601,6 +584,7 @@ fn preset_menu(app: &mut App, ui: &mut Ui, p: &Pal, f: Format) {
         .inner
         .on_hover_text("保存当前格式的参数，不包含密码和路径");
     if save.clicked() && can_save {
+        ui.memory_mut(|m| m.close_popup());
         app.ui
             .prefs
             .profiles
@@ -608,10 +592,11 @@ fn preset_menu(app: &mut App, ui: &mut Ui, p: &Pal, f: Format) {
         app.toast(format!("已保存 {} 预设", f.label()), false);
     }
     if let Some(data) = saved {
-        if widgets::menu_item(ui, p, "套用预设", Some(Ic::Play), false).clicked()
-            && !apply_parameters(app, &data)
-        {
-            app.toast("预设无效，请重新保存", true);
+        if widgets::menu_item(ui, p, "套用预设", Some(Ic::Play), false).clicked() {
+            ui.memory_mut(|m| m.close_popup());
+            if !apply_parameters(app, &data) {
+                app.toast("预设无效，请重新保存", true);
+            }
         }
     }
 }

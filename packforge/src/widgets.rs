@@ -694,27 +694,63 @@ pub fn field_label(ui: &mut Ui, p: &Pal, label: &str) {
     ui.label(egui::RichText::new(label).size(13.).color(p.text2));
 }
 
-/// 参数选择与明暗模式共用的选中、悬停和键盘焦点样式。
+/// 以格为单位滑动，滚动面板、改变窗口宽度时跟随当前布局。
+/// 自定义参数没有选中档位，重新选中时直接落在目标格。
+pub fn segment_indicator(
+    ui: &Ui,
+    p: &Pal,
+    key: &str,
+    group: Rect,
+    unit: f32,
+    count: usize,
+    selected: usize,
+) {
+    let id = ui.id().with(("segment-slide", key, count));
+    let valid = selected < count;
+    let was_valid = ui.data_mut(|data| {
+        let old = data.get_temp::<bool>(id).unwrap_or(false);
+        data.insert_temp(id, valid);
+        old
+    });
+    if !valid || unit <= 6. {
+        return;
+    }
+    let target = selected as f32;
+    let pos = if was_valid {
+        anim_f32(ui.ctx(), id, target, 0.16)
+    } else {
+        anim_f32(ui.ctx(), id, target, 0.);
+        target
+    };
+    let last = (count - 1) as f32;
+    let extra = (group.width() - unit * count as f32).max(0.);
+    let width = unit + extra * (pos - last + 1.).clamp(0., 1.);
+    let tile = Rect::from_min_size(
+        group.min + Vec2::new(pos * unit, 0.),
+        Vec2::new(width, group.height()),
+    )
+    .shrink(3.);
+    let painter = ui.painter().with_clip_rect(group);
+    painter.rect_filled(
+        tile,
+        0,
+        theme::mix(p.card, p.mark, if p.dark { 0.15 } else { 0.10 }),
+    );
+    painter.rect_filled(
+        Rect::from_min_size(
+            tile.min + egui::vec2(0., 5.),
+            egui::vec2(2.5, tile.height() - 10.),
+        ),
+        0,
+        p.mark,
+    );
+}
+
 pub fn segment_surface(ui: &Ui, p: &Pal, resp: &Response, on: bool, h: f32) {
-    let cell = resp.rect;
-    let tile = cell.shrink(3.);
-    if on {
-        ui.painter().rect_filled(
-            tile,
-            0,
-            theme::mix(p.card, p.mark, if p.dark { 0.15 } else { 0.10 }),
-        );
-        ui.painter().rect_filled(
-            Rect::from_min_size(
-                tile.min + egui::vec2(0., 5.),
-                egui::vec2(2.5, tile.height() - 10.),
-            ),
-            0,
-            p.mark,
-        );
-    } else if h > 0. {
+    let tile = resp.rect.shrink(3.);
+    if !on && h > 0. {
         ui.painter()
-            .rect_filled(tile, 0, theme::mix(p.card, p.text, 0.055 * h));
+            .rect_filled(tile, 0, theme::alpha(p.text, (14. * h) as u8));
     }
     if resp.has_focus() {
         ui.painter()
@@ -741,6 +777,9 @@ pub fn segmented_ex(
         ui.painter().rect_filled(inner, theme::RADIUS, p.card);
     }
     let cell_w = inner.width() / options.len() as f32;
+    if preference {
+        segment_indicator(ui, p, key, inner, cell_w, options.len(), selected);
+    }
     let mut out = None;
     for (i, label) in options.iter().enumerate() {
         let cell = Rect::from_min_size(
@@ -1390,49 +1429,6 @@ pub fn menu_separator(ui: &mut Ui, p: &Pal) {
         CornerRadius::ZERO,
         p.divider,
     );
-}
-
-/// 菜单触发钮：次要文字 + 小下箭头，悬停浮浅底。用于「预设」这类带弹层的行内动作。
-pub fn menu_trigger(ui: &mut Ui, p: &Pal, label: &str, enabled: bool, open: bool) -> Response {
-    let font = theme::ui(13.);
-    let tw = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font.clone(), p.text)
-        .size()
-        .x;
-    let (r, resp) = ui.allocate_exact_size(
-        Vec2::new(tw + 44., 28.),
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    let h = motion(
-        ui.ctx(),
-        resp.id.with("h"),
-        enabled && (resp.hovered() || resp.has_focus() || open),
-        0.12,
-    );
-    let fg = if !enabled {
-        theme::alpha(p.text3, 140)
-    } else {
-        theme::mix(p.text2, p.text, h)
-    };
-    ui.painter().rect_filled(r, theme::RADIUS, fade(p.hover, h));
-    ui.painter().text(
-        r.left_center() + Vec2::new(10., 0.),
-        Align2::LEFT_CENTER,
-        label,
-        font,
-        fg,
-    );
-    menu_arrow(ui, r, fg, open);
-    if enabled {
-        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        resp
-    }
 }
 
 /// 通用右键菜单：在屏幕坐标 `at` 处弹出一列选项。
@@ -2219,5 +2215,51 @@ fn input_hover_preserves_fill_and_line() {
             );
             assert_eq!(frame(vec![], false).3, Some(Stroke::new(2., p.accent)));
         }
+    }
+}
+
+#[test]
+fn segment_moves_and_reverses_without_moving_labels() {
+    if noanim() {
+        return;
+    }
+    for (key, labels) in [
+        ("level", vec!["快速", "平衡", "极限"]),
+        ("tool-format", vec!["ZIP", "7z", "tar.zst", "CSA"]),
+    ] {
+        let ctx = Context::default();
+        theme::install_fonts(&ctx);
+        let p = theme::palette(false, theme::Preset::Mint);
+        let frame = |time, selected| {
+            let out = ctx.run(
+                egui::RawInput {
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        segmented_ex(ui, &p, key, &labels, selected, Some(68.));
+                    });
+                },
+            );
+            out.shapes.into_iter().find_map(|item| match item.shape {
+                egui::Shape::Rect(r) if r.fill == p.mark && r.rect.width() < 4. => {
+                    Some(r.rect.left())
+                }
+                _ => None,
+            })
+        };
+        let first = frame(0., 0).unwrap();
+        let last = labels.len() - 1;
+        let end = first + 68. * last as f32;
+        assert_eq!(frame(0.1, last), Some(first));
+        let mid = frame(0.17, last).unwrap();
+        assert!(mid > first && mid < end);
+        assert!((frame(0.17, 0).unwrap() - mid).abs() < 0.01);
+        assert!(frame(0.23, 0).unwrap() < mid);
+        assert_eq!(frame(0.40, 0), Some(first));
+        assert_eq!(frame(0.41, usize::MAX), None);
+        assert_eq!(frame(0.42, last), Some(end));
+        assert_eq!(frame(0.43, last), Some(end));
     }
 }
