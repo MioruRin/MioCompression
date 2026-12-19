@@ -14,9 +14,24 @@ fn zip_crc_failure_preserves_existing_file() {
     let mut data = zip.finish().unwrap().into_inner();
     let offset = data.windows(11).position(|w| w == b"replacement").unwrap();
     data[offset] ^= 1;
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(data)).unwrap();
+    let zipdir = tempfile::tempdir().unwrap();
+    let src = zipdir.path().join("broken.zip");
+    fs::write(&src, data).unwrap();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap();
     let conflicts = Conflicts::with_policy(ConflictAct::Overwrite);
-    assert!(unzip(&mut archive, dir.path(), None, &Progress::new(), &conflicts).is_err());
+    assert!(extract(
+        &pool,
+        &src,
+        dir.path(),
+        &Progress::new(),
+        None,
+        &conflicts,
+        &mut PathBuf::new()
+    )
+    .is_err());
     assert_eq!(fs::read(&dst).unwrap(), b"original");
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     fs::remove_file(dst).unwrap();
@@ -942,4 +957,133 @@ fn extracts_split_rar_from_any_volume() {
     let got = find(&out).expect("分卷 RAR 解压后没找到 blob.bin");
     assert_eq!(fs::read(got).unwrap(), data);
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn zip_store_plain_and_aes_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let src = root.join("source.bin");
+    let data = vec![0x65; (1 << 20) + 7];
+    fs::write(&src, &data).unwrap();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    for (level, pw) in [(0, None), (0, Some("test")), (5, None), (5, Some("test"))] {
+        let path = root.join("one.zip");
+        create_zip(
+            &pool,
+            std::slice::from_ref(&src),
+            &path,
+            level,
+            &Progress::new(),
+            pw,
+        )
+        .unwrap();
+        if pw.is_some() {
+            let dest = root.join("wrong-password");
+            fs::create_dir_all(&dest).unwrap();
+            fs::write(dest.join("source.bin"), b"original").unwrap();
+            for bad in [None, Some("incorrect")] {
+                assert!(extract(
+                    &pool,
+                    &path,
+                    &dest,
+                    &Progress::new(),
+                    bad,
+                    &Conflicts::with_policy(ConflictAct::Overwrite),
+                    &mut PathBuf::new()
+                )
+                .is_err());
+                assert_eq!(fs::read(dest.join("source.bin")).unwrap(), b"original");
+            }
+        }
+        let mut ar = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+        let mut e = ar
+            .by_index_decrypt(0, pw.unwrap_or_default().as_bytes())
+            .unwrap();
+        assert_eq!(e.encrypted(), pw.is_some());
+        assert_eq!(
+            e.compression(),
+            if level == 0 {
+                zip::CompressionMethod::Stored
+            } else {
+                zip::CompressionMethod::Deflated
+            }
+        );
+        let mut decoded = Vec::new();
+        e.read_to_end(&mut decoded).unwrap();
+        assert_eq!(decoded, data);
+        if level == 0 {
+            let split = root.join(if pw.is_some() { "aes.zip" } else { "plain.zip" });
+            split_zip_volumes(&path, &split, 512 * 1024, &Progress::new()).unwrap();
+            let out = root.join(if pw.is_some() { "aes-out" } else { "plain-out" });
+            extract(
+                &pool,
+                &split,
+                &out,
+                &Progress::new(),
+                pw,
+                &Conflicts::with_policy(ConflictAct::Overwrite),
+                &mut PathBuf::new(),
+            )
+            .unwrap();
+            assert_eq!(fs::read(out.join("source.bin")).unwrap(), data);
+        }
+    }
+}
+
+#[test]
+fn zip_mixed_native_extract() {
+    // Python zipfile 写入的 Deflate + LZMA，每项内容等于文件名。
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("mixed.zip");
+    fs::write(&path, include_bytes!("../../../tests/data/mixed-lzma.zip")).unwrap();
+    let mut ar = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+    assert_eq!(
+        zip_plan(
+            &mut ar,
+            &Progress::new(),
+            None,
+            Some(&["plain.txt".to_owned()].into_iter().collect())
+        )
+        .unwrap(),
+        Some(9)
+    );
+    assert_eq!(
+        zip_plan(&mut ar, &Progress::new(), None, None).unwrap(),
+        None
+    );
+    let conflicts = Conflicts::with_policy(ConflictAct::Overwrite);
+    let out = root.path().join("selected");
+    extract_entries(
+        &path,
+        &out,
+        &["other.txt".into()],
+        None,
+        &Progress::new(),
+        &conflicts,
+    )
+    .unwrap();
+    assert_eq!(fs::read(out.join("other.txt")).unwrap(), b"other.txt");
+    assert!(!out.join("plain.txt").exists());
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    let mut top = PathBuf::new();
+    extract(
+        &pool,
+        &path,
+        &root.path().join("all"),
+        &Progress::new(),
+        None,
+        &conflicts,
+        &mut top,
+    )
+    .unwrap();
+    for name in ["plain.txt", "other.txt"] {
+        assert_eq!(fs::read(top.join(name)).unwrap(), name.as_bytes());
+    }
 }

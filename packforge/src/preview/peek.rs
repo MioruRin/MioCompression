@@ -262,6 +262,14 @@ fn zip_bytes(path: &Path, index: usize, password: Option<&str>, cap: u64) -> Opt
     let f = std::fs::File::open(path).ok()?;
     let mut ar = zip::ZipArchive::new(f).ok()?;
     let pw = password.unwrap_or("");
+    let raw = ar.by_index_raw(index).ok()?;
+    if archive::zip_needs_native(raw.compression()) {
+        if raw.size() > IMG_CAP {
+            return None;
+        }
+        return native_bytes(path, raw.name(), password, cap);
+    }
+    drop(raw);
     let e = ar.by_index_decrypt(index, pw.as_bytes()).ok()?;
     let mut buf = Vec::new();
     e.take(cap).read_to_end(&mut buf).ok()?;
@@ -504,4 +512,12 @@ mod tests {
         }
         let _ = std::fs::remove_file(path);
     }
+}
+
+#[test]
+fn zip_mixed_native_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mixed.zip");
+    std::fs::write(&path, include_bytes!("../../tests/data/mixed-lzma.zip")).unwrap();
+    assert_eq!(zip_bytes(&path, 1, None, 5).unwrap(), b"other");
 }

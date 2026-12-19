@@ -830,12 +830,47 @@ fn unpack_tar(
     Ok(Outcome { files, bytes })
 }
 
+pub(crate) fn zip_needs_native(method: zip::CompressionMethod) -> bool {
+    use zip::CompressionMethod::*;
+    !matches!(method, Stored | Deflated | Bzip2)
+}
+
+// 复用解压前的大小统计。None 表示整次请求交给原生引擎，避免中途切换重复写出。
+fn zip_plan<R: Read + Seek>(
+    ar: &mut zip::ZipArchive<R>,
+    prog: &Progress,
+    password: Option<&str>,
+    want: Option<&std::collections::HashSet<String>>,
+) -> Result<Option<u64>> {
+    let mut total = 0u64;
+    let mut native = false;
+    for i in 0..ar.len() {
+        check(prog)?;
+        if want.is_some_and(|set| {
+            !set.contains(&ar.name_for_index(i).unwrap_or("").replace('\\', "/"))
+        }) {
+            continue;
+        }
+        let e = ar.by_index_raw(i)?;
+        if e.is_dir() {
+            continue;
+        }
+        if e.encrypted() && password.is_none_or(str::is_empty) {
+            return Err(anyhow::Error::new(Fail::NeedPassword));
+        }
+        native |= zip_needs_native(e.compression());
+        total = total.saturating_add(e.size());
+    }
+    Ok((!native).then_some(total))
+}
+
 /// 逐条目解 ZIP，支持传统 ZipCrypto 与 WinZip AES 两种加密。
 ///
 /// 不用 `ZipArchive::extract`，因为它遇到加密条目只会直接报错；
 /// 这里走 `by_index_decrypt` 自己流式落盘，顺带能做进度与取消。
 fn unzip<R: Read + Seek>(
     ar: &mut zip::ZipArchive<R>,
+    plain: u64,
     target: &Path,
     password: Option<&str>,
     prog: &Progress,
@@ -848,26 +883,7 @@ fn unzip<R: Read + Seek>(
     let mut files = 0usize;
     let mut bytes = 0u64;
 
-    // 中央目录里已有每个条目的原始大小：先扫一遍拿到真实总量，
-    // 比拿「压缩包自身字节数」当分母准得多。
-    // 同一趟顺带检查加密：有加密条目而没给密码，**一个字节都不写**就报错，
-    // 否则前一半文件解出来后才失败，重跑时全是同名冲突。
     let mut buffer = vec![0; 1 << 20];
-    let mut plain = 0u64;
-    let mut any_encrypted = false;
-    for i in 0..ar.len() {
-        if let Ok(e) = ar.by_index_raw(i) {
-            if e.encrypted() {
-                any_encrypted = true;
-            }
-            if !e.is_dir() {
-                plain = plain.saturating_add(e.size());
-            }
-        }
-    }
-    if any_encrypted && pw.is_none() {
-        return Err(anyhow::Error::new(Fail::NeedPassword));
-    }
     super::space::ensure(target, plain, "ZIP 解压目录")?;
     prog.set_total_floor(prog.done().saturating_add(plain));
 
@@ -1065,15 +1081,10 @@ pub fn extract_entries(
             let f = File::open(path)?;
             let mut ar = zip::ZipArchive::new(BufReader::with_capacity(1 << 20, f))
                 .context("ZIP 归档损坏")?;
-            // 先按中央目录算总量：进度条要有分母，而且不用边解边找
-            let mut total = 0u64;
-            for i in 0..ar.len() {
-                if let Ok(e) = ar.by_index_raw(i) {
-                    if !e.is_dir() && want.contains(&e.name().replace('\\', "/")) {
-                        total = total.saturating_add(e.size());
-                    }
-                }
-            }
+            let Some(total) = zip_plan(&mut ar, prog, pw, Some(&want))? else {
+                drop(ar);
+                return super::native::extract_selected(path, dest, names, pw, prog, conflicts);
+            };
             super::space::ensure(dest, total, "选中项解压目录")?;
             prog.set_total_floor(prog.done().saturating_add(total));
             let pw = pw.unwrap_or("").as_bytes();
@@ -1266,10 +1277,14 @@ pub fn extract(
             let f = File::open(path)?;
             let mut ar = zip::ZipArchive::new(BufReader::with_capacity(1 << 20, f))
                 .context("ZIP 归档损坏")?;
+            let Some(plain) = zip_plan(&mut ar, prog, password, None)? else {
+                drop(ar);
+                return super::native::extract_all(path, out_dir, password, prog, conflicts, top);
+            };
             let layout = zip_layout(&mut ar);
             let target = target_for(out_dir, &layout, path, conflicts.route);
             *top = top_dir(out_dir, &layout, &target);
-            unzip(&mut ar, &target, password, prog, conflicts)
+            unzip(&mut ar, plain, &target, password, prog, conflicts)
         }
         Container::SevenZ => super::sevenz::extract(path, out_dir, prog, password, conflicts, top),
         Container::Stream => match det.algo {
@@ -1840,10 +1855,14 @@ pub fn create_zip(
     prog.set_phase("写入加密 ZIP…");
     let f = File::create(dst)?;
     let mut zw = zip::ZipWriter::new(BufWriter::with_capacity(1 << 20, f));
-    let base: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated)
-        .compression_level(Some(level as i64))
-        .large_file(true);
+    let base: zip::write::SimpleFileOptions =
+        zip::write::SimpleFileOptions::default().large_file(true);
+    let base = if level == 0 {
+        base.compression_method(zip::CompressionMethod::Stored)
+    } else {
+        base.compression_method(zip::CompressionMethod::Deflated)
+            .compression_level(Some(level as i64))
+    };
     let opt = base.with_aes_encryption(zip::AesMode::Aes256, pw);
     zip_all(&mut zw, inputs, opt, prog)?;
     zw.finish()?;

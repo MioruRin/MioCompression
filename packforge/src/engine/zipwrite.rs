@@ -359,13 +359,18 @@ impl<W: Write + Seek> ZipWrite<W> {
         let version = if zip64 { 45 } else { 20 };
         let (time, date) = dos_time(mtime);
 
-        let offset = self.local_header(name, METHOD_DEFLATE, version, time, date, zip64)?;
+        let method = if level == 0 {
+            METHOD_STORE
+        } else {
+            METHOD_DEFLATE
+        };
+        let offset = self.local_header(name, method, version, time, date, zip64)?;
 
         let mm = unsafe { Mmap::map(&f)? };
         let data: &[u8] = &mm;
         let mut hasher = crc32fast::Hasher::new();
         let mut csize = 0u64;
-        deflate_parallel(pool, data, level.clamp(0, 9) as u32, prog, |i, part| {
+        let mut write_part = |i: usize, part: &[u8]| -> Result<()> {
             self.w.write_all(part)?;
             self.pos += part.len() as u64;
             csize += part.len() as u64;
@@ -375,7 +380,15 @@ impl<W: Write + Seek> ZipWrite<W> {
             hasher.update(&data[s..e]);
             prog.add_done((e - s) as u64);
             Ok(())
-        })?;
+        };
+        if method == METHOD_STORE {
+            for (i, part) in data.chunks(CHUNK).enumerate() {
+                check(prog)?;
+                write_part(i, part)?;
+            }
+        } else {
+            deflate_parallel(pool, data, level.clamp(1, 9) as u32, prog, write_part)?;
+        }
         let crc = hasher.finalize();
         drop(mm);
 
@@ -383,7 +396,7 @@ impl<W: Write + Seek> ZipWrite<W> {
         self.central.push(Central {
             name: name.to_string(),
             version,
-            method: METHOD_DEFLATE,
+            method,
             time,
             date,
             crc,

@@ -440,7 +440,17 @@ fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
         ui.horizontal(|ui| {
             field_label(ui, p, "压缩算法");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                caption(ui, p, if f == Format::Zip { "Deflate" } else { "LZMA2" });
+                caption(
+                    ui,
+                    p,
+                    if app.opt.level == 0 {
+                        "仅存储"
+                    } else if f == Format::Zip {
+                        "Deflate"
+                    } else {
+                        "LZMA2"
+                    },
+                );
             });
         });
         if f == Format::SevenZ {
