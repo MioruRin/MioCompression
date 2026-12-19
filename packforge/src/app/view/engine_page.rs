@@ -39,7 +39,7 @@ pub(super) fn engine_page(app: &App, ui: &mut egui::Ui, p: &Pal) {
             Sense::hover(),
         );
         if header {
-            ui.painter().rect_filled(r, 0, p.surface);
+            ui.painter().rect_filled(r, crate::theme::RADIUS, p.surface);
         } else {
             ui.painter()
                 .hline(r.x_range(), r.bottom(), Stroke::new(1., p.divider));

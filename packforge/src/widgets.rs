@@ -881,7 +881,7 @@ pub fn segment_indicator(
     let painter = ui.painter().with_clip_rect(group);
     painter.rect_filled(
         tile,
-        0,
+        theme::RADIUS,
         theme::mix(p.card, p.mark, if p.dark { 0.15 } else { 0.10 }),
     );
     painter.rect_filled(
@@ -898,11 +898,15 @@ pub fn segment_surface(ui: &Ui, p: &Pal, resp: &Response, on: bool, h: f32) {
     let tile = resp.rect.shrink(3.);
     if !on && h > 0. {
         ui.painter()
-            .rect_filled(tile, 0, theme::alpha(p.text, (14. * h) as u8));
+            .rect_filled(tile, theme::RADIUS, theme::alpha(p.text, (14. * h) as u8));
     }
     if resp.has_focus() {
-        ui.painter()
-            .rect_stroke(tile, 0, Stroke::new(1., p.accent), StrokeKind::Inside);
+        ui.painter().rect_stroke(
+            tile,
+            theme::RADIUS,
+            Stroke::new(1., p.accent),
+            StrokeKind::Inside,
+        );
     }
 }
 
@@ -1523,10 +1527,20 @@ fn paint_menu_row(
     let enabled = res.enabled();
     let hot = enabled && (res.hovered() || res.has_focus());
     let t = motion(ui.ctx(), res.id.with("highlight"), hot, 0.12);
+    let press = motion(
+        ui.ctx(),
+        res.id.with("press"),
+        res.is_pointer_button_down_on(),
+        0.07,
+    );
     let painter = ui.painter();
     let y = row.center().y;
     if selected {
-        painter.rect_filled(row, theme::RADIUS, theme::mix(p.card, p.sel, 0.68));
+        painter.rect_filled(
+            row,
+            theme::RADIUS,
+            theme::mix(p.card, p.sel, 0.68 + 0.16 * t + 0.16 * press),
+        );
         painter.rect_filled(
             Rect::from_min_size(
                 row.left_top() + egui::vec2(0., 6.),
@@ -1536,7 +1550,7 @@ fn paint_menu_row(
             p.mark,
         );
     } else if t > 0.001 {
-        painter.rect_filled(row, theme::RADIUS, fade(p.hover, t * 0.7));
+        painter.rect_filled(row, theme::RADIUS, fade(p.hover, t * (0.6 + 0.4 * press)));
     }
     let fg = if !enabled {
         theme::alpha(p.text3, 130)
@@ -2017,9 +2031,9 @@ fn value_text(ui: &Ui, p: &Pal, label: &str, at: Pos2, right: f32, fg: Color32) 
     }
 }
 
-fn menu_arrow(ui: &Ui, r: Rect, color: Color32, open: bool) {
+fn menu_arrow(ui: &Ui, r: Rect, color: Color32, phase: f32) {
     let c = r.right_center() - Vec2::new(16., 0.);
-    let dy = if open { -2. } else { 2. };
+    let dy = 2. - 4. * phase;
     ui.painter().add(egui::Shape::line(
         vec![
             c + Vec2::new(-4., -dy),
@@ -2028,6 +2042,71 @@ fn menu_arrow(ui: &Ui, r: Rect, color: Color32, open: bool) {
         ],
         Stroke::new(1.4, color),
     ));
+}
+
+/// Keep a single layout slot through the entire transition. Measure the real body
+/// before revealing it, including its final gap, even on the first expansion.
+pub fn disclosure(ui: &mut Ui, p: &Pal, label: &str, open: &mut bool, body: impl FnOnce(&mut Ui)) {
+    let id = ui.make_persistent_id(("disclosure", label));
+    let font = theme::semibold(13.);
+    let width = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), p.text)
+        .size()
+        .x
+        + 28.;
+    let (r, response) = ui.allocate_exact_size(egui::vec2(width, theme::CONTROL_H), Sense::click());
+    let phase = motion(ui.ctx(), id, *open, 0.18);
+    if response.clicked() {
+        *open = !*open;
+        ui.ctx().request_repaint();
+    }
+    let hover = action_motion(&response);
+    let ink = theme::mix(p.text, p.accent, hover);
+    let c = r.left_center() + egui::vec2(8., 0.);
+    let rotation = egui::emath::Rot2::from_angle(phase * std::f32::consts::FRAC_PI_2);
+    ui.painter().add(egui::Shape::line(
+        vec![
+            c + rotation * egui::vec2(-2., -4.),
+            c + rotation * egui::vec2(2., 0.),
+            c + rotation * egui::vec2(-2., 4.),
+        ],
+        Stroke::new(1.5, ink),
+    ));
+    let text = ui.painter().text(
+        r.left_center() + egui::vec2(22., 0.),
+        Align2::LEFT_CENTER,
+        label,
+        font,
+        ink,
+    );
+    underline(ui.painter(), text, ink, hover);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+    });
+    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let gap = ui.spacing().item_spacing.y;
+    let area = ui.available_rect_before_wrap();
+    let mut child = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(area));
+    if phase <= 0. {
+        return;
+    }
+    let key = id.with("full-height");
+    let old = ui.data(|d| d.get_temp::<f32>(key));
+    if phase < 1. {
+        child.set_clip_rect(
+            child
+                .clip_rect()
+                .intersect(area.with_max_y(area.top() + old.unwrap_or(0.) * phase)),
+        );
+    }
+    child.indent(id, body);
+    let full = child.min_rect().height() + gap;
+    ui.data_mut(|d| d.insert_temp(key, full));
+    if old.is_none() && phase < 1. {
+        ui.ctx().request_discard("measure disclosure");
+    }
+    ui.add_space(full * phase);
 }
 
 pub fn show_dropdown(
@@ -2052,51 +2131,89 @@ pub fn show_dropdown(
         ui.memory_mut(|m| m.toggle_popup(id));
     }
     let open = ui.memory(|m| m.is_popup_open(id));
+    let phase = motion(ui.ctx(), id.with("arrow"), open, 0.14);
+    let hover = action_motion(&resp);
+    let text = theme::mix(p.text2, p.accent, hover);
+    let header = |ui: &Ui| {
+        value_text(
+            ui,
+            p,
+            title,
+            r.left_center() + Vec2::new(12., 0.),
+            r.right() - 30.,
+            p.text,
+        );
+        menu_arrow(ui, r, text, phase);
+    };
     ui.painter().rect_filled(r, theme::RADIUS, p.card);
-    field_line(ui, p, r, resp.id, open || resp.has_focus(), p.field);
-    value_text(
+    field_line(
         ui,
         p,
-        title,
-        r.left_center() + Vec2::new(12., 0.),
-        r.right() - 30.,
-        p.text,
+        r,
+        resp.id,
+        resp.has_focus(),
+        theme::mix(p.field, p.accent, 0.32 * hover),
     );
-    menu_arrow(ui, r, p.text2, open);
+    header(ui);
     if open && !ui.is_rect_visible(r) {
         ui.memory_mut(|m| m.close_popup());
     } else if open {
         let screen = ui.ctx().screen_rect();
         let below = screen.bottom() - r.bottom() - 8.;
         let above = r.top() - screen.top() - 8.;
-        let up = below < height + 10. && above > below;
+        let up = below < height + 2. && above > below;
+        let size = height.min(((if up { above } else { below }) - 2.).max(MENU_ROW));
         let side = if up {
             egui::AboveOrBelow::Above
         } else {
             egui::AboveOrBelow::Below
         };
-        let mut anchor = resp.clone();
-        anchor.rect = r.expand2(Vec2::new(0., 4.));
-        let margin = egui::Frame::popup(ui.style()).total_margin().sum();
-        let inner = (r.width() - margin.x).max(1.);
-        let limit = ((if up { above } else { below }) - margin.y).max(MENU_ROW);
+        let shadow = ui.visuals().popup_shadow;
+        // Preserve egui popup focus, escape and outside-click handling. Paint one
+        // silhouette around both parts instead of stacking two framed surfaces.
+        let mut host = ui.new_child(egui::UiBuilder::new().id_salt(id));
+        host.spacing_mut().menu_margin = egui::Margin::same(1);
+        let style = host.visuals_mut();
+        style.popup_shadow = Default::default();
+        style.window_fill = Color32::TRANSPARENT;
+        style.window_stroke = Stroke::NONE;
         egui::popup::popup_above_or_below_widget(
-            ui,
+            &host,
             id,
-            &anchor,
+            &resp,
             side,
             egui::PopupCloseBehavior::CloseOnClickOutside,
             |ui| {
-                ui.set_width(inner);
+                ui.visuals_mut().window_fill = p.card;
+                ui.visuals_mut().window_stroke = Stroke::new(1., p.border);
+                ui.visuals_mut().popup_shadow = shadow;
+                ui.set_width((r.width() - 2.).max(1.));
                 ui.spacing_mut().item_spacing.y = 0.;
+                let painter = ui.painter().with_clip_rect(screen);
+                let shade = painter.add(egui::Shape::Noop);
+                let shell = painter.add(egui::Shape::Noop);
                 if key == "archive-extension" {
                     menu(ui);
                 } else {
                     egui::ScrollArea::vertical()
                         .auto_shrink([false, true])
-                        .max_height(height.min(limit))
+                        .max_height(size)
                         .show(ui, menu);
                 }
+                let bounds = r.union(ui.min_rect().expand(1.));
+                painter.set(shade, shadow.as_shape(bounds, theme::RADIUS));
+                painter.set(
+                    shell,
+                    egui::epaint::RectShape::new(
+                        bounds,
+                        theme::RADIUS,
+                        p.card,
+                        Stroke::new(1., p.border),
+                        StrokeKind::Inside,
+                    ),
+                );
+                ui.set_clip_rect(screen);
+                header(ui);
             },
         );
     }
@@ -2268,14 +2385,11 @@ pub fn reveal(ui: &mut Ui, p: &Pal, field: Rect, visible: &mut bool) {
     };
     res.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
     let painter = ui.painter();
-    if res.hovered() || res.has_focus() {
-        painter.rect_filled(r, theme::RADIUS, p.hover);
+    let hover = action_motion(&res);
+    if hover > 0. {
+        painter.rect_filled(r, theme::RADIUS, fade(p.hover, hover));
     }
-    let color = if *visible || res.hovered() {
-        p.text
-    } else {
-        p.text2
-    };
+    let color = theme::mix(p.text2, p.text, if *visible { 1. } else { hover });
     let stroke = Stroke::new(1.35, color);
     for sign in [-1., 1.] {
         painter.add(egui::Shape::line(
@@ -2487,4 +2601,48 @@ fn slide_tracks_scrolling_and_resizes_without_lag() {
     assert!((mid.top() - 20.).abs() < 0.01);
     assert_eq!(frame(0.18, 0, -20., 120.), mid);
     assert_eq!(frame(0.4, 0, -20., 48.).width(), 48.);
+}
+
+#[test]
+fn disclosure_keeps_following_control_stable() {
+    let ctx = Context::default();
+    theme::install_fonts(&ctx);
+    let mut clock = 0.;
+    let mut frame = |mut open: bool| {
+        clock += 1. / 60.;
+        let mut result = (Id::NULL, 0.);
+        let _ = ctx.run(
+            egui::RawInput {
+                time: Some(clock),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    disclosure(ui, &theme::pal(false), "高级设置", &mut open, |ui| {
+                        ui.allocate_space(Vec2::new(100., 180.));
+                    });
+                    result = (ui.next_auto_id(), ui.next_widget_position().y);
+                });
+            },
+        );
+        result
+    };
+    let (id, base) = frame(false);
+    let mut last = base;
+    for state in [true, false] {
+        for _ in 0..18 {
+            let (next, y) = frame(state);
+            assert_eq!(id, next);
+            assert!(if state { y >= last } else { y <= last });
+            if !noanim() {
+                assert!((y - last).abs() < 45., "{last} -> {y}");
+            }
+            last = y;
+        }
+        if state {
+            assert!(last >= base + 180.);
+        } else {
+            assert_eq!(last, base);
+        }
+    }
 }

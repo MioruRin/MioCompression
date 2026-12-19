@@ -53,17 +53,21 @@ pub(super) fn swatch(
         ui.memory_mut(|m| m.open_popup(id));
     }
     let open = ui.memory(|m| m.is_popup_open(id));
-    ui.painter().rect_filled(r, 0, *color);
+    ui.painter().rect_filled(r, crate::theme::RADIUS, *color);
     ui.painter().rect_stroke(
         r,
-        0,
+        theme::RADIUS,
         Stroke::new(
             1.,
-            if open || hit.has_focus() || hit.hovered() {
-                p.accent
-            } else {
-                p.divider
-            },
+            theme::mix(
+                p.divider,
+                p.accent,
+                if open {
+                    1.
+                } else {
+                    widgets::action_motion(&hit)
+                },
+            ),
         ),
         egui::StrokeKind::Inside,
     );
@@ -136,7 +140,7 @@ pub(super) fn swatch(
                         .rect_filled(pair.with_min_x(pair.center().x), 0, *color);
                     ui.painter().rect_stroke(
                         pair,
-                        0,
+                        theme::RADIUS,
                         Stroke::new(1., p.divider),
                         egui::StrokeKind::Inside,
                     );

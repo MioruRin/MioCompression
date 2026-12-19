@@ -26,11 +26,15 @@ pub(super) fn appearance(app: &mut App, sk: &mut Sk) -> f32 {
         sk.stroke(
             r,
             0.,
-            if !selected && (hit.hovered() || hit.has_focus()) {
-                sw.accent
-            } else {
-                sw.divider
-            },
+            theme::mix(
+                sw.divider,
+                sw.accent,
+                if selected {
+                    0.
+                } else {
+                    widgets::action_motion(&hit)
+                },
+            ),
             1.,
         );
         sk.text(
@@ -215,11 +219,11 @@ fn custom(app: &mut App, sk: &mut Sk, top: f32, short: bool) {
             sk.ui.data_mut(|d| d.insert_temp(id, i));
         }
         let on = i == active;
-        let c = if on || hit.hovered() {
-            p.accent
-        } else {
-            p.text2
-        };
+        let c = theme::mix(
+            p.text2,
+            p.accent,
+            if on { 1. } else { widgets::action_motion(&hit) },
+        );
         let text = sk.painter().text(
             r.center(),
             Align2::CENTER_CENTER,
@@ -356,9 +360,14 @@ fn custom(app: &mut App, sk: &mut Sk, top: f32, short: bool) {
 fn sample(sk: &Sk, r: Rect, p: &Pal) {
     let paint = sk.painter().with_clip_rect(r);
     let side = r.with_min_x(r.center().x);
-    paint.rect_filled(r, 0, p.bg);
-    paint.rect_filled(side, 0, p.sidebar);
-    paint.rect_stroke(r, 0, Stroke::new(1., p.divider), egui::StrokeKind::Inside);
+    paint.rect_filled(r, crate::theme::RADIUS, p.bg);
+    paint.rect_filled(side, crate::theme::RADIUS, p.sidebar);
+    paint.rect_stroke(
+        r,
+        crate::theme::RADIUS,
+        Stroke::new(1., p.divider),
+        egui::StrokeKind::Inside,
+    );
     for (i, s) in ["压缩文件", "Photos", "Spring.zip", "Notes.txt"]
         .into_iter()
         .enumerate()
@@ -369,7 +378,7 @@ fn sample(sk: &Sk, r: Rect, p: &Pal) {
                 pos - egui::vec2(6., 15.),
                 egui::vec2(side.width() - 16., 30.),
             );
-            paint.rect_filled(row, 0, p.sel);
+            paint.rect_filled(row, crate::theme::RADIUS, p.sel);
             paint.rect_filled(row.with_max_x(row.left() + 3.), 0, p.mark);
         }
         paint.text(
@@ -390,7 +399,7 @@ fn sample(sk: &Sk, r: Rect, p: &Pal) {
     let field = side
         .with_min_y(side.top() + 23.)
         .with_max_y(side.top() + 54.);
-    paint.rect_filled(field, 0, p.card);
+    paint.rect_filled(field, crate::theme::RADIUS, p.card);
     paint.text(
         field.left_center() + egui::vec2(9., 0.),
         Align2::LEFT_CENTER,
@@ -409,7 +418,7 @@ fn sample(sk: &Sk, r: Rect, p: &Pal) {
     );
     widgets::paint_switch(&paint, egui::pos2(side.right() - 15., center.y), p, 1.);
     let btn = side.with_min_y(side.bottom() - 33.);
-    paint.rect_filled(btn, 0, p.primary);
+    paint.rect_filled(btn, crate::theme::RADIUS, p.primary);
     paint.text(
         btn.center(),
         Align2::CENTER_CENTER,

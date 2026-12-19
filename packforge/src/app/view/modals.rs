@@ -121,12 +121,7 @@ pub(super) fn pw_add_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 .font(theme::ui(13.0))
                 .text_color(p.text)
                 .desired_width(f32::INFINITY)
-                .margin(egui::Margin::same(0))
-                .hint_text(
-                    egui::RichText::new("例如：客户 A 的季度备份")
-                        .color(p.text3)
-                        .font(theme::ui(12.0)),
-                );
+                .margin(egui::Margin::same(0));
             widgets::fixed_edit(sk.ui, p, nr, nr.shrink2(Vec2::new(10.0, 6.0)), nte);
 
             if let Some(e) = &ed.error {
@@ -321,12 +316,7 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                     .font(theme::ui(13.0))
                     .text_color(p.text)
                     .desired_width(f32::INFINITY)
-                    .margin(egui::Margin::same(0))
-                    .hint_text(
-                        egui::RichText::new("例如：客户 A 的季度备份")
-                            .color(p.text3)
-                            .font(theme::ui(12.0)),
-                    );
+                    .margin(egui::Margin::same(0));
                 widgets::fixed_edit(sk.ui, p, nr, nr.shrink2(Vec2::new(10.0, 6.0)), nte);
             }
 

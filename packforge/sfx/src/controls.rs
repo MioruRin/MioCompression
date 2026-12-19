@@ -1,3 +1,4 @@
+pub const RADIUS: u8 = 1;
 use eframe::egui::{self, Color32, Rect, Stroke};
 pub const FOOTER: f32 = 64.;
 pub const START: egui::Vec2 = egui::vec2(96., 34.);

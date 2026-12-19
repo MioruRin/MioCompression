@@ -234,28 +234,10 @@ fn formats(app: &mut App, ui: &mut Ui, p: &Pal) {
             }
         }
     }
-    let id = ui.make_persistent_id("advanced-options");
-    let state = egui::collapsing_header::CollapsingState::load_with_default_open(
-        ui.ctx(),
-        id,
-        app.ui.prefs.advanced
-            || cfg!(feature = "shot") && std::env::var_os("MIO_ADVANCED").is_some(),
-    );
-    let mut toggle = false;
-    let mut header = state.show_header(ui, |ui| {
-        toggle = ui
-            .add(
-                egui::Label::new(T::new("高级设置").font(theme::semibold(13.)).color(p.text))
-                    .sense(Sense::click()),
-            )
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked();
-    });
-    if toggle {
-        header.toggle();
-    }
-    app.ui.prefs.advanced = header.is_open();
-    header.body(|ui| advanced(app, ui, p));
+    let mut open = app.ui.prefs.advanced
+        || cfg!(feature = "shot") && std::env::var_os("MIO_ADVANCED").is_some();
+    widgets::disclosure(ui, p, "高级设置", &mut open, |ui| advanced(app, ui, p));
+    app.ui.prefs.advanced = open;
 }
 
 pub(super) fn clear_pw(app: &mut App) {
@@ -651,7 +633,7 @@ pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
         ui.add_space(12.);
     }
     if !ext {
-        formats(app, ui, p);
+        ui.push_id("compression-settings", |ui| formats(app, ui, p));
         ui.add_space(theme::GAP_3);
         field_label(ui, p, "文件名");
         let name = app.out_file_name();

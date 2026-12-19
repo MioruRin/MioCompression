@@ -450,7 +450,7 @@ impl<'a, 'b> Sk<'a, 'b> {
     /// 只有图标的行内动作，末尾删除键用；`hot` 是 hover 时的强调色。
     pub fn icon_action(&self, r: Rect, id: egui::Id, ic: Ic, hot: Color32) -> egui::Response {
         let resp = self.ui.interact(r, id, egui::Sense::click());
-        let hv = widgets::anim_bool(self.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.1);
+        let hv = widgets::action_motion(&resp);
         if hv > 0.001 {
             self.fill(
                 r,
@@ -566,7 +566,7 @@ impl<'a, 'b> Sk<'a, 'b> {
     /// 弹窗按钮：主键用 Primary，其余用 Secondary（浅底 + 描边）。
     pub fn mbtn(&self, r: Rect, label: &str, icon: Option<Ic>, primary: bool) -> Response {
         let resp = self.ui.interact(r, self.id(r), Sense::click());
-        let hov = widgets::anim_bool(self.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.10);
+        let hov = widgets::action_motion(&resp);
         let k = if primary {
             widgets::BtnKind::Primary
         } else {
@@ -830,5 +830,5 @@ pub fn overlay_ui(ctx: &egui::Context, id: &str, rect: Rect) -> Ui {
 }
 
 fn rad(r: f32) -> u8 {
-    r.round().clamp(0.0, 255.0) as u8
+    (r.round().clamp(0.0, 255.0) as u8).max(theme::RADIUS)
 }

@@ -17,7 +17,7 @@ use unpack::{Package, Work};
 fn field(ui: &mut egui::Ui, value: &mut String, password: bool, width: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 32.), egui::Sense::hover());
     ui.painter()
-        .rect_filled(rect, 0, Color32::from_rgb(255, 254, 252));
+        .rect_filled(rect, controls::RADIUS, Color32::from_rgb(255, 254, 252));
     let response = ui.put(
         rect.shrink2(egui::vec2(9., 4.)),
         egui::TextEdit::singleline(value)
@@ -183,7 +183,7 @@ impl eframe::App for App {
                                     .color(Color32::WHITE),
                             )
                             .fill(ink)
-                            .corner_radius(0),
+                            .corner_radius(controls::RADIUS),
                         )
                         .clicked()
                     };
@@ -283,7 +283,7 @@ impl eframe::App for App {
                     ui.add(
                         egui::ProgressBar::new(self.progress)
                             .desired_height(4.)
-                            .corner_radius(0)
+                            .corner_radius(controls::RADIUS)
                             .fill(if self.done {
                                 Color32::from_rgb(56, 125, 87)
                             } else {

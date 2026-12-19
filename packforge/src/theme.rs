@@ -4,7 +4,7 @@
 
 /// 唯一圆角：按钮、输入框、下拉、菜单项、标签、卡片、弹窗、开关全部共用。
 /// 取 0 即统一直角（与方形滑块、定位线、点阵拖放区的硬朗风格一致）。
-pub const RADIUS: u8 = 0;
+pub use crate::widgets::controls::RADIUS;
 // Shared logical points. See docs/DESIGN.md.
 pub const CONTROL_H: f32 = 32.;
 pub const FIELD_GAP: egui::Vec2 = egui::vec2(12., 10.);

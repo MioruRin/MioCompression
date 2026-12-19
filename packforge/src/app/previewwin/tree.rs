@@ -43,8 +43,13 @@ pub(super) fn draw_side(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
                 Sense::click(),
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand);
-        if resp.hovered() {
-            sk.fill(text_rect, theme::RADIUS as f32, p.hover);
+        let hover = crate::widgets::action_motion(&resp);
+        if hover > 0. {
+            sk.fill(
+                text_rect,
+                theme::RADIUS as f32,
+                p.hover.gamma_multiply(hover),
+            );
         }
         if resp.clicked() {
             navigate = Some(path.to_owned());

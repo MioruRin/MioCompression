@@ -86,7 +86,7 @@ pub(super) fn grid(
             s.ui.interact(cell, egui::Id::new(("pv-cell", i)), Sense::click_and_drag());
         s.fill(cell, theme::RADIUS as f32, p.card);
         let on = app.pv.sel.contains(&name);
-        let hv = widgets::anim_bool(
+        let hv = widgets::motion(
             s.ui.ctx(),
             resp.id.with("h"),
             s.ui.rect_contains_pointer(cell),
@@ -105,10 +105,10 @@ pub(super) fn grid(
 
         if let Some(tile) = marker.filter(|tile| tile.intersects(cell)) {
             let paint = s.painter().with_clip_rect(cell);
-            paint.rect_filled(tile, 0, p.accent_dim);
+            paint.rect_filled(tile, crate::theme::RADIUS, p.accent_dim);
             paint.rect_stroke(
                 tile,
-                0,
+                theme::RADIUS,
                 Stroke::new(1.2, p.accent),
                 egui::StrokeKind::Inside,
             );
