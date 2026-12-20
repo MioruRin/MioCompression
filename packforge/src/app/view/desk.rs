@@ -432,7 +432,9 @@ pub(super) fn workspace(
                     .id_salt("options-scroll")
                     .show(&mut body, |ui| {
                         ui.set_width(ui.available_width() - SCROLL_GUTTER);
-                        ui.push_id(ext, |ui| options(app, ui, p));
+                        ui.scope_builder(parameters::main_form().id_salt(ext), |ui| {
+                            options(app, ui, p)
+                        });
                     });
             });
     }
@@ -531,7 +533,7 @@ pub(super) fn workspace(
                             egui::CollapsingHeader::new("任务设置")
                                 .default_open(true)
                                 .show_unindented(ui, |ui| {
-                                    ui.scope_builder(parameters::stacked_form(), |ui| {
+                                    ui.scope_builder(parameters::main_form(), |ui| {
                                         options(app, ui, p)
                                     });
                                 });
