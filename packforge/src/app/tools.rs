@@ -287,7 +287,7 @@ pub(super) fn panel(app: &mut super::App, ui: &mut Ui, p: &Pal) {
         ui.add_space(theme::GAP_1);
 
         ui.add_enabled_ui(!t.busy(), |ui| {
-            if t.mode == 3 {
+            let format_row = |ui: &mut Ui, t: &mut Tools| {
                 ui.horizontal(|ui| {
                     tool_label(ui, p, "转换为");
                     if let Some(i) = widgets::segmented_ex(
@@ -296,13 +296,13 @@ pub(super) fn panel(app: &mut super::App, ui: &mut Ui, p: &Pal) {
                         "tool-format",
                         &["ZIP", "7z", "tar.zst", "CSA"],
                         t.format,
-                        Some(78.),
+                        None,
                     ) {
                         t.format = i;
                     }
                 });
-            }
-            if matches!(t.mode, 0 | 3 | 4) {
+            };
+            let input_row = |ui: &mut Ui, t: &mut Tools| {
                 ui.horizontal(|ui| {
                     let hash = t.mode == 0;
                     tool_label(
@@ -322,7 +322,7 @@ pub(super) fn panel(app: &mut super::App, ui: &mut Ui, p: &Pal) {
                             .hint_text("未加密时留空")
                             .password(true)
                     };
-                    let width = ui.available_width().min(if hash { 570. } else { 312. });
+                    let width = ui.available_width();
                     widgets::line_edit(
                         ui,
                         p,
@@ -331,6 +331,17 @@ pub(super) fn panel(app: &mut super::App, ui: &mut Ui, p: &Pal) {
                             .desired_width((width - 20.).max(50.)),
                     );
                 });
+            };
+            if t.mode == 3 && ui.available_width() >= 720. {
+                ui.columns(2, |cols| {
+                    format_row(&mut cols[0], t);
+                    input_row(&mut cols[1], t);
+                });
+            } else if matches!(t.mode, 0 | 3 | 4) {
+                if t.mode == 3 {
+                    format_row(ui, t);
+                }
+                input_row(ui, t);
             }
             ui.horizontal(|ui| {
                 let manifest = t.mode == 2;

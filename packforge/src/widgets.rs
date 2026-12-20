@@ -2249,7 +2249,7 @@ pub fn choice<V: PartialEq + Copy>(ui: &mut Ui, p: &Pal, key: &str, v: &mut V, a
         .find(|a| a.0 == *v)
         .map(|a| a.1)
         .unwrap_or("自定义");
-    let width = ui.available_width().min(204.);
+    let width = ui.available_width();
     let height = all.len().min(8) as f32 * MENU_ROW;
     show_dropdown(ui, p, key, width, title, height, |ui| {
         for (value, label) in all {

@@ -530,7 +530,7 @@ pub(super) fn workspace(
                             ui.separator();
                             egui::CollapsingHeader::new("任务设置")
                                 .default_open(true)
-                                .show(ui, |ui| options(app, ui, p));
+                                .show_unindented(ui, |ui| options(app, ui, p));
                         });
                 } else {
                     files(app, ui, p, ext);

@@ -75,18 +75,17 @@ pub(super) fn switch_format(app: &mut App, f: Format) {
     preset(app, 1);
 }
 
+// Reserve a shared trailing column without stretching short controls across the page.
+fn align_control(ui: &mut Ui) {
+    let target = (ui.max_rect().width() * 0.52).clamp(204., 320.);
+    ui.add_space((ui.available_width() - target).max(0.));
+}
+
 fn preference_row(ui: &mut Ui, p: &Pal, active: Option<usize>) -> Option<usize> {
     let labels = ["快速", "平衡", "极限"];
     let width = ui.available_width();
     let choices = |ui: &mut Ui| {
-        widgets::segmented_ex(
-            ui,
-            p,
-            "level",
-            &labels,
-            active.unwrap_or(usize::MAX),
-            Some(68.),
-        )
+        widgets::segmented_ex(ui, p, "level", &labels, active.unwrap_or(usize::MAX), None)
     };
     // 自定义提示与档位共用固定行高，滑杆跨过预设值时不改变布局。
     if width < 276. {
@@ -105,7 +104,7 @@ fn preference_row(ui: &mut Ui, p: &Pal, active: Option<usize>) -> Option<usize> 
             Some(_) => "压缩偏好",
         };
         field_label(ui, p, title);
-        ui.add_space((ui.available_width() - 204.).max(0.));
+        align_control(ui);
         choices(ui)
     })
     .inner
@@ -115,8 +114,7 @@ fn formats(app: &mut App, ui: &mut Ui, p: &Pal) {
     let mut f = app.opt.format;
     ui.horizontal(|ui| {
         field_label(ui, p, "输出格式");
-        let gap = (ui.available_width() - 204.).max(0.);
-        ui.add_space(gap);
+        align_control(ui);
         widgets::choice(
             ui,
             p,
@@ -421,8 +419,7 @@ fn parameter_row(ui: &mut Ui, p: &Pal, label: &str, hint: &str, control: impl Fn
     ui.horizontal(|ui| {
         ui.label(T::new(label).size(13.).color(p.text2))
             .on_hover_text(hint);
-        let space = ui.available_width();
-        ui.add_space((space - 204.).max(0.));
+        align_control(ui);
         control(ui);
     });
 }
@@ -606,7 +603,6 @@ fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
 }
 
 pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
-    ui.set_max_width(ui.available_width().min(510.));
     let ext = app.ui.page == Page::Extract;
     // 表单节奏：标签→控件、控件→说明都 8，分组之间另补 group_gap() 到 16。
     ui.spacing_mut().item_spacing = egui::vec2(theme::FIELD_GAP.x, theme::GAP_2);
@@ -632,8 +628,7 @@ pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
     } else {
         ui.horizontal(|ui| {
             field_label(ui, p, "解压方式");
-            let gap = (ui.available_width() - 204.).max(0.);
-            ui.add_space(gap);
+            align_control(ui);
             widgets::choice(
                 ui,
                 p,

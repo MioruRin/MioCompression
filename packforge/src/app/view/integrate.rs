@@ -117,7 +117,7 @@ pub(super) fn integrate(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
                             ui.add_space(indent - ui.spacing().item_spacing.x);
                         }
                         let gap = ui.spacing().item_spacing.x;
-                        let width = ((ui.available_width() + gap) / cols as f32 - gap).min(136.);
+                        let width = (ui.available_width() + gap) / cols as f32 - gap;
                         for &(i, k) in row {
                             let value = if tab { &mut def[i] } else { &mut reg[i] };
                             let changed = ui
