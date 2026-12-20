@@ -14,18 +14,47 @@ use std::{
     },
 };
 use unpack::{Package, Work};
-fn field(ui: &mut egui::Ui, value: &mut String, password: bool, width: f32) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 32.), egui::Sense::hover());
+fn field(ui: &mut egui::Ui, value: &mut String, password: bool) {
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.), egui::Sense::hover());
     ui.painter()
         .rect_filled(rect, controls::RADIUS, Color32::from_rgb(255, 254, 252));
+    let mut right = rect.right() - 8.;
+    if !password {
+        let br = egui::Rect::from_center_size(
+            rect.right_center() - egui::vec2(28., 0.),
+            egui::vec2(44., 24.),
+        );
+        right = br.left() - 8.;
+        let hit = ui
+            .interact(br, ui.id().with("browse"), egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let text = ui.painter().text(
+            br.center(),
+            egui::Align2::CENTER_CENTER,
+            "浏览",
+            egui::FontId::proportional(11.),
+            Color32::DARK_GRAY,
+        );
+        let h = ui
+            .ctx()
+            .animate_bool_with_time(hit.id, hit.hovered() || hit.has_focus(), 0.12);
+        controls::underline(ui.painter(), text, Color32::DARK_GRAY, h);
+        if hit.clicked() {
+            if let Some(dir) = rfd::FileDialog::new().set_title("解压到").pick_folder() {
+                *value = dir.to_string_lossy().into_owned();
+            }
+        }
+    }
     let response = ui.put(
-        rect.shrink2(egui::vec2(9., 4.)),
+        controls::field_content(rect, 10., right),
         egui::TextEdit::singleline(value)
             .frame(false)
             .margin(0.)
+            .vertical_align(egui::Align::Center)
             .password(password)
             .hint_text(if password {
-                "归档密码"
+                "输入解压密码"
             } else {
                 "目标位置"
             })
@@ -35,6 +64,95 @@ fn field(ui: &mut egui::Ui, value: &mut String, password: bool, width: f32) {
         .ctx()
         .animate_bool_with_time(response.id.with("focus"), response.has_focus(), 0.16);
     controls::baseline(ui, rect, t, Color32::from_gray((185. - 135. * t) as u8));
+}
+fn conflict_picker(ui: &mut egui::Ui, mode: &mut Option<Choice>) {
+    let rows = [
+        (None, "询问我"),
+        (Some(Choice::Skip), "跳过已有文件"),
+        (Some(Choice::Both), "保留两份"),
+        (Some(Choice::Overwrite), "覆盖已有文件"),
+    ];
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(204., 32.), egui::Sense::click());
+    let id = response.id.with("popup");
+    if response.clicked() {
+        ui.memory_mut(|m| m.toggle_popup(id));
+    }
+    let open = ui.memory(|m| m.is_popup_open(id));
+    let phase = ui
+        .ctx()
+        .animate_bool_with_time(id.with("arrow"), open, 0.14);
+    let current = *mode;
+    let label = rows.iter().find(|row| row.0 == current).unwrap().1;
+    let card = Color32::from_rgb(255, 254, 252);
+    let ink = Color32::from_rgb(40, 43, 34);
+    let header = |ui: &egui::Ui| {
+        ui.painter().text(
+            rect.left_center() + egui::vec2(12., 0.),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(13.),
+            ink,
+        );
+        let c = rect.right_center() - egui::vec2(16., 0.);
+        let y = 2. - 4. * phase;
+        ui.painter().add(egui::Shape::line(
+            vec![
+                c + egui::vec2(-4., -y),
+                c + egui::vec2(0., y),
+                c + egui::vec2(4., -y),
+            ],
+            egui::Stroke::new(1.4_f32, ink),
+        ));
+    };
+    ui.painter().rect_filled(rect, controls::RADIUS, card);
+    controls::baseline(ui, rect, phase, Color32::from_gray(185));
+    header(ui);
+    controls::Popup {
+        id,
+        height: 120.,
+        search: false,
+        card,
+        border: Color32::from_gray(198),
+    }
+    .show(ui, &response, header, |ui| {
+        for (choice, name) in rows {
+            let (row, hit) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.), egui::Sense::click());
+            let hot =
+                ui.ctx()
+                    .animate_bool_with_time(hit.id, hit.hovered() || hit.has_focus(), 0.12);
+            if current == choice {
+                ui.painter()
+                    .rect_filled(row, controls::RADIUS, Color32::from_rgb(229, 229, 220));
+                ui.painter().rect_filled(
+                    row.shrink2(egui::vec2(0., 6.)).with_max_x(row.left() + 3.),
+                    0,
+                    ink,
+                );
+            } else {
+                ui.painter().rect_filled(
+                    row,
+                    controls::RADIUS,
+                    Color32::from_black_alpha((14. * hot) as u8),
+                );
+            }
+            ui.painter().text(
+                row.left_center() + egui::vec2(11., 0.),
+                egui::Align2::LEFT_CENTER,
+                name,
+                egui::FontId::proportional(13.),
+                ink,
+            );
+            if hit
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                *mode = choice;
+                ui.memory_mut(|m| m.close_popup());
+            }
+        }
+    });
+    response.on_hover_cursor(egui::CursorIcon::PointingHand);
 }
 fn link(ui: &mut egui::Ui, label: &str) -> bool {
     let response = ui
@@ -49,6 +167,9 @@ fn link(ui: &mut egui::Ui, label: &str) -> bool {
     response.clicked()
 }
 struct App {
+    logo: egui::TextureHandle,
+    caption: String,
+    mode: Option<Choice>,
     questions: Option<mpsc::Receiver<Question>>,
     pending: Option<Question>,
     all: bool,
@@ -75,6 +196,7 @@ impl App {
         self.status = "正在校验归档…".into();
         let stop = self.stop.clone();
         let path = self.path.clone();
+        let mode = self.mode;
         let dest = PathBuf::from(self.dest.trim());
         let pw = std::mem::take(&mut self.pw);
         std::thread::spawn(move || {
@@ -94,7 +216,7 @@ impl App {
                     tx: tx.clone(),
                     root: tmp.path().to_owned(),
                 };
-                let mut saved = None;
+                let mut saved = mode;
                 work.unpack(Package::open(&path)?, &pw, &dest, |target, replace| {
                     if let Some(c) = saved {
                         if replace || c != Choice::Overwrite {
@@ -166,58 +288,100 @@ impl eframe::App for App {
         let paper = Color32::from_rgb(248, 247, 243);
         let busy = self.rx.is_some();
         let mut answer = None;
-        egui::TopBottomPanel::bottom("actions")
-            .exact_height(controls::FOOTER)
-            .frame(egui::Frame::NONE.fill(Color32::from_rgb(240, 239, 234)))
-            .show(ctx, |ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add_space(20.);
-                    ui.spacing_mut().item_spacing.x = 20.;
-                    let primary = |ui: &mut egui::Ui, label: &str| {
-                        ui.add_sized(
-                            controls::START,
-                            egui::Button::new(
-                                RichText::new(label)
-                                    .size(14.)
-                                    .strong()
-                                    .color(Color32::WHITE),
-                            )
-                            .fill(ink)
-                            .corner_radius(controls::RADIUS),
+        let sub = if self.pending.is_some() {
+            "等待确认"
+        } else if busy {
+            "进行中"
+        } else if self.done {
+            "已完成"
+        } else {
+            "等待开始"
+        };
+        let title = format!("{} · {sub}", self.caption);
+        let rule = Color32::from_rgb(221, 220, 213);
+        if controls::task_header(
+            ctx,
+            self.logo.id(),
+            &title,
+            egui::FontId::proportional(12.5),
+            [paper, ink, rule],
+            |ui, r| {
+                let hit = ui.interact(r, egui::Id::new("close"), egui::Sense::click());
+                let h = ui.ctx().animate_bool_with_time(hit.id, hit.hovered(), 0.1);
+                ui.painter()
+                    .rect_filled(r, 0, Color32::from_rgb(196, 43, 28).gamma_multiply(h));
+                for sign in [-1., 1.] {
+                    let d = egui::vec2(4., 4. * sign);
+                    ui.painter().line_segment(
+                        [r.center() - d, r.center() + d],
+                        egui::Stroke::new(1.2_f32, if h > 0.5 { Color32::WHITE } else { ink }),
+                    );
+                }
+                hit.clicked()
+            },
+        ) {
+            if busy {
+                self.stop.store(true, Ordering::Relaxed);
+            } else {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+        controls::task_footer(ctx, controls::FOOTER, true, paper, rule, |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 20.;
+                let primary = |ui: &mut egui::Ui, label: &str| {
+                    ui.add_sized(
+                        controls::START,
+                        egui::Button::new(
+                            RichText::new(label)
+                                .size(14.)
+                                .strong()
+                                .color(Color32::WHITE),
                         )
-                        .clicked()
-                    };
-                    if let Some((_, replace, _)) = &self.pending {
-                        if primary(ui, "保留两份") {
-                            answer = Some(Choice::Both)
-                        }
-                        if *replace && link(ui, "覆盖") {
-                            answer = Some(Choice::Overwrite)
-                        }
-                        if link(ui, "跳过") {
-                            answer = Some(Choice::Skip)
-                        }
-                        if link(ui, "取消") {
-                            answer = Some(Choice::Cancel)
-                        }
-                    } else if self.done {
-                        if primary(ui, "完成") {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        }
-                    } else if busy {
-                        if self.progress < 0.98 && link(ui, "取消解压") {
-                            self.stop.store(true, Ordering::Relaxed);
-                        }
-                    } else {
-                        if primary(ui, "开始解压") {
-                            self.start();
-                        }
-                        if link(ui, "取消") {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        }
+                        .fill(ink)
+                        .corner_radius(controls::RADIUS),
+                    )
+                    .clicked()
+                };
+                if let Some((_, replace, _)) = &self.pending {
+                    if primary(ui, "保留两份") {
+                        answer = Some(Choice::Both)
                     }
-                });
+                    if *replace && link(ui, "覆盖") {
+                        answer = Some(Choice::Overwrite)
+                    }
+                    if link(ui, "跳过") {
+                        answer = Some(Choice::Skip)
+                    }
+                    if link(ui, "取消") {
+                        answer = Some(Choice::Cancel)
+                    }
+                } else if self.done {
+                    if primary(ui, "完成") {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                } else if busy {
+                    if self.progress < 0.98 && link(ui, "取消解压") {
+                        self.stop.store(true, Ordering::Relaxed);
+                    }
+                } else {
+                    if controls::start_button(
+                        ui,
+                        !self.dest.trim().is_empty(),
+                        ink,
+                        Color32::WHITE,
+                        egui::FontId::proportional(14.),
+                    )
+                    .clicked()
+                    {
+                        self.start();
+                    }
+                    if link(ui, "取消") {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                }
             });
+        });
         if let Some(c) = answer {
             if let Some((_, _, tx)) = self.pending.take() {
                 let _ = tx.send((c, self.all));
@@ -225,7 +389,12 @@ impl eframe::App for App {
             }
         }
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(paper).inner_margin(22))
+            .frame(egui::Frame::NONE.fill(paper).inner_margin(egui::Margin {
+                left: 22,
+                right: 36,
+                top: 20,
+                bottom: 6,
+            }))
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(12., 10.);
                 let heading = |ui: &mut egui::Ui, title: &str| {
@@ -255,22 +424,38 @@ impl eframe::App for App {
                     &self.path.file_name().unwrap_or_default().to_string_lossy(),
                 );
                 ui.add_enabled_ui(!busy && !self.done, |ui| {
-                    ui.label("解压到");
+                    ui.label("保存到");
+                    field(ui, &mut self.dest, false);
                     ui.horizontal(|ui| {
-                        field(ui, &mut self.dest, false, ui.available_width() - 54.);
-                        if link(ui, "浏览") {
-                            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                                self.dest = dir.to_string_lossy().into_owned();
-                            }
-                        }
+                        ui.add_sized([56., 32.], egui::Label::new("同名文件"));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(204., 32.),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| conflict_picker(ui, &mut self.mode),
+                            );
+                        });
                     });
                     if self.encrypted {
-                        field(ui, &mut self.pw, true, ui.available_width());
+                        ui.label("解压密码");
+                        field(ui, &mut self.pw, true);
                     }
                 });
+                let hint = if !busy && !self.done && self.status.is_empty() {
+                    match self.mode {
+                        Some(Choice::Overwrite) => "已有文件夹会合并，同名文件将直接覆盖。",
+                        Some(Choice::Skip) => "已有文件夹会合并，同名文件将跳过。",
+                        Some(Choice::Both) => "已有文件夹会合并，新文件将自动编号。",
+                        _ => "已有文件夹会合并，同名文件将逐项确认。",
+                    }
+                } else {
+                    &self.status
+                };
                 ui.add(
-                    egui::Label::new(RichText::new(&self.status).size(12.).color(
-                        if self.status.starts_with("解压失败") {
+                    egui::Label::new(RichText::new(hint).size(12.).color(
+                        if self.status.starts_with("解压失败")
+                            || (!busy && !self.done && self.mode == Some(Choice::Overwrite))
+                        {
                             Color32::from_rgb(162, 51, 41)
                         } else {
                             Color32::from_gray(95)
@@ -278,7 +463,7 @@ impl eframe::App for App {
                     ))
                     .truncate(),
                 )
-                .on_hover_text(&self.status);
+                .on_hover_text(hint);
                 if busy || self.done {
                     ui.add(
                         egui::ProgressBar::new(self.progress)
@@ -312,14 +497,13 @@ fn main() -> eframe::Result<()> {
         .unwrap_or(default)
         .to_string_lossy()
         .into_owned();
-    let title = format!(
-        "自解压 · {}",
-        if pkg.title.is_empty() {
-            path.file_stem().unwrap().to_string_lossy().into_owned()
-        } else {
-            pkg.title.clone()
-        }
-    );
+    let caption = if pkg.title.is_empty() {
+        "自解压任务".to_owned()
+    } else {
+        pkg.title.clone()
+    };
+    let title = caption.clone();
+    let height = if pkg.encrypted { 396. } else { 322. };
     eframe::run_native(
         &title,
         eframe::NativeOptions {
@@ -329,8 +513,9 @@ fn main() -> eframe::Result<()> {
                     width: 64,
                     height: 64,
                 })
-                .with_inner_size([510., if pkg.encrypted { 312. } else { 270. }])
-                .with_min_inner_size([425., if pkg.encrypted { 312. } else { 270. }]),
+                .with_decorations(false)
+                .with_resizable(false)
+                .with_inner_size([510., height]),
             ..Default::default()
         },
         Box::new(move |cc| {
@@ -348,12 +533,20 @@ fn main() -> eframe::Result<()> {
                     .insert(0, "zh".into());
                 ctx.set_fonts(fonts);
             }
+            let logo = ctx.load_texture(
+                "task-logo",
+                egui::ColorImage::from_rgba_unmultiplied([64, 64], &pkg.icon),
+                Default::default(),
+            );
             Ok(Box::new(App {
+                logo,
+                caption,
+                mode: None,
                 path,
                 dest,
                 pw: String::new(),
                 encrypted: pkg.encrypted,
-                status: "已有文件夹会合并，同名文件将逐项确认。".into(),
+                status: String::new(),
                 stop: Arc::default(),
                 progress: 0.,
                 rx: None,

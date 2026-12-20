@@ -1000,32 +1000,13 @@ pub fn segmented_ex(
 }
 
 pub fn quick_start(ui: &mut Ui, p: &Pal, enabled: bool) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(
-        controls::START,
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    paint_button(
-        ui.painter(),
-        rect,
-        p,
-        "开始",
-        Some(Ic::Play),
-        BtnKind::Primary,
-        ButtonState {
-            enabled,
-            press: resp.is_pointer_button_down_on(),
-            hover: action_motion(&resp),
-        },
-    );
-    if enabled {
-        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        resp
-    }
+    controls::start_button(
+        ui,
+        enabled,
+        if enabled { p.primary } else { p.accent_dim },
+        if enabled { p.primary_ink } else { p.text3 },
+        theme::semibold(14.),
+    )
 }
 pub fn button(
     ui: &mut Ui,
@@ -2155,68 +2136,14 @@ pub fn show_dropdown(
         theme::mix(p.field, p.accent, 0.32 * hover),
     );
     header(ui);
-    if open && !ui.is_rect_visible(r) {
-        ui.memory_mut(|m| m.close_popup());
-    } else if open {
-        let screen = ui.ctx().screen_rect();
-        let below = screen.bottom() - r.bottom() - 8.;
-        let above = r.top() - screen.top() - 8.;
-        let up = below < height + 2. && above > below;
-        let size = height.min(((if up { above } else { below }) - 2.).max(MENU_ROW));
-        let side = if up {
-            egui::AboveOrBelow::Above
-        } else {
-            egui::AboveOrBelow::Below
-        };
-        let shadow = ui.visuals().popup_shadow;
-        // Preserve egui popup focus, escape and outside-click handling. Paint one
-        // silhouette around both parts instead of stacking two framed surfaces.
-        let mut host = ui.new_child(egui::UiBuilder::new().id_salt(id));
-        host.spacing_mut().menu_margin = egui::Margin::same(1);
-        let style = host.visuals_mut();
-        style.popup_shadow = Default::default();
-        style.window_fill = Color32::TRANSPARENT;
-        style.window_stroke = Stroke::NONE;
-        egui::popup::popup_above_or_below_widget(
-            &host,
-            id,
-            &resp,
-            side,
-            egui::PopupCloseBehavior::CloseOnClickOutside,
-            |ui| {
-                ui.visuals_mut().window_fill = p.card;
-                ui.visuals_mut().window_stroke = Stroke::new(1., p.border);
-                ui.visuals_mut().popup_shadow = shadow;
-                ui.set_width((r.width() - 2.).max(1.));
-                ui.spacing_mut().item_spacing.y = 0.;
-                let painter = ui.painter().with_clip_rect(screen);
-                let shade = painter.add(egui::Shape::Noop);
-                let shell = painter.add(egui::Shape::Noop);
-                if key == "archive-extension" {
-                    menu(ui);
-                } else {
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, true])
-                        .max_height(size)
-                        .show(ui, menu);
-                }
-                let bounds = r.union(ui.min_rect().expand(1.));
-                painter.set(shade, shadow.as_shape(bounds, theme::RADIUS));
-                painter.set(
-                    shell,
-                    egui::epaint::RectShape::new(
-                        bounds,
-                        theme::RADIUS,
-                        p.card,
-                        Stroke::new(1., p.border),
-                        StrokeKind::Inside,
-                    ),
-                );
-                ui.set_clip_rect(screen);
-                header(ui);
-            },
-        );
+    controls::Popup {
+        id,
+        height,
+        search: key == "archive-extension",
+        card: p.card,
+        border: p.border,
     }
+    .show(ui, &resp, header, menu);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 

@@ -641,10 +641,7 @@ impl<'a, 'b> Sk<'a, 'b> {
             right = br.left() - self.w(6.0);
         }
         // 输入区几乎铺满整块（左边与按钮之间）：点击落点偏上偏下都不会空
-        let tr = Rect::from_min_max(
-            Pos2::new(r.left() + self.w(10.0), r.top() + 5.0),
-            Pos2::new(right - self.w(2.0), r.bottom() - 5.0),
-        );
+        let tr = widgets::controls::field_content(r, self.w(10.), right - self.w(2.));
         (tr, hit)
     }
 

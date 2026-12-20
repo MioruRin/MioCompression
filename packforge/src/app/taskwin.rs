@@ -28,9 +28,8 @@ use super::{sysdlg, winfx, App, Page};
 /// 窗口标题。`winfx::find_window` 靠它认领自己的 HWND，不能和主窗口重名。
 pub const TITLE: &str = "MioCompression 任务";
 
-const TITLE_H: f32 = 44.0;
 const FOOT_H: f32 = 58.0;
-const PAD: f32 = 22.0;
+const PAD: f32 = widgets::controls::PAD;
 /// 窗口最小尺寸。高度按「标题 44 + 头部约 150 + 文件表头 30 + 至少 6 行 + 底栏 58」估，
 /// 再矮文件列表就只剩一两行，出错时还会被横幅挤没。
 /// 宽度要给同名冲突弹窗（470 宽）和底栏那排按钮留出余量：再窄，弹窗会顶到窗口边。
@@ -392,86 +391,50 @@ fn setup_foot(app: &App) -> (String, Color32) {
 // ---------------------------------------------------------------------------
 
 fn titlebar(app: &mut App, ctx: &egui::Context, p: &Pal) {
-    egui::TopBottomPanel::top("task-title")
-        .exact_height(TITLE_H)
-        .frame(egui::Frame::new().fill(p.bg))
-        .show(ctx, |ui| {
-            let bar =
-                Rect::from_min_size(ui.min_rect().min, Vec2::new(ui.available_width(), TITLE_H));
-            let painter = ui.painter().clone();
+    let running = app.running();
+    // 还没开始时按当前页面判断：设置阶段 run_is_extract 还没被置上，只看它会
+    // 把解压的任务窗口写成「压缩任务」
+    let action = if app.task.run_is_verify {
+        "校验"
+    } else if app.pw.pw_ask.is_some()
+        || app.task.run_is_extract
+        || (app.taskwin.setup && app.ui.page == Page::Extract)
+    {
+        "解压"
+    } else {
+        "压缩"
+    };
+    // 标题带百分比：任务栏缩略图 / Alt+Tab 上扫一眼就知道到哪了
+    let pct = app
+        .task
+        .prog
+        .as_ref()
+        .map(|pr| (pr.ratio().clamp(0.0, 1.0) * 100.0).round() as u32)
+        .unwrap_or(0);
+    let sub = if app.pw.pw_ask.is_some() {
+        "等待密码".to_string()
+    } else if running {
+        format!("进行中 {pct}%")
+    } else if app.taskwin.setup {
+        "等待开始".to_string()
+    } else {
+        "已结束".to_string()
+    };
+    set_native_title(app, ctx, &format!("{action}任务 · {sub}"));
 
-            let drag = ui.interact(
-                bar,
-                egui::Id::new("task-title-drag"),
-                Sense::click_and_drag(),
-            );
-            if drag.drag_started_by(egui::PointerButton::Primary) {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-            }
-
-            let logo = Rect::from_center_size(
-                Pos2::new(bar.left() + 22.0, bar.center().y),
-                Vec2::splat(18.0),
-            );
-            super::paint_logo(&painter, &app.sys.logo, logo.expand(2.));
-
-            let running = app.running();
-            // 还没开始时按当前页面判断：设置阶段 run_is_extract 还没被置上，只看它会
-            // 把解压的任务窗口写成「压缩任务」
-            let action = if app.task.run_is_verify {
-                "校验"
-            } else if app.pw.pw_ask.is_some()
-                || app.task.run_is_extract
-                || (app.taskwin.setup && app.ui.page == Page::Extract)
-            {
-                "解压"
-            } else {
-                "压缩"
-            };
-            // 标题带百分比：任务栏缩略图 / Alt+Tab 上扫一眼就知道到哪了
-            let pct = app
-                .task
-                .prog
-                .as_ref()
-                .map(|pr| (pr.ratio().clamp(0.0, 1.0) * 100.0).round() as u32)
-                .unwrap_or(0);
-            let sub = if app.pw.pw_ask.is_some() {
-                "等待密码".to_string()
-            } else if running {
-                format!("进行中 {pct}%")
-            } else if app.taskwin.setup {
-                "等待开始".to_string()
-            } else {
-                "已结束".to_string()
-            };
-            set_native_title(app, ctx, &format!("{action}任务 · {sub}"));
-            painter.text(
-                Pos2::new(bar.left() + 38.0, bar.center().y),
-                Align2::LEFT_CENTER,
-                format!("{action}任务 · {sub}"),
-                theme::semibold(12.5),
-                p.text2,
-            );
-
-            // 只给关闭键：这是个对话框，最小化/最大化没有意义
-            let r = Rect::from_min_size(
-                Pos2::new(bar.right() - 46.0, bar.top()),
-                Vec2::new(46.0, TITLE_H),
-            );
-            if super::window_button(ui, p, r, Ic::Close, true, "task-close") {
-                close_window(app);
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-
-            // 顶部一条分割线，和主窗标题栏的处理一致
-            painter.line_segment(
-                [
-                    Pos2::new(bar.left(), bar.bottom() - 0.5),
-                    Pos2::new(bar.right(), bar.bottom() - 0.5),
-                ],
-                Stroke::new(1.0, p.divider),
-            );
-        });
+    let title = format!("{action}任务 · {sub}");
+    let logo = app.sys.logo.id();
+    if widgets::controls::task_header(
+        ctx,
+        logo,
+        &title,
+        theme::semibold(12.5),
+        [p.bg, p.text2, p.divider],
+        |ui, r| super::window_button(ui, p, r, Ic::Close, true, "task-close"),
+    ) {
+        close_window(app);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
 }
 
 /// 系统标题栏 / 任务栏上的标题跟着进度走。文字没变就不下发，别每帧都动窗口。
@@ -1208,220 +1171,194 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
     } else {
         FOOT_H
     };
-    egui::TopBottomPanel::bottom("task-foot")
-        .show_separator_line(false)
-        .exact_height(height)
-        .frame(
-            egui::Frame::new()
-                .fill(if setup { p.bg } else { p.surface })
-                .inner_margin(egui::Margin {
-                    left: PAD as i8,
-                    right: PAD as i8 + if setup { 14 } else { 0 },
-                    top: 0,
-                    bottom: 0,
-                }),
-        )
-        .show(ctx, |ui| {
-            let top = ui.min_rect().top();
-            ui.painter().rect_filled(
-                Rect::from_min_size(
-                    Pos2::new(ui.min_rect().left(), top),
-                    Vec2::new(ui.available_width(), 1.0),
-                ),
-                CornerRadius::ZERO,
-                p.divider,
-            );
-            // 内容在底栏里垂直居中
-            ui.allocate_ui_with_layout(
-                Vec2::new(ui.available_width(), height - 1.0),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    let running = app.running();
-                    let setup = app.taskwin.setup;
-                    // 左：已用时间 / 结果摘要 / 准备页的产出说明。
-                    // 分三档：完整版 → 短版 → 不画。按钮是右对齐的，给摘要的宽度必须
-                    // 按按钮的实际占宽算，否则窗口一窄就压到按钮下面
-                    let (full, short, color): (String, Option<String>, Color32) =
-                        match (&app.task.prog, running) {
-                            (Some(pr), true) => {
-                                let used = widgets::human_time(pr.elapsed());
-                                (
-                                    format!("已用 {used}"),
-                                    Some(format!("已用 {used}")),
-                                    p.text3,
-                                )
-                            }
-                            _ if setup => {
-                                let (t, c) = setup_foot(app);
-                                (t, None, c)
-                            }
-                            // 完成页头部已经写明结果与文件数，底栏左侧不再重复。
-                            _ => (String::new(), None, p.text3),
-                        };
-                    // 先把右侧按钮摆好，量出最左那颗落在哪里；左边的说明再按剩下的宽度省略。
-                    // 以前给按钮留死 240，四颗按钮时（打开归档 / 打开文件夹 / 校验 / 关闭）
-                    // 实际占得更宽，窗口一缩窄，文字就压到按钮底下。
-                    let row = ui.min_rect();
-                    let mut btn_left = f32::INFINITY;
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if setup {
-                            // 准备页：主键「开始」贴右，「取消」在它左边（取消 = 不做了，关窗退出）
-                            let en = !app.busy() && app.start_blocker().is_none();
-                            let b = widgets::quick_start(ui, p, en);
-                            btn_left = btn_left.min(b.rect.left());
-                            if b.clicked() && en {
-                                app.start(ui.ctx());
-                            }
-                            if let Some(why) = app.start_blocker() {
-                                b.on_hover_text(why);
-                            }
-                            let b = widgets::quiet_sized(ui, p, "取消", false, 34.);
-                            btn_left = btn_left.min(b.rect.left());
-                            if b.clicked() {
-                                close_window(app);
-                                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                            }
-                        } else if running {
-                            if app.desk.current.as_ref().is_some_and(|r| {
-                                !r.elevated
-                                    && r.opts.mode == crate::engine::Mode::Compress
-                                    && (r.opts.format == crate::engine::Format::Csa
-                                        || (r.opts.format == crate::engine::Format::Zip
-                                            && !r.encrypted))
-                            }) && app.task.job.is_some()
-                                && app.task.conflict.is_none()
-                            {
-                                if let Some(pr) = &app.task.prog {
-                                    let paused = pr.paused();
-                                    let b = widgets::button(
-                                        ui,
-                                        p,
-                                        if paused { "继续" } else { "暂停" },
-                                        None,
-                                        false,
-                                        !pr.cancelled(),
-                                        32.,
-                                    );
-                                    btn_left = btn_left.min(b.rect.left());
-                                    if b.on_hover_text("在下一个文件或分块边界暂停").clicked()
-                                    {
-                                        pr.set_paused(!paused);
-                                    }
-                                }
-                            }
-                            let b = widgets::button(ui, p, "取消", None, false, true, 32.0);
-                            btn_left = btn_left.min(b.rect.left());
-                            if b.clicked() {
-                                app.cancel_job();
-                                if let Some(pr) = &app.task.prog {
-                                    pr.set_phase("正在取消…");
-                                }
-                            }
-                        } else {
-                            // 本次任务真正产出的归档：压缩任务看输出文件，解压/校验看来源
-                            let open_arc = if app.task.last_ok {
-                                if app.task.run_is_extract || app.task.run_is_verify {
-                                    app.task.src.clone().filter(|p| p.exists())
-                                } else {
-                                    app.desk.output.clone().filter(|p| p.is_file())
-                                }
-                            } else {
-                                None
-                            };
-                            // 顺序按视觉从左到右排：关闭 · 校验 · 打开文件夹 · 打开归档（主键贴右）。
-                            // 这一段是 right_to_left 布局，所以先摆最右的主键。
-                            // 任务做完直接进操作窗口：不用回主界面再从右键里找
-                            if let Some(arc) = open_arc {
-                                let b = widgets::button_ex(
-                                    ui,
-                                    p,
-                                    "打开归档",
-                                    Some(Ic::Archive),
-                                    widgets::BtnKind::Primary,
-                                    true,
-                                    32.0,
-                                );
-                                btn_left = btn_left.min(b.rect.left());
-                                if b.clicked() {
-                                    super::previewwin::open(app, arc);
-                                }
-                            }
-                            // 只在本次任务正常结束时才有「它解出来的那个目录」可开；
-                            // 失败或取消后 last 留的是上一次的结果，不能指过去
-                            if app.task.last_ok
-                                && app.task.last.is_some()
-                                && !app.task.run_is_verify
-                            {
-                                let b = widgets::button_ex(
-                                    ui,
-                                    p,
-                                    "打开文件夹",
-                                    Some(Ic::Folder),
-                                    widgets::BtnKind::Ghost,
-                                    true,
-                                    32.0,
-                                );
-                                btn_left = btn_left.min(b.rect.left());
-                                if b.clicked() {
-                                    sysdlg::reveal_dir(&app.open_target());
-                                }
-                            }
-                            // 解压成功后可以直接对原归档做完整性校验
-                            if app.task.last_ok && app.task.run_is_extract {
-                                if let Some(src) = app.task.src.clone() {
-                                    let b = widgets::button_ex(
-                                        ui,
-                                        p,
-                                        "校验",
-                                        Some(Ic::Check),
-                                        widgets::BtnKind::Ghost,
-                                        true,
-                                        32.0,
-                                    );
-                                    btn_left = btn_left.min(b.rect.left());
-                                    if b.clicked() {
-                                        app.start_verify(src);
-                                    }
-                                }
-                            }
-                            let b = widgets::button(ui, p, "关闭", None, false, true, 32.0);
-                            btn_left = btn_left.min(b.rect.left());
-                            if b.clicked() {
-                                close_window(app);
-                                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                            }
-                        }
-                    });
-                    if !full.is_empty() {
-                        let room = btn_left - 12.0 - row.left();
-                        let f = theme::mono(11.0);
-                        let fits = |s: &str| {
-                            ui.fonts(|fo| {
-                                fo.layout_no_wrap(s.to_owned(), f.clone(), Color32::WHITE)
-                                    .size()
-                                    .x
-                            }) <= room
-                        };
-                        let text = if room < 24.0 {
-                            None
-                        } else if fits(&full) {
-                            Some(full.clone())
-                        } else if let Some(s) = short.filter(|s| fits(s)) {
-                            Some(s)
-                        } else {
-                            Some(widgets::ellipsize(ui, &full, &f, room))
-                        };
-                        if let Some(t) = text {
-                            ui.painter().text(
-                                Pos2::new(row.left(), row.center().y),
-                                Align2::LEFT_CENTER,
-                                t,
-                                f,
-                                color,
+    widgets::controls::task_footer(
+        ctx,
+        height,
+        setup,
+        if setup { p.bg } else { p.surface },
+        p.divider,
+        |ui| {
+            let running = app.running();
+            let setup = app.taskwin.setup;
+            // 左：已用时间 / 结果摘要 / 准备页的产出说明。
+            // 分三档：完整版 → 短版 → 不画。按钮是右对齐的，给摘要的宽度必须
+            // 按按钮的实际占宽算，否则窗口一窄就压到按钮下面
+            let (full, short, color): (String, Option<String>, Color32) =
+                match (&app.task.prog, running) {
+                    (Some(pr), true) => {
+                        let used = widgets::human_time(pr.elapsed());
+                        (
+                            format!("已用 {used}"),
+                            Some(format!("已用 {used}")),
+                            p.text3,
+                        )
+                    }
+                    _ if setup => {
+                        let (t, c) = setup_foot(app);
+                        (t, None, c)
+                    }
+                    // 完成页头部已经写明结果与文件数，底栏左侧不再重复。
+                    _ => (String::new(), None, p.text3),
+                };
+            // 先把右侧按钮摆好，量出最左那颗落在哪里；左边的说明再按剩下的宽度省略。
+            // 以前给按钮留死 240，四颗按钮时（打开归档 / 打开文件夹 / 校验 / 关闭）
+            // 实际占得更宽，窗口一缩窄，文字就压到按钮底下。
+            let row = ui.min_rect();
+            let mut btn_left = f32::INFINITY;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if setup {
+                    // 准备页：主键「开始」贴右，「取消」在它左边（取消 = 不做了，关窗退出）
+                    let en = !app.busy() && app.start_blocker().is_none();
+                    let b = widgets::quick_start(ui, p, en);
+                    btn_left = btn_left.min(b.rect.left());
+                    if b.clicked() && en {
+                        app.start(ui.ctx());
+                    }
+                    if let Some(why) = app.start_blocker() {
+                        b.on_hover_text(why);
+                    }
+                    let b = widgets::quiet_sized(ui, p, "取消", false, 34.);
+                    btn_left = btn_left.min(b.rect.left());
+                    if b.clicked() {
+                        close_window(app);
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                } else if running {
+                    if app.desk.current.as_ref().is_some_and(|r| {
+                        !r.elevated
+                            && r.opts.mode == crate::engine::Mode::Compress
+                            && (r.opts.format == crate::engine::Format::Csa
+                                || (r.opts.format == crate::engine::Format::Zip && !r.encrypted))
+                    }) && app.task.job.is_some()
+                        && app.task.conflict.is_none()
+                    {
+                        if let Some(pr) = &app.task.prog {
+                            let paused = pr.paused();
+                            let b = widgets::button(
+                                ui,
+                                p,
+                                if paused { "继续" } else { "暂停" },
+                                None,
+                                false,
+                                !pr.cancelled(),
+                                32.,
                             );
+                            btn_left = btn_left.min(b.rect.left());
+                            if b.on_hover_text("在下一个文件或分块边界暂停").clicked()
+                            {
+                                pr.set_paused(!paused);
+                            }
                         }
                     }
-                },
-            );
-        });
+                    let b = widgets::button(ui, p, "取消", None, false, true, 32.0);
+                    btn_left = btn_left.min(b.rect.left());
+                    if b.clicked() {
+                        app.cancel_job();
+                        if let Some(pr) = &app.task.prog {
+                            pr.set_phase("正在取消…");
+                        }
+                    }
+                } else {
+                    // 本次任务真正产出的归档：压缩任务看输出文件，解压/校验看来源
+                    let open_arc = if app.task.last_ok {
+                        if app.task.run_is_extract || app.task.run_is_verify {
+                            app.task.src.clone().filter(|p| p.exists())
+                        } else {
+                            app.desk.output.clone().filter(|p| p.is_file())
+                        }
+                    } else {
+                        None
+                    };
+                    // 顺序按视觉从左到右排：关闭 · 校验 · 打开文件夹 · 打开归档（主键贴右）。
+                    // 这一段是 right_to_left 布局，所以先摆最右的主键。
+                    // 任务做完直接进操作窗口：不用回主界面再从右键里找
+                    if let Some(arc) = open_arc {
+                        let b = widgets::button_ex(
+                            ui,
+                            p,
+                            "打开归档",
+                            Some(Ic::Archive),
+                            widgets::BtnKind::Primary,
+                            true,
+                            32.0,
+                        );
+                        btn_left = btn_left.min(b.rect.left());
+                        if b.clicked() {
+                            super::previewwin::open(app, arc);
+                        }
+                    }
+                    // 只在本次任务正常结束时才有「它解出来的那个目录」可开；
+                    // 失败或取消后 last 留的是上一次的结果，不能指过去
+                    if app.task.last_ok && app.task.last.is_some() && !app.task.run_is_verify {
+                        let b = widgets::button_ex(
+                            ui,
+                            p,
+                            "打开文件夹",
+                            Some(Ic::Folder),
+                            widgets::BtnKind::Ghost,
+                            true,
+                            32.0,
+                        );
+                        btn_left = btn_left.min(b.rect.left());
+                        if b.clicked() {
+                            sysdlg::reveal_dir(&app.open_target());
+                        }
+                    }
+                    // 解压成功后可以直接对原归档做完整性校验
+                    if app.task.last_ok && app.task.run_is_extract {
+                        if let Some(src) = app.task.src.clone() {
+                            let b = widgets::button_ex(
+                                ui,
+                                p,
+                                "校验",
+                                Some(Ic::Check),
+                                widgets::BtnKind::Ghost,
+                                true,
+                                32.0,
+                            );
+                            btn_left = btn_left.min(b.rect.left());
+                            if b.clicked() {
+                                app.start_verify(src);
+                            }
+                        }
+                    }
+                    let b = widgets::button(ui, p, "关闭", None, false, true, 32.0);
+                    btn_left = btn_left.min(b.rect.left());
+                    if b.clicked() {
+                        close_window(app);
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                }
+            });
+            if !full.is_empty() {
+                let room = btn_left - 12.0 - row.left();
+                let f = theme::mono(11.0);
+                let fits = |s: &str| {
+                    ui.fonts(|fo| {
+                        fo.layout_no_wrap(s.to_owned(), f.clone(), Color32::WHITE)
+                            .size()
+                            .x
+                    }) <= room
+                };
+                let text = if room < 24.0 {
+                    None
+                } else if fits(&full) {
+                    Some(full.clone())
+                } else if let Some(s) = short.filter(|s| fits(s)) {
+                    Some(s)
+                } else {
+                    Some(widgets::ellipsize(ui, &full, &f, room))
+                };
+                if let Some(t) = text {
+                    ui.painter().text(
+                        Pos2::new(row.left(), row.center().y),
+                        Align2::LEFT_CENTER,
+                        t,
+                        f,
+                        color,
+                    );
+                }
+            }
+        },
+    );
 }
