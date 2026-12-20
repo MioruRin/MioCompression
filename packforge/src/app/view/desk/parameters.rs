@@ -76,8 +76,20 @@ pub(super) fn switch_format(app: &mut App, f: Format) {
 }
 
 // Reserve a shared trailing column without stretching short controls across the page.
+const CONTROL_COLUMN: f32 = 204.;
+const STACKED: &str = "desk-stacked-settings";
+pub(super) fn stacked_form() -> egui::UiBuilder {
+    egui::UiBuilder::new().ui_stack_info(egui::UiStackInfo::default().with_tag(STACKED))
+}
+fn stacked(ui: &Ui) -> bool {
+    ui.stack().iter().any(|node| node.tags().contains(STACKED))
+}
 fn align_control(ui: &mut Ui) {
-    let target = (ui.max_rect().width() * 0.52).clamp(204., 320.);
+    let target = if stacked(ui) {
+        CONTROL_COLUMN
+    } else {
+        (ui.max_rect().width() * 0.52).clamp(204., 320.)
+    };
     ui.add_space((ui.available_width() - target).max(0.));
 }
 
@@ -85,7 +97,14 @@ fn preference_row(ui: &mut Ui, p: &Pal, active: Option<usize>) -> Option<usize> 
     let labels = ["快速", "平衡", "极限"];
     let width = ui.available_width();
     let choices = |ui: &mut Ui| {
-        widgets::segmented_ex(ui, p, "level", &labels, active.unwrap_or(usize::MAX), None)
+        widgets::segmented_ex(
+            ui,
+            p,
+            "level",
+            &labels,
+            active.unwrap_or(usize::MAX),
+            stacked(ui).then_some(CONTROL_COLUMN / 3.),
+        )
     };
     // 自定义提示与档位共用固定行高，滑杆跨过预设值时不改变布局。
     if width < 276. {
@@ -264,6 +283,9 @@ fn rail<N: egui::emath::Numeric>(
             "提高并行度可加快处理，也会增加处理器负载和内存占用。"
         });
         ui.spacing_mut().interact_size.y = theme::CONTROL_H;
+        if stacked(ui) {
+            align_control(ui);
+        }
         let track_width = ui.available_width() - RAIL_VALUE_WIDTH - ui.spacing().item_spacing.x;
         let (r, hit) = ui.allocate_exact_size(
             vec2(track_width.max(22.), theme::CONTROL_H),
@@ -352,6 +374,7 @@ fn rail_keeps_position_across_presets_and_accepts_keyboard_and_double_click() {
         (220., 1.25, true),
         (300., 1.5, true),
         (420., 2., false),
+        (760., 1.5, false),
     ] {
         let ctx = egui::Context::default();
         theme::install_fonts(&ctx);
@@ -368,10 +391,25 @@ fn rail_keeps_position_across_presets_and_accepts_keyboard_and_double_click() {
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         ui.set_width(width);
-                        let _ = preference_row(ui, &p, (level == 3).then_some(1));
-                        let right = ui.max_rect().right();
-                        bounds = rail(ui, &p, "压缩等级", &mut level, 1..=22, 3);
-                        assert!(bounds.right() + RAIL_VALUE_WIDTH <= right + 1.);
+                        let compact = width >= 700.;
+                        let builder = if compact {
+                            stacked_form()
+                        } else {
+                            egui::UiBuilder::new()
+                        };
+                        ui.scope_builder(builder, |ui| {
+                            let _ = preference_row(ui, &p, (level == 3).then_some(1));
+                            let right = ui.max_rect().right();
+                            bounds = rail(ui, &p, "压缩等级", &mut level, 1..=22, 3);
+                            let tail = RAIL_VALUE_WIDTH + ui.spacing().item_spacing.x;
+                            assert!((bounds.right() + tail - right).abs() <= 1.);
+                            if compact {
+                                assert!(bounds.width() + tail <= CONTROL_COLUMN + 1.);
+                            }
+                            if width == 420. {
+                                assert!(bounds.width() > CONTROL_COLUMN);
+                            }
+                        });
                     });
                 },
             );
