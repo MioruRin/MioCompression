@@ -81,6 +81,16 @@ pub fn pick_file(owner: isize, start: &Path, title: &str) -> Option<PathBuf> {
     owned(owner, dialog).pick_file()
 }
 
+pub fn pick_icon(owner: isize, start: &Path) -> Option<PathBuf> {
+    let mut dialog = rfd::FileDialog::new()
+        .set_title("选择程序图标")
+        .add_filter("图标和图片", &["ico", "png", "jpg", "jpeg"]);
+    if start.is_dir() {
+        dialog = dialog.set_directory(start);
+    }
+    owned(owner, dialog).pick_file()
+}
+
 /// 单选文件夹。
 pub fn pick_folder(owner: isize, start: &Path) -> Option<PathBuf> {
     let mut d = rfd::FileDialog::new()

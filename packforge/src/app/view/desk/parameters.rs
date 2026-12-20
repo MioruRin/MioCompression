@@ -554,34 +554,20 @@ fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
     super::super::memory::show(app, ui, p);
     if f == Format::Sfx {
         field_label(ui, p, "程序图标");
-        ui.horizontal(|ui| {
-            let custom = !app.opt.sfx_icon.is_empty();
-            let name = std::path::Path::new(&app.opt.sfx_icon)
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("MioCompression");
-            ui.add_sized(
-                [
-                    (ui.available_width() - if custom { 148. } else { 76. }).max(32.),
-                    28.,
-                ],
-                egui::Label::new(name).truncate(),
-            )
-            .on_hover_text(&app.opt.sfx_icon);
-            if widgets::inline_link(ui, p, "选择图标").clicked() {
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("图标和图片", &["ico", "png", "jpg", "jpeg"])
-                    .pick_file()
-                {
-                    let value = path.to_string_lossy().into_owned();
-                    match crate::engine::sfx_icon::load(&value) {
-                        Ok(_) => app.opt.sfx_icon = value,
-                        Err(e) => app.toast(e.to_string(), true),
-                    }
-                }
-            }
-            if custom && widgets::inline_link(ui, p, "恢复默认").clicked() {
-                app.opt.sfx_icon.clear();
+        ui.push_id("sfx-icon-address", |ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::hover());
+            let mut sk = Sk::new(ui, p, r.min, 1.);
+            if sk
+                .addr_field(
+                    egui::Rect::from_min_size(egui::Pos2::ZERO, r.size()),
+                    &mut app.opt.sfx_icon,
+                    "默认图标",
+                    false,
+                    &["浏览"],
+                )
+                .is_some()
+            {
+                app.pick(PendingPick::SfxIcon);
             }
         });
         field_label(ui, p, "解压窗口标题");

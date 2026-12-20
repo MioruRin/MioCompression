@@ -405,6 +405,11 @@ impl App {
                 .unwrap_or_else(|| self.resolve_out())
         } else if matches!(what, PendingPick::ToolFiles(_)) {
             PathBuf::new()
+        } else if what == PendingPick::SfxIcon {
+            std::path::Path::new(&self.opt.sfx_icon)
+                .parent()
+                .map(PathBuf::from)
+                .unwrap_or_default()
         } else if what == PendingPick::BrowseOut {
             self.resolve_out()
         } else {
@@ -435,6 +440,9 @@ impl App {
         .to_string();
         std::thread::spawn(move || {
             let picked = match what {
+                PendingPick::SfxIcon => {
+                    sysdlg::Picked::Files(sysdlg::pick_icon(owner, &start).into_iter().collect())
+                }
                 PendingPick::AddInputs
                 | PendingPick::PreviewAdd
                 | PendingPick::ToolFiles(0 | 1) => {
@@ -485,6 +493,15 @@ impl App {
                 self.add_inputs(vec![d]);
                 if self.ui.page != Page::Extract {
                     self.ui.page = Page::Compress;
+                }
+            }
+            (PendingPick::SfxIcon, sysdlg::Picked::Files(files)) => {
+                if let Some(path) = files.first() {
+                    let value = path.to_string_lossy().into_owned();
+                    match crate::engine::sfx_icon::load(&value) {
+                        Ok(_) => self.opt.sfx_icon = value,
+                        Err(e) => self.toast(e.to_string(), true),
+                    }
                 }
             }
             (PendingPick::BrowseOut, sysdlg::Picked::Folder(Some(d))) => {

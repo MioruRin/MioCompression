@@ -19,6 +19,7 @@ pub(super) fn create(
     ensure!(opts.codec <= 2, "无效的自解压算法");
     let password = opts.password.as_deref().filter(|p| !p.is_empty());
     let seven = opts.codec == 2 && level > 0;
+    let icon = super::sfx_icon::load(&opts.sfx_icon)?;
     let archive = TempFile::beside(dst);
     if seven {
         archive::create_7z(
@@ -50,7 +51,6 @@ pub(super) fn create(
         out.path(),
         include_bytes!("../../sfx/target/release/mio-sfx.exe"),
     )?;
-    let icon = super::sfx_icon::load(&opts.sfx_icon)?;
     super::sfx_icon::embed(out.path(), &icon)?;
     let mut file = File::options().append(true).open(out.path())?;
     file.write_all(icon.thumbnail_exact(64, 64).to_rgba8().as_raw())?;
@@ -86,7 +86,9 @@ pub(super) fn create(
     file.flush()?;
     drop(file);
     super::error::check(prog)?;
-    Ok(out.commit(dst)?)
+    let size = out.commit(dst)?;
+    super::sfx_icon::refresh(dst);
+    Ok(size)
 }
 
 #[cfg(test)]
@@ -98,13 +100,15 @@ fn standalone_roundtrip() -> Result<()> {
     use std::fs;
     let temp = tempfile::tempdir()?;
     let root = temp.path();
+    let custom = root.join("蓝色测试图标.png");
+    image::RgbaImage::from_pixel(256, 256, image::Rgba([12, 88, 225, 255])).save(&custom)?;
     let src = root.join("样本.txt");
     let data = "中文 data".repeat(2500);
     fs::write(&src, &data)?;
     let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build()?;
     for (codec, level) in [(0, 0), (0, 5), (1, 5), (2, 5)] {
         for encrypted in [false, true] {
-            let dst = root.join(format!("sample-{codec}-{level}-{encrypted}.exe"));
+            let dst = root.join(format!("sample-{codec}-{level}.exe"));
             let opts = JobOptions {
                 mode: Mode::Compress,
                 format: Format::Sfx,
@@ -113,7 +117,7 @@ fn standalone_roundtrip() -> Result<()> {
                 codec,
                 block_mb: 4,
                 sfx_icon: if encrypted {
-                    concat!(env!("CARGO_MANIFEST_DIR"), "/res/miocompression.ico").into()
+                    custom.to_string_lossy().into_owned()
                 } else {
                     String::new()
                 },
@@ -142,6 +146,14 @@ fn standalone_roundtrip() -> Result<()> {
             }
             let pkg = unpack::Package::open(&dst)?;
             assert_eq!(pkg.icon.len(), 16384);
+            if encrypted {
+                assert!(pkg
+                    .icon
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|px| *px == [12, 88, 225, 255]));
+            }
             assert_eq!(pkg.title, "测试");
             assert!(pkg.desktop);
             assert_eq!(pkg.encrypted, encrypted);
@@ -154,7 +166,7 @@ fn standalone_roundtrip() -> Result<()> {
                 };
                 Ok((tmp, w))
             };
-            let dest = dst.with_extension("");
+            let dest = dst.with_extension(if encrypted { "protected" } else { "plain" });
             if encrypted {
                 let (_tmp, w) = work()?;
                 assert!(w
@@ -173,6 +185,15 @@ fn standalone_roundtrip() -> Result<()> {
             )?;
             assert_eq!(fs::read_to_string(dest.join("样本.txt"))?, data);
             let mut bytes = fs::read(&dst)?;
+            if encrypted {
+                // Verify a real PNG resource in the PE, independently of the window data.
+                let mut encoded = std::io::Cursor::new(Vec::new());
+                crate::engine::sfx_icon::load(&opts.sfx_icon)?
+                    .thumbnail_exact(32, 32)
+                    .write_to(&mut encoded, image::ImageFormat::Png)?;
+                let png = encoded.into_inner();
+                assert!(bytes.windows(png.len()).any(|window| window == png));
+            }
             assert_eq!(&bytes[..2], b"MZ");
             let i = bytes.len() - 292;
             bytes[i] ^= 1;

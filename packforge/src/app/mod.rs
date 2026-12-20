@@ -90,6 +90,7 @@ pub(crate) struct PwAsk {
 pub(crate) enum PendingPick {
     /// 只改输出目录（「压缩到…」/「解压到…」/「更改」）
     BrowseOut,
+    SfxIcon,
     /// 往输入列表里加文件
     AddInputs,
     /// 往输入列表里加文件夹
