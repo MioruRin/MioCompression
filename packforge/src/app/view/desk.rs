@@ -354,6 +354,8 @@ pub(super) fn workspace(
         app.ensure_preview(ctx);
     }
     let compact = ctx.screen_rect().width() < 850.;
+    // Keep the file area, stacked settings and footer on the same two edges.
+    let inset = if compact { 54 } else { 30 };
     let panel_bg = p.panel();
     let mut start = false;
     let mut draw_action = |app: &App, ui: &mut Ui, action: Rect| {
@@ -406,7 +408,7 @@ pub(super) fn workspace(
     if !compact {
         egui::SidePanel::right("options")
             .resizable(false)
-            .exact_width((ctx.screen_rect().width() * 0.36).clamp(346., 490.))
+            .exact_width((ctx.screen_rect().width() * 0.32).clamp(346., 420.))
             .show_separator_line(false)
             .frame(Frame::new().fill(panel_bg).inner_margin(egui::Margin {
                 left: 22,
@@ -445,8 +447,8 @@ pub(super) fn workspace(
             Frame::new()
                 .fill(if compact { panel_bg } else { p.bg })
                 .inner_margin(egui::Margin {
-                    left: 30,
-                    right: if compact { 30 } else { 16 },
+                    left: inset,
+                    right: if compact { inset } else { 16 },
                     top: 18,
                     bottom: 18,
                 }),
@@ -504,8 +506,8 @@ pub(super) fn workspace(
     }
     egui::CentralPanel::default()
         .frame(Frame::new().fill(p.bg).inner_margin(egui::Margin {
-            left: 30,
-            right: 16,
+            left: inset,
+            right: inset - SCROLL_GUTTER as i8,
             top: 14,
             bottom: 12,
         }))
