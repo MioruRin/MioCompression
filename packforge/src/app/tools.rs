@@ -254,7 +254,8 @@ pub(super) fn panel(app: &mut super::App, ui: &mut Ui, p: &Pal) {
     }
     ui.add_space(theme::GAP_3);
     let mut pick = false;
-    egui::Frame::new().show(ui, |ui| {
+    widgets::section(ui, p, |ui| {
+        let p = &p.section_controls();
         ui.set_min_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = theme::GAP_2;
         let action = TOOL_LIST[t.mode].3;

@@ -116,9 +116,6 @@ fn group_gap(ui: &mut Ui) {
 fn heading(ui: &mut Ui, s: &str) {
     ui.label(T::new(s).font(theme::semibold(21.)));
 }
-fn overline(ui: &mut Ui, p: &Pal, s: &str) {
-    ui.label(T::new(s).font(theme::mono(11.)).color(p.text3));
-}
 pub(super) fn nav(app: &mut App, ctx: &egui::Context, p: &Pal) {
     let wide = ctx.screen_rect().width() >= 1070. && !app.ui.nav_collapsed;
     let phase = widgets::sidebar_motion(ctx, "main-nav-width", wide);
@@ -221,39 +218,40 @@ pub(super) fn nav(app: &mut App, ctx: &egui::Context, p: &Pal) {
         egui::TopBottomPanel::top("settings-tabs")
             .show_separator_line(false)
             .frame(Frame::new().fill(p.bg).inner_margin(egui::Margin {
-                left: 30,
-                right: 30,
+                left: 24,
+                right: 24,
                 top: 10,
                 bottom: 4,
             }))
             .show(ctx, |ui| {
-                // 设置页导航与其余选择控件统一为分段选择器：定宽格子左对齐，与下方正文左缘对齐
-                let tabs = [
-                    (Page::Settings, "常规与归档"),
-                    (Page::Appearance, "外观"),
-                    (Page::Engine, "性能与引擎"),
-                    (Page::Integrate, "系统集成"),
-                    (Page::About, "关于"),
-                ];
-                let opts: Vec<&str> = tabs.iter().map(|(_, n)| *n).collect();
-                let cur = tabs
-                    .iter()
-                    .position(|(pg, _)| *pg == app.ui.page)
-                    .unwrap_or(0);
-                if let Some(i) =
-                    widgets::segmented_ex(ui, p, "settings-tab", &opts, cur, Some(132.))
-                {
-                    app.ui.page = tabs[i].0;
-                    app.ui.assoc_cache = None;
-                }
+                widgets::page_column(ui, |ui| {
+                    // 设置页导航与其余选择控件统一为分段选择器：定宽格子左对齐，与下方正文左缘对齐
+                    let tabs = [
+                        (Page::Settings, "常规与归档"),
+                        (Page::Appearance, "外观"),
+                        (Page::Engine, "性能与引擎"),
+                        (Page::Integrate, "系统集成"),
+                        (Page::About, "关于"),
+                    ];
+                    let opts: Vec<&str> = tabs.iter().map(|(_, n)| *n).collect();
+                    let cur = tabs
+                        .iter()
+                        .position(|(pg, _)| *pg == app.ui.page)
+                        .unwrap_or(0);
+                    if let Some(i) =
+                        widgets::segmented_ex(ui, p, "settings-tab", &opts, cur, Some(132.))
+                    {
+                        app.ui.page = tabs[i].0;
+                        app.ui.assoc_cache = None;
+                    }
+                });
             });
     }
 }
 fn general(app: &mut App, ui: &mut Ui, p: &Pal) {
     heading(ui, "常规与归档");
     ui.add_space(8.);
-    widgets::section_frame(p).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+    widgets::section(ui, p, |ui| {
         widgets::switch_row(ui, p, &mut app.opt.open_after, "任务完成后打开输出文件夹");
         ui.separator();
         widgets::switch_row(
@@ -267,10 +265,9 @@ fn general(app: &mut App, ui: &mut Ui, p: &Pal) {
         widgets::warning(ui, p, "密码库仅做混淆，共用电脑请勿保存敏感密码。");
     });
     ui.add_space(20.);
-    ui.label(T::new("快捷键").font(theme::semibold(16.)));
+    widgets::section_title(ui, p, "快捷键");
     ui.add_space(8.);
-    widgets::section_frame(p).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+    widgets::section(ui, p, |ui| {
         for (action, keys) in [
             ("添加文件", "Ctrl + O"),
             ("添加文件夹", "Ctrl + Shift + O"),
@@ -318,35 +315,32 @@ pub(super) fn workspace(
         Page::History | Page::Settings | Page::Integrate | Page::Engine | Page::About
     ) {
         egui::CentralPanel::default()
-            .frame(
-                Frame::new()
-                    .fill(p.bg)
-                    .inner_margin(egui::Margin::symmetric(30, widgets::PAGE_TOP)),
-            )
+            .frame(Frame::new().fill(p.bg).inner_margin(egui::Margin {
+                left: 24,
+                right: 10,
+                top: widgets::PAGE_TOP,
+                bottom: widgets::PAGE_TOP,
+            }))
             .show(ctx, |ui| {
                 let ui = &mut transition.content(ui);
                 let page = app.page_key();
+                ui.spacing_mut().scroll.floating_allocated_width = 0.;
                 ScrollArea::vertical()
                     .auto_shrink([false, true])
                     .id_salt(page)
                     .show(ui, |ui| {
-                        // 为浮动滚动条留出独立的交互空间。
-                        ui.set_max_width((ui.available_width() - 14.).max(1.));
-                        ui.spacing_mut().item_spacing.y = 10.;
+                        ui.set_max_width((ui.available_width() - SCROLL_GUTTER).max(1.));
+                        ui.spacing_mut().item_spacing.y = 8.;
                         ui.spacing_mut().interact_size.y = theme::CONTROL_H;
-                        if app.ui.page == Page::About {
-                            return about(app, ui, p);
-                        }
-                        if app.ui.page == Page::Engine {
-                            return engine_page(app, ui, p);
-                        }
-                        if app.ui.page == Page::Integrate {
-                            return integrate(app, ui, p);
-                        }
-                        if app.ui.page == Page::Settings {
-                            general(app, ui, p)
+                        if app.ui.page == Page::History {
+                            history::show(app, ui, p);
                         } else {
-                            history::show(app, ui, p)
+                            widgets::page_column(ui, |ui| match app.ui.page {
+                                Page::About => about(app, ui, p),
+                                Page::Engine => engine_page(app, ui, p),
+                                Page::Integrate => integrate(app, ui, p),
+                                _ => general(app, ui, p),
+                            });
                         }
                     });
             });
@@ -360,7 +354,7 @@ pub(super) fn workspace(
         app.ensure_preview(ctx);
     }
     let compact = ctx.screen_rect().width() < 850.;
-    let panel_bg = theme::mix(p.bg, p.surface, 0.58);
+    let panel_bg = p.panel();
     let mut start = false;
     let mut draw_action = |app: &App, ui: &mut Ui, action: Rect| {
         let hit = ui.interact(action, ui.id().with("start"), Sense::click());

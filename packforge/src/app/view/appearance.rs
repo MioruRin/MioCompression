@@ -166,11 +166,7 @@ pub(super) fn appearance(app: &mut App, sk: &mut Sk) -> f32 {
     } else {
         400.
     };
-    sk.fill(
-        sk.rect(0., top, DW, h),
-        theme::RADIUS as f32,
-        p.form_surface(),
-    );
+    sk.fill(sk.rect(0., top, DW, h), theme::RADIUS as f32, p.section());
     sk.text(
         PAD_X,
         top + 32.,
@@ -188,7 +184,7 @@ pub(super) fn appearance(app: &mut App, sk: &mut Sk) -> f32 {
         &sk.painter(),
         switch.right_center() - egui::vec2(16., 0.),
         &p,
-        if enabled { 1. } else { 0. },
+        widgets::motion(sk.ui.ctx(), resp.id.with("switch"), enabled, 0.16),
     );
     if resp.clicked() {
         app.ui.prefs.colors.enabled = !enabled;

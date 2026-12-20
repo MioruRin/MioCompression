@@ -313,6 +313,27 @@ fn readable(mut c: Color32, bg: Color32, target: f32) -> Color32 {
     c
 }
 impl Pal {
+    /// The settings group sits above the canvas. Editable controls retain card.
+    pub fn section(&self) -> Color32 {
+        if lum(self.card) < 0.18 {
+            mix(self.card, self.bg, 0.3)
+        } else {
+            mix(self.card, Color32::WHITE, 0.72)
+        }
+    }
+    /// Keep form fields visible against a group of settings without adding borders.
+    pub fn section_controls(&self) -> Self {
+        let mut local = *self;
+        local.card = mix(
+            self.section(),
+            self.text,
+            if lum(self.card) < 0.18 { 0.075 } else { 0.045 },
+        );
+        local
+    }
+    pub fn panel(&self) -> Color32 {
+        self.surface
+    }
     /// Keep form hosts distinct from the standard input fill, including in custom palettes.
     pub fn form_surface(&self) -> Color32 {
         if lum(self.card) < 0.18 {
@@ -664,5 +685,20 @@ fn custom_button_does_not_recolor_fields_or_status() {
         let p = colors.resolve(dark, "compress");
         assert_eq!(p.sidebar_palette().surface, inverse);
         assert_ne!(p.sidebar_palette().text, p.text);
+    }
+}
+
+#[test]
+fn sections_keep_control_and_panel_roles_distinct() {
+    for dark in [false, true] {
+        for preset in [Preset::Warm, Preset::Pink, Preset::Mint] {
+            let p = palette(dark, preset);
+            let local = p.section_controls();
+            assert_ne!(p.section(), p.bg);
+            assert_ne!(p.section(), p.panel());
+            assert_ne!(local.card, p.section());
+            assert_eq!(local.warn, p.warn);
+            assert_eq!(local.primary, p.primary);
+        }
     }
 }

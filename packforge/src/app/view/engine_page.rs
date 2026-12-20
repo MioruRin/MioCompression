@@ -1,52 +1,47 @@
 use super::*;
 pub(super) fn engine_page(app: &App, ui: &mut egui::Ui, p: &Pal) {
     let hw = &app.sys.hw;
-    ui.heading("性能与引擎");
-    ui.add_space(6.);
-    ui.label(egui::RichText::new(&hw.model).size(17.));
-    ui.colored_label(
-        p.text2,
-        format!("{}    /    {}", app.sys.os_label, hw.accel_summary()),
-    );
-    ui.add_space(14.);
-    egui::Frame::new()
-        .fill(p.surface)
-        .inner_margin(14)
-        .show(ui, |ui| {
-            ui.columns(4, |cols| {
-                for (col, (label, value)) in cols.iter_mut().zip([
-                    ("物理核心", hw.physical.to_string()),
-                    ("逻辑处理器", hw.logical.to_string()),
-                    (
-                        "内存",
-                        app.sys
-                            .ram_gb
-                            .map(|v| format!("{v:.0} GB"))
-                            .unwrap_or_else(|| "—".into()),
-                    ),
-                    ("工作线程", app.opt.threads.to_string()),
-                ]) {
-                    col.colored_label(p.text2, label);
-                    col.label(egui::RichText::new(value).font(theme::semibold(21.)));
-                }
-            });
+    ui.label(egui::RichText::new("性能与引擎").font(theme::semibold(21.)));
+    ui.add_space(8.);
+    widgets::section(ui, p, |ui| {
+        ui.label(egui::RichText::new(&hw.model).size(17.));
+        ui.colored_label(
+            p.text2,
+            format!("{}    /    {}", app.sys.os_label, hw.accel_summary()),
+        );
+        ui.separator();
+        ui.columns(4, |cols| {
+            for (col, (label, value)) in cols.iter_mut().zip([
+                ("物理核心", hw.physical.to_string()),
+                ("逻辑处理器", hw.logical.to_string()),
+                (
+                    "内存",
+                    app.sys
+                        .ram_gb
+                        .map(|v| format!("{v:.0} GB"))
+                        .unwrap_or_else(|| "—".into()),
+                ),
+                ("工作线程", app.opt.threads.to_string()),
+            ]) {
+                col.colored_label(p.text2, label);
+                col.label(egui::RichText::new(value).font(theme::semibold(21.)));
+            }
         });
+    });
     ui.add_space(20.);
-    ui.label(egui::RichText::new("算法与后端").size(17.));
+    widgets::section_title(ui, p, "算法与后端");
     let row = |ui: &mut egui::Ui, items: [&str; 6], header: bool| {
         let (r, _) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), if header { 30. } else { 34. }),
             Sense::hover(),
         );
-        if header {
-            ui.painter().rect_filled(r, crate::theme::RADIUS, p.surface);
-        } else {
+        if !header {
             ui.painter()
-                .hline(r.x_range(), r.bottom(), Stroke::new(1., p.divider));
+                .hline(r.x_range(), r.top(), Stroke::new(1., p.divider));
         }
         for (i, (s, x)) in items
             .iter()
-            .zip([0.016, 0.225, 0.365, 0.66, 0.80, 0.935])
+            .zip([0., 0.225, 0.365, 0.66, 0.80, 0.935])
             .enumerate()
         {
             let font = if header || r.width() < 560. {
@@ -74,7 +69,7 @@ pub(super) fn engine_page(app: &App, ui: &mut egui::Ui, p: &Pal) {
         }
     };
     ui.add_space(8.);
-    ui.scope(|ui| {
+    widgets::section(ui, p, |ui| {
         ui.spacing_mut().item_spacing.y = 0.;
         row(
             ui,
@@ -103,7 +98,7 @@ pub(super) fn engine_page(app: &App, ui: &mut egui::Ui, p: &Pal) {
         }
     });
     ui.add_space(10.);
-    ui.colored_label(p.text2, "速度和压缩率为相对评分，实际结果取决于文件内容。");
+    widgets::description(ui, p, "速度和压缩率为相对评分，实际结果取决于文件内容。");
     ui.add_space(10.);
     ui.collapsing("当前 CSA 参数", |ui| {
         ui.label(format!(

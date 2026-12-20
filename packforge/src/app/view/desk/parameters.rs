@@ -610,12 +610,7 @@ pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
     ui.spacing_mut().button_padding = vec2(10., 6.);
     ui.spacing_mut().interact_size.y = theme::CONTROL_H;
     if !app.quick && ui.ctx().screen_rect().width() >= 850. {
-        ui.horizontal(|ui| {
-            heading(ui, if ext { "解压设置" } else { "压缩设置" });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                overline(ui, p, if ext { "02   EXTRACT" } else { "01   COMPRESS" })
-            });
-        });
+        heading(ui, if ext { "解压设置" } else { "压缩设置" });
         ui.add_space(12.);
     }
     if !ext {

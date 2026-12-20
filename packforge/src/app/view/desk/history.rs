@@ -28,7 +28,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, p: &Pal) {
     });
     ui.add_space(theme::GAP_2);
     if active || waiting > 0 {
-        egui::Frame::new().show(ui, |ui| {
+        widgets::section(ui, p, |ui| {
             ui.set_min_width(ui.available_width());
             crate::app::queue::panel(app, ui);
         });
@@ -86,7 +86,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, p: &Pal) {
         }
     }
     let mut reload = None;
-    egui::Frame::new().show(ui, |ui| {
+    widgets::section(ui, p, |ui| {
         ui.set_min_width(ui.available_width());
         if n == 0 {
             ui.vertical_centered(|ui| {

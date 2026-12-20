@@ -36,16 +36,7 @@ pub(super) fn integrate(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     let mut clear_all_default = false;
     // 写注册表的动作在后台一件一件做：没做完之前按钮按住，免得重复排队
     let assoc_busy = app.ui.assoc_job.is_some() || !app.ui.assoc_queue.is_empty();
-    ui.horizontal(|ui| {
-        ui.heading("系统集成");
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(
-                egui::RichText::new("INTEGRATION")
-                    .font(theme::mono(11.))
-                    .color(p.text3),
-            );
-        });
-    });
+    ui.label(egui::RichText::new("系统集成").font(theme::semibold(21.)));
     ui.add_space(8.);
     let defaults = ui
         .data(|d| d.get_temp::<bool>(egui::Id::new("assoc-tab")))
@@ -86,108 +77,106 @@ pub(super) fn integrate(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     );
     ui.data_mut(|d| d.insert_temp(egui::Id::new("assoc-tab"), tab));
     ui.add_space(8.);
-    ui.label(
-        egui::RichText::new(if tab {
-            "双击所选格式时，用 MioCompression 打开。"
-        } else {
-            "勾选后立即加入 Windows「打开方式」。取消关联也会移除相应的默认设置。"
-        })
-        .size(13.5)
-        .color(p.text2),
-    );
-    ui.add_enabled_ui(loaded && !assoc_busy, |ui| {
-        let wide = ui.available_width() >= 530.;
-        let indent = if wide { 128. } else { 0. };
-        let cols = (((ui.available_width() - indent) / 80.) as usize).clamp(1, 6);
-        ui.spacing_mut().item_spacing.y = 4.;
-        for (g, title) in ["常用格式", "压缩格式", "镜像与软件包"].iter().enumerate()
-        {
-            ui.add_space(10.);
-            if wide {
-                ui.painter().text(
-                    ui.next_widget_position() + egui::vec2(0., 15.),
-                    egui::Align2::LEFT_CENTER,
-                    *title,
-                    theme::semibold(13.),
-                    p.text,
-                );
+    widgets::section(ui, p, |ui| {
+        ui.label(
+            egui::RichText::new(if tab {
+                "双击所选格式时，用 MioCompression 打开。"
             } else {
-                ui.strong(*title);
-            }
-            let entries: Vec<_> = kinds
-                .iter()
-                .enumerate()
-                .filter(|(_, k)| group(k.ext) == g)
-                .collect();
-            for row in entries.chunks(cols) {
-                ui.horizontal(|ui| {
-                    if wide {
-                        ui.add_space(indent - ui.spacing().item_spacing.x);
-                    }
-                    let gap = ui.spacing().item_spacing.x;
-                    let width = ((ui.available_width() + gap) / cols as f32 - gap).min(120.);
-                    for &(i, k) in row {
-                        let value = if tab { &mut def[i] } else { &mut reg[i] };
-                        let changed = ui
-                            .push_id((tab, k.ext), |ui| {
-                                widgets::check_cell(ui, p, value, &k.ext.to_uppercase(), width)
-                            })
-                            .inner
-                            .changed();
-                        if changed {
-                            if tab {
-                                if def[i] {
-                                    reg[i] = true;
+                "勾选后立即加入 Windows「打开方式」。取消关联也会移除相应的默认设置。"
+            })
+            .size(12.)
+            .color(p.text3),
+        );
+        ui.add_enabled_ui(loaded && !assoc_busy, |ui| {
+            let wide = ui.available_width() >= 530.;
+            let indent = if wide { 128. } else { 0. };
+            let cols = (((ui.available_width() - indent) / 80.) as usize).clamp(1, 6);
+            ui.spacing_mut().item_spacing.y = 4.;
+            for (g, title) in ["常用格式", "压缩格式", "镜像与软件包"].iter().enumerate()
+            {
+                ui.add_space(10.);
+                if wide {
+                    ui.painter().text(
+                        ui.next_widget_position() + egui::vec2(0., 15.),
+                        egui::Align2::LEFT_CENTER,
+                        *title,
+                        theme::semibold(13.),
+                        p.text,
+                    );
+                } else {
+                    ui.strong(*title);
+                }
+                let entries: Vec<_> = kinds
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, k)| group(k.ext) == g)
+                    .collect();
+                for row in entries.chunks(cols) {
+                    ui.horizontal(|ui| {
+                        if wide {
+                            ui.add_space(indent - ui.spacing().item_spacing.x);
+                        }
+                        let gap = ui.spacing().item_spacing.x;
+                        let width = ((ui.available_width() + gap) / cols as f32 - gap).min(120.);
+                        for &(i, k) in row {
+                            let value = if tab { &mut def[i] } else { &mut reg[i] };
+                            let changed = ui
+                                .push_id((tab, k.ext), |ui| {
+                                    widgets::check_cell(ui, p, value, &k.ext.to_uppercase(), width)
+                                })
+                                .inner
+                                .changed();
+                            if changed {
+                                if tab {
+                                    if def[i] {
+                                        reg[i] = true;
+                                    }
+                                    toggle_def.push(i);
+                                } else {
+                                    if !reg[i] {
+                                        def[i] = false;
+                                    }
+                                    toggle_reg.push(i);
                                 }
-                                toggle_def.push(i);
-                            } else {
-                                if !reg[i] {
-                                    def[i] = false;
-                                }
-                                toggle_reg.push(i);
                             }
                         }
-                    }
-                });
+                    });
+                }
+                if g < 2 {
+                    ui.add_space(6.);
+                    ui.separator();
+                }
             }
-            if g < 2 {
-                ui.add_space(6.);
-                ui.separator();
-            }
-        }
-        ui.add_space(10.);
-        ui.separator();
-        ui.add_space(10.);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 16.;
-            if tab {
-                set_all_default = widgets::quiet_action(ui, p, "全部设为默认", false).clicked();
-                clear_all_default = widgets::quiet_action(ui, p, "全部还原", false).clicked();
-                open_settings = widgets::quiet_action(ui, p, "Windows 默认应用", false).clicked();
-            } else {
-                widgets::check(ui, p, &mut app.ui.paint_icons, "同时更新图标");
-                let label = if reg.iter().any(|b| *b) {
-                    "修复已选关联"
+            ui.add_space(10.);
+            ui.separator();
+            ui.add_space(10.);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 16.;
+                if tab {
+                    set_all_default = widgets::quiet_action(ui, p, "全部设为默认", false).clicked();
+                    clear_all_default = widgets::quiet_action(ui, p, "全部还原", false).clicked();
+                    open_settings =
+                        widgets::quiet_action(ui, p, "Windows 默认应用", false).clicked();
                 } else {
-                    "关联所有格式"
-                };
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    do_unregister = widgets::quiet_action(ui, p, "移除全部关联", true).clicked();
-                    do_register = widgets::quiet_action(ui, p, label, false).clicked();
-                });
-            }
+                    widgets::check(ui, p, &mut app.ui.paint_icons, "同时更新图标");
+                    let label = if reg.iter().any(|b| *b) {
+                        "修复已选关联"
+                    } else {
+                        "关联所有格式"
+                    };
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        do_unregister =
+                            widgets::quiet_action(ui, p, "移除全部关联", true).clicked();
+                        do_register = widgets::quiet_action(ui, p, label, false).clicked();
+                    });
+                }
+            });
         });
     });
-    ui.add_space(theme::GAP_4);
-    ui.separator();
-    ui.add_space(theme::GAP_3);
-    ui.horizontal_wrapped(|ui| {
-        ui.label(
-            egui::RichText::new("资源管理器右键菜单")
-                .font(theme::semibold(16.))
-                .color(p.text),
-        );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    ui.add_space(16.);
+    widgets::section_title(ui, p, "资源管理器右键菜单");
+    widgets::section(ui, p, |ui| {
+        ui.horizontal(|ui| {
             ui.label(
                 egui::RichText::new(if menu_ok {
                     "已安装"
@@ -196,47 +185,36 @@ pub(super) fn integrate(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
                 } else {
                     "组件缺失"
                 })
-                .size(13.)
                 .color(if menu_ok { p.ok } else { p.text2 }),
             );
-            ui.label(egui::RichText::new("▪").size(13.).color(if menu_ok {
-                p.ok
-            } else {
-                p.text3
-            }));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if menu_ok {
+                    menu_uninstall = widgets::quiet_action(ui, p, "卸载", true).clicked();
+                }
+                menu_install = ui
+                    .add_enabled_ui(menu_ready, |ui| {
+                        widgets::quiet_action(
+                            ui,
+                            p,
+                            if menu_ok {
+                                "修复菜单"
+                            } else {
+                                "安装菜单"
+                            },
+                            false,
+                        )
+                    })
+                    .inner
+                    .clicked();
+            });
         });
-    });
-    ui.add_space(theme::GAP_1);
-    ui.label(
-        egui::RichText::new("在文件或文件夹的右键菜单中添加压缩和解压入口，仅对当前用户生效。")
-            .size(13.)
-            .color(p.text2),
-    );
-    ui.add_space(theme::GAP_3);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = theme::GAP_2;
-        menu_install = ui
-            .add_enabled_ui(menu_ready, |ui| {
-                widgets::quiet_action(
-                    ui,
-                    p,
-                    if menu_ok {
-                        "修复菜单"
-                    } else {
-                        "安装菜单"
-                    },
-                    false,
-                )
-            })
-            .inner
-            .clicked();
-        if menu_ok {
-            menu_uninstall = widgets::quiet_action(ui, p, "卸载", true).clicked();
-        }
+        widgets::description(
+            ui,
+            p,
+            "在文件和文件夹的右键菜单中添加压缩和解压入口，仅对当前用户生效。",
+        );
     });
     ui.add_space(theme::GAP_4);
-    ui.separator();
-    ui.add_space(theme::GAP_2);
     egui::CollapsingHeader::new(
         egui::RichText::new("命令行用法")
             .font(theme::semibold(14.))

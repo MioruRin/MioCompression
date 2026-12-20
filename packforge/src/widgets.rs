@@ -2166,11 +2166,30 @@ pub fn choice<V: PartialEq + Copy>(ui: &mut Ui, p: &Pal, key: &str, v: &mut V, a
     });
 }
 
-pub fn section_frame(p: &Pal) -> egui::Frame {
+pub fn page_column(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
+    let mut area = ui.available_rect_before_wrap();
+    let inset = ((area.width() - crate::layout::DW) * 0.5).max(0.);
+    area = area.shrink2(egui::vec2(inset, 0.));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(area), contents);
+}
+
+pub fn section_title(ui: &mut Ui, p: &Pal, title: &str) {
+    ui.label(
+        egui::RichText::new(title)
+            .font(theme::semibold(16.))
+            .color(p.text),
+    );
+}
+
+pub fn section(ui: &mut Ui, p: &Pal, contents: impl FnOnce(&mut Ui)) {
     egui::Frame::new()
-        .fill(p.card)
+        .fill(p.section())
         .corner_radius(theme::RADIUS)
-        .inner_margin(egui::Margin::symmetric(18, 14))
+        .inner_margin(egui::Margin::symmetric(16, 14))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            contents(ui);
+        });
 }
 
 pub fn paint_switch(painter: &egui::Painter, center: Pos2, p: &theme::Pal, t: f32) {

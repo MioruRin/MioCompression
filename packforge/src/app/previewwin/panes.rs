@@ -47,7 +47,7 @@ pub(super) fn body(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     sk.fill(full, 0.0, p.bg);
 
     if side_w > 0. {
-        sk.fill(side, 0., p.surface);
+        sk.fill(side, 0., p.panel());
         let mut child = sk.ui.new_child(egui::UiBuilder::new().max_rect(side));
         child.set_clip_rect(side.intersect(full));
         child.set_opacity(egui::remap_clamp(tree_t, 0.4..=1., 0.0..=1.));
@@ -81,7 +81,7 @@ pub(super) fn body(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         draw_side(app, &mut sk.sub(tree), p, tree);
     }
     if panel_w > 0. {
-        sk.fill(panel, 0., p.card);
+        sk.fill(panel, 0., p.panel());
         let mut child = sk.ui.new_child(egui::UiBuilder::new().max_rect(panel));
         child.set_clip_rect(panel.intersect(full));
         child.set_opacity(egui::remap_clamp(peek_t, 0.45..=1., 0.0..=1.));

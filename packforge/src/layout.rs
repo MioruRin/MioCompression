@@ -348,7 +348,7 @@ impl<'a, 'b> Sk<'a, 'b> {
     /// 卡片：填充 + 1px 描边
     pub fn card(&self, x: f32, y: f32, w: f32, h: f32) {
         let r = self.rect(x, y, w, h);
-        self.fill(r, theme::RADIUS as f32, self.pal.card);
+        self.fill(r, theme::RADIUS as f32, self.pal.section());
     }
 
     /// 卡高由末行中心算出来：末行 + `TAIL_DY` 就是卡底。
@@ -498,37 +498,15 @@ impl<'a, 'b> Sk<'a, 'b> {
     /// 段标题：左侧小字 + 细线 + 右侧说明。`y` 是这一行的中心线。
     pub fn sec(&self, y: f32, title: &str, tail: Option<(&str, Color32)>) {
         self.text(
-            0.0,
+            0.,
             y,
             Align2::LEFT_CENTER,
             title,
-            theme::ui(12.0),
-            self.pal.text3,
+            theme::semibold(16.),
+            self.pal.text,
         );
-        let tw = self.measure(title, &theme::ui(12.0));
-        let tail_x = match &tail {
-            Some((s, _)) => {
-                let f = theme::ui(11.5);
-                let w = self.measure(s, &f);
-                self.text(
-                    DW,
-                    y,
-                    Align2::RIGHT_CENTER,
-                    s,
-                    f,
-                    tail.as_ref().map(|t| t.1).unwrap_or(self.pal.text3),
-                );
-                DW - w - 12.0
-            }
-            None => DW,
-        };
-        if tail_x > tw + 20.0 {
-            let r = Rect::from_min_size(
-                Pos2::new(self.x(tw + 12.0), self.y(y) - 0.5),
-                Vec2::new(self.w(tail_x - tw - 12.0), 1.0),
-            );
-            self.painter()
-                .rect_filled(r, CornerRadius::ZERO, self.pal.divider);
+        if let Some((label, color)) = tail {
+            self.text(DW, y, Align2::RIGHT_CENTER, label, theme::ui(11.5), color);
         }
     }
 

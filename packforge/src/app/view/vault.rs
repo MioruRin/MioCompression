@@ -7,10 +7,7 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
     if let Some(error) = app.pw.vault.error.take() {
         app.toast(error, true);
     }
-    sk.head(
-        "密码库",
-        "仅在勾选记住密码后保存。密码库仅做混淆，共用电脑请勿保存敏感密码。",
-    );
+    sk.head("密码库", "管理已保存的解压密码和备注。");
 
     let bw = sk.measure("添加密码", &theme::semibold(14.)) + 23.;
     let br = sk.rect(DW - bw, -4., bw, 34.);
@@ -179,7 +176,7 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
 
     // 保存位置说明
     let mut y = TOP + ch + 24.0;
-    sk.sec(y, "这些密码保存在哪里", Some(("清空密码库", p.err)));
+    sk.sec(y, "保存与保护", Some(("清空密码库", p.err)));
     let wipe = {
         let f = theme::ui(11.5);
         let w = sk.measure("清空密码库", &f);
@@ -201,7 +198,7 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
 
     y += theme::GAP_6;
     let info_last = y + TAIL_DY + 2.0 * 30.0;
-    sk.card_auto(0.0, y, DW, info_last);
+    sk.card_auto(0.0, y, DW, info_last + 36.);
     let loc = {
         let mut s = crate::vault::Vault::path().display().to_string();
         if let Ok(ad) = std::env::var("APPDATA") {
@@ -212,14 +209,8 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
     let row0 = y + TAIL_DY;
     for (i, (k, v)) in [
         ("保存位置", loc.as_str()),
-        (
-            "保护方式",
-            "字节混淆，不是加密——能挡住随意一瞥，挡不住有意读取。",
-        ),
-        (
-            "适用场景",
-            "只放解压密码这类一次性信息，不要保存网银与常用账号。",
-        ),
+        ("保护方式", "仅做字节混淆，未加密。"),
+        ("适用场景", "仅用于归档解压。"),
     ]
     .iter()
     .enumerate()
@@ -234,30 +225,16 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
         }
     }
 
-    // 明文警告条
-    y = info_last + TAIL_DY + 20.0;
-    let wr = sk.rect(0.0, y, DW, 44.0);
-    sk.fill(wr, theme::RADIUS as f32, theme::alpha(p.warn, 20));
-    sk.stroke(wr, theme::RADIUS as f32, theme::alpha(p.warn, 56), 1.0);
-    widgets::icon(
-        &sk.painter(),
-        Pos2::new(sk.x(24.0), sk.y(y + 22.0)),
-        15.0,
-        Ic::Warn,
-        p.warn,
-        1.8,
-        p.card,
-    );
+    sk.hair(18., info_last + 17., DW - 36.);
     sk.text(
-        40.0,
-        y + 22.0,
+        18.,
+        info_last + 36.,
         Align2::LEFT_CENTER,
-        "密码以明文语义保存，只是做了混淆。共用电脑请勿使用此功能。",
-        theme::ui(12.0),
-        theme::mix(p.warn, p.text, 0.25),
+        "共用电脑请勿保存敏感密码。",
+        theme::ui(12.),
+        p.warn,
     );
-
-    y += 44.0 + theme::GAP_6;
+    y = info_last + 36. + TAIL_DY + theme::GAP_6;
     sk.sec(y, "自动收集规则", None);
     y += theme::GAP_6;
     let rule0 = y + TAIL_DY;
