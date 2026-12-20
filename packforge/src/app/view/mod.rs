@@ -171,6 +171,7 @@ pub fn shell(app: &mut App, ctx: &egui::Context) {
             toast(ctx, &pal, &msg, err, t0);
         }
     }
+    widgets::fade_scrim(ctx, &pal);
     drop_overlay(app, ctx, &pal);
 }
 
@@ -191,6 +192,7 @@ pub(crate) fn task_modals(app: &mut App, ctx: &egui::Context, p: &Pal) {
     if app.quick {
         close_confirm_modal(app, ctx, p);
     }
+    widgets::fade_scrim(ctx, p);
     if let Some((msg, t0, err)) = app.ui.toast.clone() {
         if app.ui.toast_task || app.quick {
             toast(ctx, p, &msg, err, t0);

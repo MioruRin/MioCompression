@@ -118,7 +118,11 @@ impl App {
 
     /// 换页淡入：0.18s 内从 0 到 1，内容同时上浮 6px。
     pub(super) fn page_anim(&self) -> f32 {
-        (self.ui.page_t0.elapsed().as_secs_f32() / 0.18).clamp(0.0, 1.0)
+        if crate::widgets::noanim() {
+            return 1.;
+        }
+        let t = (self.ui.page_t0.elapsed().as_secs_f32() / 0.18).clamp(0.0, 1.0);
+        t * t * (3. - 2. * t)
     }
 }
 

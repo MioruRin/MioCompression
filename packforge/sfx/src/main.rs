@@ -108,6 +108,7 @@ fn conflict_picker(ui: &mut egui::Ui, mode: &mut Option<Choice>) {
     controls::baseline(ui, rect, phase, Color32::from_gray(185));
     header(ui);
     controls::Popup {
+        phase,
         id,
         height: 120.,
         search: false,

@@ -90,7 +90,7 @@ pub(super) fn integrate(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         ui.add_enabled_ui(loaded && !assoc_busy, |ui| {
             let wide = ui.available_width() >= 530.;
             let indent = if wide { 128. } else { 0. };
-            let cols = (((ui.available_width() - indent) / 80.) as usize).clamp(1, 6);
+            let cols = (((ui.available_width() - indent) / 78.) as usize).clamp(1, 6);
             ui.spacing_mut().item_spacing.y = 4.;
             for (g, title) in ["常用格式", "压缩格式", "镜像与软件包"].iter().enumerate()
             {
@@ -117,7 +117,7 @@ pub(super) fn integrate(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
                             ui.add_space(indent - ui.spacing().item_spacing.x);
                         }
                         let gap = ui.spacing().item_spacing.x;
-                        let width = ((ui.available_width() + gap) / cols as f32 - gap).min(120.);
+                        let width = ((ui.available_width() + gap) / cols as f32 - gap).min(136.);
                         for &(i, k) in row {
                             let value = if tab { &mut def[i] } else { &mut reg[i] };
                             let changed = ui
@@ -173,7 +173,7 @@ pub(super) fn integrate(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
             });
         });
     });
-    ui.add_space(16.);
+    ui.add_space(20.);
     widgets::section_title(ui, p, "资源管理器右键菜单");
     widgets::section(ui, p, |ui| {
         ui.horizontal(|ui| {

@@ -133,7 +133,10 @@ pub(super) fn paint_selection<'a>(
             app.pv.hits.is_some(),
         ));
         let marker = widgets::slide_rect(s.ui.ctx(), id, selected, row(0).min, row(i));
-        selected_row(s, p, marker);
+        let t = 1. - ((marker.top() - row(i).top()).abs() / row(i).height().max(1.)).min(1.);
+        let mut palette = *p;
+        palette.sel = p.sel.gamma_multiply(0.7 + 0.3 * t);
+        selected_row(s, &palette, marker);
     }
 }
 

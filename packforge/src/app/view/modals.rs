@@ -26,7 +26,7 @@ pub(super) fn modal<R>(
     if a < 1.0 {
         ctx.request_repaint_after(std::time::Duration::from_millis(16));
     }
-    let lift = (1.0 - a) * 5.0;
+    let lift = (1.0 - a) * 4.0;
 
     let mut ui = overlay_ui(ctx, id, screen);
     ui.set_opacity(a);

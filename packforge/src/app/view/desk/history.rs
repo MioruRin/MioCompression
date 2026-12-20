@@ -177,25 +177,31 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, p: &Pal) {
                     },
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if r.opts.entries.is_none()
-                        && widgets::link_action(
-                            ui,
-                            p,
-                            if failed {
-                                "载入重试"
-                            } else {
-                                "重新载入"
-                            },
-                            !app.busy(),
-                        )
-                        .on_hover_text("恢复文件列表和任务参数，密码需重新输入")
-                        .clicked()
+                    if r.opts.entries.is_some() {
+                        ui.add_space(64.);
+                    } else if widgets::link_action(
+                        ui,
+                        p,
+                        if failed {
+                            "载入重试"
+                        } else {
+                            "重新载入"
+                        },
+                        !app.busy(),
+                    )
+                    .on_hover_text("恢复文件列表和任务参数，密码需重新输入")
+                    .clicked()
                     {
                         reload = Some(i);
                     }
                     let (folder, hit) = ui.allocate_exact_size(Vec2::splat(28.), Sense::click());
-                    if hit.hovered() {
-                        ui.painter().rect_filled(folder, theme::RADIUS, p.hover);
+                    let hover = widgets::action_motion(&hit);
+                    if hover > 0. {
+                        ui.painter().rect_filled(
+                            folder,
+                            theme::RADIUS,
+                            p.hover.gamma_multiply(hover),
+                        );
                     }
                     widgets::icon(
                         ui.painter(),

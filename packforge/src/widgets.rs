@@ -309,7 +309,40 @@ pub fn dialog_backdrop(p: &Pal) -> Color32 {
     p.modal_scrim()
 }
 
+// Retain only timing, never the contents of a password dialog.
+fn scrim_id(ctx: &Context) -> Id {
+    Id::new(("dialog-scrim", ctx.viewport_id()))
+}
+fn mark_dialog(ctx: &Context) {
+    if !noanim() {
+        let id = scrim_id(ctx);
+        let stamp = (ctx.cumulative_pass_nr(), ctx.input(|i| i.time));
+        ctx.data_mut(|d| d.insert_temp(id, stamp));
+    }
+}
+pub fn fade_scrim(ctx: &Context, p: &Pal) {
+    let id = scrim_id(ctx);
+    let Some((frame, time)) = ctx.data(|d| d.get_temp::<(u64, f64)>(id)) else {
+        return;
+    };
+    if frame == ctx.cumulative_pass_nr() {
+        return;
+    }
+    let remaining = (1. - (ctx.input(|i| i.time) - time) / 0.11).clamp(0., 1.) as f32;
+    if remaining <= 0. {
+        ctx.data_mut(|d| d.remove::<(u64, f64)>(id));
+        return;
+    }
+    ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id))
+        .rect_filled(
+            ctx.screen_rect(),
+            0,
+            dialog_backdrop(p).gamma_multiply(remaining * remaining),
+        );
+    ctx.request_repaint();
+}
 pub fn paint_dialog(ui: &Ui, p: &Pal, card: Rect) {
+    mark_dialog(ui.ctx());
     let frame = dialog_frame(ui.ctx(), p);
     ui.painter()
         .rect_filled(ui.ctx().screen_rect(), 0, dialog_backdrop(p));
@@ -323,6 +356,7 @@ pub fn dialog(
     title: &str,
     body: impl FnOnce(&mut Ui),
 ) -> egui::ModalResponse<()> {
+    mark_dialog(ctx);
     egui::Modal::new(Id::new(id))
         .frame(dialog_frame(ctx, p))
         .backdrop_color(dialog_backdrop(p))
@@ -700,7 +734,7 @@ pub fn nav_item(
         ui.painter().set(
             slot,
             egui::Shape::Vec(vec![
-                egui::Shape::rect_filled(moving, theme::RADIUS, p.card),
+                egui::Shape::rect_filled(moving, theme::RADIUS, theme::mix(p.bg, p.card, 0.82)),
                 egui::Shape::rect_filled(mark, 0, p.mark),
             ]),
         );
@@ -709,7 +743,7 @@ pub fn nav_item(
     icon(
         ui.painter(),
         Pos2::new(r.left() + 22., r.center().y),
-        18.,
+        20.,
         ic,
         c,
         1.6,
@@ -778,7 +812,19 @@ pub fn action_motion(resp: &Response) -> f32 {
         &resp.ctx,
         resp.id.with("text-action"),
         resp.enabled() && (resp.hovered() || resp.has_focus()),
-        0.12,
+        if resp.hovered() || resp.has_focus() {
+            0.12
+        } else {
+            0.15
+        },
+    ) * (1. - 0.28 * press_motion(resp))
+}
+pub fn press_motion(resp: &Response) -> f32 {
+    motion(
+        &resp.ctx,
+        resp.id.with("press"),
+        resp.enabled() && resp.is_pointer_button_down_on(),
+        0.07,
     )
 }
 #[path = "../sfx/src/controls.rs"]
@@ -1688,6 +1734,55 @@ pub fn popup_menu(
 // 文本省略
 // ---------------------------------------------------------------------------
 
+/// Preserve the output name and extension when the status line is narrow.
+pub fn compact_destination(ui: &Ui, line: &str, font: &FontId, width: f32) -> String {
+    let fits = |v: &str| {
+        ui.painter()
+            .layout_no_wrap(v.into(), font.clone(), Color32::WHITE)
+            .size()
+            .x
+            <= width
+    };
+    if fits(line) {
+        return line.into();
+    }
+    let (summary, path) = line.split_once("    →    ").unwrap_or(("", line));
+    let mut prefix = if summary.is_empty() {
+        String::new()
+    } else {
+        format!("{summary}    →    ")
+    };
+    let leaf = path.rsplit(['/', char::from(92)]).next().unwrap_or(path);
+    if !fits(&format!("{prefix}…{leaf}")) {
+        prefix.clear();
+    }
+    let offsets: Vec<_> = path.char_indices().map(|(i, _)| i).collect();
+    let start = offsets.partition_point(|&i| !fits(&format!("{prefix}…{}", &path[i..])));
+    if let Some(&i) = offsets.get(start) {
+        format!("{prefix}…{}", &path[i..])
+    } else {
+        String::new()
+    }
+}
+
+#[test]
+fn compact_path_retains_output_extension() {
+    egui::__run_test_ui(|ui| {
+        let font = theme::ui(13.);
+        let line = "2 项   ·   30 MB    →    C:/very/long/directory/文件.zip.exe";
+        assert_eq!(compact_destination(ui, line, &font, 900.), line);
+        let short = compact_destination(ui, line, &font, 120.);
+        assert!(short.ends_with("文件.zip.exe"));
+        assert!(
+            ui.painter()
+                .layout_no_wrap(short, font, Color32::WHITE)
+                .size()
+                .x
+                <= 120.
+        );
+    });
+}
+
 pub fn ellipsize(ui: &Ui, text: &str, font: &FontId, max_w: f32) -> String {
     let galley = ui.fonts(|f| f.layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE));
     let w = galley.size().x;
@@ -2013,7 +2108,7 @@ fn value_text(ui: &Ui, p: &Pal, label: &str, at: Pos2, right: f32, fg: Color32) 
 }
 
 fn menu_arrow(ui: &Ui, r: Rect, color: Color32, phase: f32) {
-    let c = r.right_center() - Vec2::new(16., 0.);
+    let c = r.right_center() - Vec2::new(17., 0.5);
     let dy = 2. - 4. * phase;
     ui.painter().add(egui::Shape::line(
         vec![
@@ -2137,6 +2232,7 @@ pub fn show_dropdown(
     );
     header(ui);
     controls::Popup {
+        phase,
         id,
         height,
         search: key == "archive-extension",

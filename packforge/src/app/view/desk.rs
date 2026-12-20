@@ -361,11 +361,11 @@ pub(super) fn workspace(
         let reason = app.start_blocker();
         let active = reason.is_none();
         let c = if active {
-            if hit.hovered() || hit.has_focus() {
-                theme::mix(p.primary, p.primary_ink, 0.055)
-            } else {
-                p.primary
-            }
+            theme::mix(
+                p.primary,
+                p.primary_ink,
+                0.055 * widgets::action_motion(&hit) + 0.075 * widgets::press_motion(&hit),
+            )
         } else {
             theme::mix(panel_bg, p.text, 0.13)
         };
@@ -472,7 +472,12 @@ pub(super) fn workspace(
                     destination(app)
                 )
             };
-            let short = widgets::ellipsize(ui, &line, &theme::ui(13.), (r.width() - 24.).max(10.));
+            let fit = if active {
+                widgets::compact_destination
+            } else {
+                widgets::ellipsize
+            };
+            let short = fit(ui, &line, &theme::ui(13.), (r.width() - 24.).max(10.));
             ui.painter().rect_filled(
                 Rect::from_center_size(r.left_center() + vec2(4., 0.), Vec2::splat(6.)),
                 0,

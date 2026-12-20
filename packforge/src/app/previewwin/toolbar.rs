@@ -63,7 +63,7 @@ pub(super) fn titlebar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                     Pos2::new(bar.left(), bar.bottom() - 0.5),
                     Pos2::new(bar.right(), bar.bottom() - 0.5),
                 ],
-                Stroke::new(1.0, p.divider),
+                Stroke::new(1.0, theme::mix(p.bg, p.divider, 0.7)),
             );
         });
 }
@@ -223,7 +223,7 @@ pub(super) fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                     Pos2::new(bar.left(), bar.bottom() - 0.5),
                     Pos2::new(bar.right(), bar.bottom() - 0.5),
                 ],
-                Stroke::new(1.0, p.divider),
+                Stroke::new(1.0, theme::mix(p.bg, p.divider, 0.7)),
             );
         });
 }
@@ -241,7 +241,7 @@ pub(super) fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                     Pos2::new(bar.left(), bar.top() + 0.5),
                     Pos2::new(bar.right(), bar.top() + 0.5),
                 ],
-                Stroke::new(1.0, p.divider),
+                Stroke::new(1.0, theme::mix(p.bg, p.divider, 0.7)),
             );
 
             let sel: u64 = app
@@ -335,7 +335,7 @@ pub(super) fn actions(app: &mut App, ctx: &egui::Context, p: &Pal) {
                     Pos2::new(bar.left(), bar.top() + 0.5),
                     Pos2::new(bar.right(), bar.top() + 0.5),
                 ],
-                Stroke::new(1.0, p.divider),
+                Stroke::new(1.0, theme::mix(p.bg, p.divider, 0.7)),
             );
 
             let mut del = 0;

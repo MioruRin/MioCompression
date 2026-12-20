@@ -142,20 +142,13 @@ fn formats(app: &mut App, ui: &mut Ui, p: &Pal) {
         }
     }
     let f = app.opt.format;
-    if f == Format::Sfx {
-        widgets::description(ui, p, "仅支持 Windows x64")
-            .on_hover_text("双击后选择位置，确认后解压。");
-    }
-    if f == Format::Csa {
-        caption(ui, p, "需使用支持 CSA 的工具解压。");
-    }
     if f == Format::Raw
         && (app.list().len() > 1 || app.list().first().is_some_and(|v| v.is_dir()))
         && widgets::inline_link(ui, p, "多项或文件夹建议使用 ZIP，点击切换").clicked()
     {
         switch_format(app, Format::Zip);
     }
-    if !app.list().is_empty()
+    let suggest_fast = !app.list().is_empty()
         && app.list().iter().take(40).all(|v| {
             v.extension().is_some_and(|e| {
                 matches!(
@@ -164,12 +157,21 @@ fn formats(app: &mut App, ui: &mut Ui, p: &Pal) {
                 )
             })
         })
-        && !(f == Format::Tar && app.opt.algo == Algo::Store)
-    {
+        && !(f == Format::Tar && app.opt.algo == Algo::Store);
+    if suggest_fast || matches!(f, Format::Sfx | Format::Csa) {
         ui.horizontal_wrapped(|ui| {
-            widgets::description(ui, p, "文件通常已压缩，建议用");
-            if widgets::inline_link(ui, p, "快速模式").clicked() {
-                preset(app, 0);
+            if f == Format::Sfx {
+                widgets::description(ui, p, "仅支持 Windows x64")
+                    .on_hover_text("双击后选择位置，确认后解压。");
+            }
+            if f == Format::Csa {
+                caption(ui, p, "需使用支持 CSA 的工具解压。");
+            }
+            if suggest_fast {
+                widgets::description(ui, p, "文件通常已压缩，建议用");
+                if widgets::inline_link(ui, p, "快速模式").clicked() {
+                    preset(app, 0);
+                }
             }
         });
     }
@@ -420,7 +422,7 @@ fn parameter_row(ui: &mut Ui, p: &Pal, label: &str, hint: &str, control: impl Fn
         ui.label(T::new(label).size(13.).color(p.text2))
             .on_hover_text(hint);
         let space = ui.available_width();
-        ui.add_space((space - 138.).max(0.));
+        ui.add_space((space - 204.).max(0.));
         control(ui);
     });
 }
@@ -604,6 +606,7 @@ fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
 }
 
 pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
+    ui.set_max_width(ui.available_width().min(510.));
     let ext = app.ui.page == Page::Extract;
     // 表单节奏：标签→控件、控件→说明都 8，分组之间另补 group_gap() 到 16。
     ui.spacing_mut().item_spacing = egui::vec2(theme::FIELD_GAP.x, theme::GAP_2);

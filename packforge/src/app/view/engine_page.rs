@@ -24,7 +24,7 @@ pub(super) fn engine_page(app: &App, ui: &mut egui::Ui, p: &Pal) {
                 ("工作线程", app.opt.threads.to_string()),
             ]) {
                 col.colored_label(p.text2, label);
-                col.label(egui::RichText::new(value).font(theme::semibold(21.)));
+                col.label(egui::RichText::new(value).font(theme::semibold(20.)));
             }
         });
     });
@@ -36,8 +36,11 @@ pub(super) fn engine_page(app: &App, ui: &mut egui::Ui, p: &Pal) {
             Sense::hover(),
         );
         if !header {
-            ui.painter()
-                .hline(r.x_range(), r.top(), Stroke::new(1., p.divider));
+            ui.painter().hline(
+                r.x_range(),
+                r.top(),
+                Stroke::new(1., theme::mix(p.section(), p.divider, 0.62)),
+            );
         }
         for (i, (s, x)) in items
             .iter()

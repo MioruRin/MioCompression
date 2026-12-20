@@ -152,7 +152,7 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
             // 统一走设计规范里的行内动作，别再内联一套 hover 逻辑
             let mut rx = 976.0;
             for (k, label) in [(3u8, "删除"), (2, "编辑"), (1, "显示"), (0, "填入")] {
-                let (w, txt) = if k == 3 { (26.0, "") } else { (44.0, label) };
+                let (w, txt) = if k == 3 { (36.0, "") } else { (55.0, label) };
                 let tr = sk.rect(rx - w, ry + 10.0, w, 24.0);
                 let resp = if k == 3 {
                     sk.icon_action(tr, egui::Id::new(("vact", i, k)), Ic::Trash, p.err)
@@ -162,7 +162,7 @@ pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
                 if resp.clicked() {
                     act = Some((i, k));
                 }
-                rx -= w + 2.0;
+                rx -= w + 8.0;
             }
             if resp.clicked() && act.is_none() {
                 act = Some((i, 1));

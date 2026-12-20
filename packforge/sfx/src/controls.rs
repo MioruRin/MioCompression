@@ -107,6 +107,7 @@ pub fn task_footer(
 }
 
 pub struct Popup {
+    pub phase: f32,
     pub id: egui::Id,
     pub height: f32,
     pub search: bool,
@@ -122,6 +123,7 @@ impl Popup {
         menu: impl FnOnce(&mut Ui),
     ) {
         let Self {
+            phase,
             id,
             height,
             search,
@@ -164,6 +166,18 @@ impl Popup {
                     ui.visuals_mut().popup_shadow = shadow;
                     ui.set_width((r.width() - 2.).max(1.));
                     ui.spacing_mut().item_spacing.y = 0.;
+                    // Reveal from the shared edge without changing menu geometry or scroll offset.
+                    let extent = size + 4. - 12. * (1. - phase);
+                    let reveal = if phase >= 1. {
+                        screen
+                    } else if up {
+                        screen.with_min_y(r.top() - extent)
+                    } else {
+                        screen.with_max_y(r.bottom() + extent)
+                    };
+                    ui.set_clip_rect(ui.clip_rect().intersect(reveal));
+                    let opacity = ui.opacity();
+                    ui.multiply_opacity(0.65 + 0.35 * phase);
                     let painter = ui.painter().with_clip_rect(screen);
                     let shade = painter.add(egui::Shape::Noop);
                     let shell = painter.add(egui::Shape::Noop);
@@ -175,7 +189,7 @@ impl Popup {
                             .max_height(size)
                             .show(ui, menu);
                     }
-                    let bounds = r.union(ui.min_rect().expand(1.));
+                    let bounds = r.union(ui.min_rect().expand(1.)).intersect(reveal);
                     painter.set(shade, shadow.as_shape(bounds, RADIUS));
                     painter.set(
                         shell,
@@ -187,6 +201,7 @@ impl Popup {
                             StrokeKind::Inside,
                         ),
                     );
+                    ui.set_opacity(opacity);
                     ui.set_clip_rect(screen);
                     header(ui);
                 },
