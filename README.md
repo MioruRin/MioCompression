@@ -3,9 +3,9 @@
   <h1>MioCompression</h1>
   <p>Windows 压缩工具，支持批量解压、归档预览和任务排队。</p>
   <p>
-    <a href="https://github.com/MioruRin/MioCompression/releases/download/v0.7.0/MioCompression-Setup.exe"><b>下载安装版</b></a>　·
-    <a href="https://github.com/MioruRin/MioCompression/releases/download/v0.7.0/MioCompression-Portable.zip"><b>下载便携版</b></a>　·
-    <a href="https://github.com/MioruRin/MioCompression/releases/tag/v0.7.0">v0.7.0 更新日志</a>
+    <a href="https://github.com/MioruRin/MioCompression/releases/download/v0.7.1/MioCompression-Setup.exe"><b>下载安装版</b></a>　·
+    <a href="https://github.com/MioruRin/MioCompression/releases/download/v0.7.1/MioCompression-Portable.zip"><b>下载便携版</b></a>　·
+    <a href="https://github.com/MioruRin/MioCompression/releases/tag/v0.7.1">v0.7.1 更新日志</a>
   </p>
 </div>
 
@@ -25,7 +25,7 @@
 - **安装版** 适合日常使用。运行安装程序，默认安装到当前用户的 `%LOCALAPPDATA%\Programs\MioCompression`。
 - **便携版** 完整解压后运行 `MioCompression.exe`。移动时保留同目录的 `7z.dll`、`menu` 和 `res`。偏好和密码库仍保存在当前用户的应用数据目录。
 
-下载后可用 PowerShell 的 `Get-FileHash` 核对 [SHA-256 校验清单](https://github.com/MioruRin/MioCompression/releases/download/v0.7.0/SHA256SUMS.txt)。
+下载后可用 PowerShell 的 `Get-FileHash` 核对 [SHA-256 校验清单](https://github.com/MioruRin/MioCompression/releases/download/v0.7.1/SHA256SUMS.txt)。
 
 ## 压缩
 
