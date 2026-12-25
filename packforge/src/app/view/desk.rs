@@ -13,9 +13,8 @@ use navigation::general;
 pub(super) use navigation::nav;
 use output::{output_status, start_action};
 mod files;
-mod history;
 mod parameters;
-use files::{files, rows, ROW_ACTIONS_W};
+use files::{files, rows};
 use parameters::{clear_pw, options, switch_format};
 pub(in crate::app) mod volume;
 
@@ -29,15 +28,10 @@ pub(crate) struct Desk {
     remember_overwrite: bool,
     pub details: bool,
     pub dropped: Vec<PathBuf>,
-    pub history: Vec<Record>,
-    confirm_clear: bool,
-    confirm_disable_history: bool,
-    history_query: String,
-    history_failed: bool,
     pub(super) vault_query: String,
     pub(super) vault_delete: Option<vault::Delete>,
     pub queue: crate::app::queue::Queue,
-    pub current: Option<Record>,
+    pub current: Option<PendingJob>,
     pub failed: Option<FailedBatch>,
     pub output: Option<PathBuf>,
     pub close_prompt: bool,
@@ -55,7 +49,7 @@ pub(crate) struct DirectoryCache {
     nodes: Vec<((bool, String), u64)>,
 }
 
-pub(crate) use history::{FailedBatch, Record};
+use crate::app::queue::{FailedBatch, PendingJob};
 impl Desk {
     pub fn from_prefs(p: &crate::prefs::Prefs) -> Self {
         Self {
@@ -71,8 +65,6 @@ impl Desk {
     pub(in crate::app) fn modal_open(&self) -> bool {
         self.pending.is_some()
             || !self.dropped.is_empty()
-            || self.confirm_disable_history
-            || self.confirm_clear
             || self.vault_delete.is_some()
             || self.close_prompt
     }
@@ -126,172 +118,171 @@ fn caption(ui: &mut Ui, p: &Pal, s: impl Into<String>) {
     widgets::description(ui, p, s);
 }
 /// 表单字段标签：比正文小一档、降为次要色，让右边的当前值成为视觉主体。
-fn field_label(ui: &mut Ui, p: &Pal, s: &str) {
-    widgets::field_label(ui, p, s);
-}
-/// 表单分组之间的额外留白：控件间距已是 GAP_2，再补一段凑到 GAP_4。
-fn group_gap(ui: &mut Ui) {
-    ui.add_space(theme::GROUP_GAP - theme::GAP_2);
-}
-fn heading(ui: &mut Ui, s: &str) {
-    ui.label(T::new(s).font(theme::semibold(21.)));
-}
-const SCROLL_GUTTER: f32 = 14.;
-const ACTION_H: f32 = 44.;
-const FOOT_H: f32 = 80.;
-
-fn options_action(panel: Rect) -> Rect {
-    Rect::from_min_max(
-        Pos2::new(panel.left(), panel.bottom() - ACTION_H),
-        panel.max - vec2(SCROLL_GUTTER, 0.),
-    )
-}
-
-#[test]
-fn options_action_matches_form_insets() {
-    for width in [346., 403., 490.] {
-        let panel = Rect::from_min_max(Pos2::new(22., 20.), Pos2::new(width - 22., 600.));
-        let action = options_action(panel);
-        assert_eq!(action.left(), panel.left());
-        assert_eq!(action.right(), width - 36.);
-        assert_eq!(action.height(), ACTION_H);
-    }
-}
-
-pub(super) fn workspace(
-    app: &mut App,
-    ctx: &egui::Context,
-    p: &Pal,
-    transition: PageTransition,
-) -> bool {
-    if matches!(
-        app.ui.page,
-        Page::History
-            | Page::Tools
-            | Page::Vault
-            | Page::Settings
-            | Page::Integrate
-            | Page::Engine
-            | Page::About
-    ) {
-        egui::CentralPanel::default()
-            .frame(Frame::new().fill(p.bg).inner_margin(egui::Margin {
-                left: theme::GAP_6 as i8,
-                right: 10,
-                top: widgets::PAGE_TOP,
-                bottom: widgets::PAGE_TOP,
-            }))
-            .show(ctx, |ui| {
-                let ui = &mut transition.content(ui);
-                let page = app.page_key();
-                ui.spacing_mut().scroll.floating_allocated_width = 0.;
-                ScrollArea::vertical()
-                    .auto_shrink([false, true])
-                    .id_salt(page)
-                    .show(ui, |ui| {
-                        ui.set_max_width((ui.available_width() - SCROLL_GUTTER).max(1.));
-                        ui.spacing_mut().item_spacing.y = 8.;
-                        ui.spacing_mut().interact_size.y = theme::CONTROL_H;
-                        widgets::page_column(ui, |ui| match app.ui.page {
-                            Page::History => history::show(app, ui, p),
-                            Page::Tools => crate::app::tools::panel(app, ui, p),
-                            Page::Vault => vault(app, ui, p),
-                            Page::About => about(app, ui, p),
-                            Page::Engine => engine_page(app, ui, p),
-                            Page::Integrate => integrate(app, ui, p),
-                            _ => general(app, ui, p),
-                        });
-                    });
-            });
-        return true;
-    }
-    if !matches!(app.ui.page, Page::Compress | Page::Extract) {
-        return false;
-    }
+use widgets::heading;
+pub(super) fn workspace(app: &mut App, ctx: &egui::Context, p: &Pal, transition: PageTransition) {
     let ext = app.ui.page == Page::Extract;
+    let desk = ext || app.ui.page == Page::Compress;
     if ext {
         app.ensure_preview(ctx);
     }
-    // 最小宽度下仍让清单与设置独立滚动，底部的落点和开始按钮始终可见。
-    let width = ctx.screen_rect().width();
-    let inset = if width < 900. { 16 } else { 24 };
-    let panel_bg = p.panel();
+    let width = ctx.available_rect().width();
+    let splitter = desk.then(|| {
+        widgets::RightSplitter::new(
+            ctx,
+            "desk-options-resize",
+            &mut app.ui.prefs.options_width,
+            (width * 0.382).clamp(337., 452.),
+            337. ..=600.,
+            360.,
+        )
+    });
     let mut start = false;
-    let splitter = widgets::RightSplitter::new(
-        ctx,
-        "desk-options-resize",
-        &mut app.ui.prefs.options_width,
-        (width * 0.32).clamp(326., 420.),
-        326. ..=600.,
-        360.,
-    );
-    egui::SidePanel::right("options")
-        .resizable(false)
-        .exact_width(splitter.width)
-        .show_separator_line(false)
-        .frame(Frame::new().fill(panel_bg).inner_margin(egui::Margin {
-            left: 20,
-            right: 6,
-            top: 18,
-            bottom: 18,
-        }))
-        .show(ctx, |ui| {
-            splitter.show(ui, p);
-            let ui = &mut transition.content(ui);
-            let panel = ui.available_rect_before_wrap();
-            let action = options_action(panel);
-            let divider = action.top() - 18.;
-            ui.painter()
-                .hline(action.x_range(), divider, Stroke::new(1., p.divider));
-            let form = Rect::from_min_max(panel.min, Pos2::new(panel.right(), divider - 8.));
-            let mut body = ui.new_child(egui::UiBuilder::new().max_rect(form));
-            body.set_clip_rect(ui.clip_rect().intersect(form));
-            body.spacing_mut().scroll.floating_allocated_width = 0.;
-            ScrollArea::vertical()
-                .auto_shrink([false, true])
-                .id_salt(("options-scroll", ext))
-                .show(&mut body, |ui| {
-                    ui.set_width(ui.available_width() - SCROLL_GUTTER);
-                    ui.scope_builder(parameters::main_form().id_salt(ext), |ui| {
-                        options(app, ui, p)
-                    });
-                });
-            start = start_action(app, ui, p, action, ext);
+    widgets::sheet(ctx, p, |root| {
+        let Some(splitter) = splitter else {
+            settings_content(app, root, p, transition);
+            return;
+        };
+        let parts = widgets::DeskLayout::new(root.max_rect(), splitter.width);
+        parts.paint(root, p);
+        splitter.within(parts.body).show(root, p);
+        let mut left = widgets::pane(root, ("inputs", ext), parts.files);
+        let ui = &mut transition.content(&mut left);
+        ui.spacing_mut().item_spacing.y = theme::GAP_2;
+        files(app, ui, p, ext);
+        let mut right = widgets::pane(
+            root,
+            ("output", ext),
+            parts.settings.with_max_x(parts.settings.right() + 13.),
+        );
+        let ui = &mut transition.content(&mut right);
+        let header = parts
+            .settings
+            .translate(ui.max_rect().min - parts.settings.min);
+        let head_height = widgets::inspector_header(parts.body.height());
+        let mut top = widgets::pane(
+            ui,
+            "options-head",
+            header.with_max_y(header.top() + head_height),
+        );
+        widgets::inspector_title(&mut top, p, if ext { "解压选项" } else { "压缩选项" });
+        let form = ui.max_rect().with_min_y(header.top() + head_height);
+        let mut body = widgets::pane(ui, "form", form);
+        let scroll = ScrollArea::vertical()
+            .auto_shrink([false, true])
+            .id_salt(("options-scroll", ext));
+        #[cfg(feature = "shot")]
+        let scroll = match std::env::var("MIO_OPTIONS_SCROLL")
+            .ok()
+            .and_then(|s| s.parse::<f32>().ok())
+        {
+            Some(y) if ctx.cumulative_pass_nr() < 3 => scroll.vertical_scroll_offset(y),
+            _ => scroll,
+        };
+        let scrolled = scroll.show(&mut body, |ui| {
+            ui.set_width(parts.settings.width());
+            widgets::form_gutters(ui);
+            ui.push_id(("parameters", ext), |ui| options(app, ui, p));
         });
-    egui::TopBottomPanel::bottom("run")
-        .exact_height(FOOT_H)
-        .show_separator_line(false)
-        .frame(Frame::new().fill(p.bg).inner_margin(egui::Margin {
-            left: inset,
-            right: inset,
-            top: 18,
-            bottom: 18,
-        }))
-        .show(ctx, |ui| {
-            let ui = &mut transition.content(ui);
-            let (r, _) =
-                ui.allocate_exact_size(vec2(ui.available_width(), ACTION_H), Sense::hover());
-            ui.painter()
-                .hline(r.x_range(), r.top() - 18., Stroke::new(1., p.divider));
-            output_status(app, ui, p, r, ext);
-        });
-    egui::CentralPanel::default()
-        .frame(Frame::new().fill(p.bg).inner_margin(egui::Margin {
-            left: inset,
-            right: inset,
-            top: 18,
-            bottom: 16,
-        }))
-        .show(ctx, |ui| {
-            let ui = &mut transition.content(ui);
-            ui.spacing_mut().item_spacing.y = theme::GAP_2;
-            ui.push_id(ext, |ui| files(app, ui, p, ext));
-        });
+        widgets::scroll_edges(
+            ui,
+            form.with_max_x(header.right())
+                .expand2(vec2(widgets::FORM_BLEED, 0.)),
+            p.panel(),
+            scrolled.state.offset.y,
+            scrolled.content_size.y,
+        );
+        let mut status = widgets::pane(root, "output-status", parts.status);
+        output_status(app, &mut status, p, parts.status, ext);
+        start = start_action(app, root, p, parts.start, ext);
+    });
     if start && app.start_blocker().is_none() {
         app.dispatch(ctx, Command::Start);
     }
     dialogs(app, ctx, p);
-    true
+}
+
+fn settings_content(app: &mut App, root: &mut Ui, p: &Pal, transition: PageTransition) {
+    let settings = matches!(
+        app.ui.page,
+        Page::Settings | Page::Appearance | Page::Integrate | Page::About | Page::Engine
+    );
+    let rect = root.max_rect();
+    let inset = widgets::inset(rect.width());
+    let mut body = rect.shrink2(vec2(inset, 0.));
+    let tools = app.ui.page == Page::Tools;
+    let limit = widgets::CONTENT_WIDTH;
+    let top = widgets::top_inset(rect.height());
+    let header = body
+        .shrink2(vec2(((body.width() - limit) * 0.5).max(0.), 0.))
+        .with_min_y(body.top() + top)
+        .with_max_y(body.top() + top + theme::CONTROL_H);
+    let mut tabs = widgets::pane(root, "tabs", header);
+    let tab = if settings {
+        Some(("settings", navigation::settings_tabs(app, &mut tabs, p)))
+    } else if tools {
+        Some(("tools", crate::app::tools::tabs(app, &mut tabs, p)))
+    } else {
+        if app.ui.page == Page::Vault {
+            super::vault::vault_header(app, &mut tabs, p);
+        } else {
+            widgets::heading(&mut tabs, "任务队列");
+        }
+        None
+    };
+    body.min.y = header.bottom() + 16.;
+    widgets::rule(root, p, rect.left(), rect.right(), body.min.y);
+    let page = app.page_key();
+    let mut frame = widgets::pane(root, "page", body.with_max_x(body.right() + 14.));
+    frame.set_clip_rect(
+        frame
+            .clip_rect()
+            .expand2(vec2(widgets::FORM_BLEED, 0.))
+            .intersect(root.clip_rect()),
+    );
+    let ui = &mut transition.content(&mut frame);
+    // 在各标签独立的 ScrollArea 之前采样同一动效，避免滚动 ID 隔断方向记录。
+    let mut sliding;
+    let ui = if let Some((key, index)) = tab {
+        sliding = widgets::scroll_stage(ui, key, index);
+        sliding.set_clip_rect(ui.clip_rect());
+        &mut sliding
+    } else {
+        ui
+    };
+    let scroller = ScrollArea::vertical()
+        .auto_shrink([false, true])
+        .id_salt((page, tab));
+    #[cfg(feature = "shot")]
+    let scroller = match std::env::var("MIO_PAGE_SCROLL")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+    {
+        Some(offset) if ui.ctx().cumulative_pass_nr() < 3 => {
+            scroller.vertical_scroll_offset(offset)
+        }
+        _ => scroller,
+    };
+    scroller.show(ui, |ui| {
+        ui.set_width(body.width());
+        ui.spacing_mut().item_spacing.y = 10.;
+        ui.add_space(widgets::PAGE_TOP as f32);
+        widgets::page_column(ui, limit, |ui| match app.ui.page {
+            Page::Queue => crate::app::queue::panel(app, ui),
+            Page::Tools => crate::app::tools::panel(app, ui, p),
+            Page::Vault => vault(app, ui, p),
+            Page::About => about(app, ui, p),
+            Page::Engine => engine_page(app, ui, p),
+            Page::Integrate => integrate(app, ui, p),
+            Page::Appearance => {
+                let start = ui.next_widget_position();
+                let k = ui.available_width() / DW;
+                let h = appearance(app, &mut Sk::new(ui, p, start, k));
+                ui.advance_cursor_after_rect(Rect::from_min_size(start, vec2(DW * k, h)));
+            }
+            _ => general(app, ui, p),
+        });
+        ui.add_space(24.);
+    });
 }
 use super::extract::destination;
 pub(crate) fn dialogs(app: &mut App, ctx: &egui::Context, p: &Pal) {
@@ -302,12 +293,12 @@ pub(crate) fn dialogs(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 next.label()
             ));
             widgets::dialog_actions(ui, |ui| {
-                if widgets::button(ui, p, "清空并切换", None, true, true, 34.).clicked() {
-                    clear_pw(app);
-                    switch_format(app, next);
+                if widgets::button(ui, p, "保留原格式", None, true, true, 34.).clicked() {
                     app.desk.pending = None;
                 }
-                if widgets::button(ui, p, "保留原格式", None, false, true, 34.).clicked() {
+                if widgets::quiet_sized(ui, p, "清空并切换", true, 34.).clicked() {
+                    clear_pw(app);
+                    switch_format(app, next);
                     app.desk.pending = None;
                 }
             });
@@ -369,40 +360,53 @@ pub(crate) fn quick(app: &mut App, ui: &mut Ui, p: &Pal) {
     ScrollArea::vertical()
         .auto_shrink([false, true])
         .show(ui, |ui| {
-            ui.set_width(ui.available_width() - 14.);
+            ui.set_width(ui.available_width() - 8.);
+            widgets::form_gutters(ui);
             let n = app.list().len();
             let name = app
                 .list()
                 .first()
                 .map(|x| app.input_label(x).0)
                 .unwrap_or_default();
-            ui.horizontal(|ui| {
-                let text = if n > 1 {
-                    format!("{name} 等 {n} 项")
-                } else {
-                    name.clone()
-                };
-                let shown = widgets::ellipsize(
-                    ui,
-                    &text,
-                    &theme::semibold(18.),
-                    (ui.available_width() - 110.).max(60.),
-                );
-                ui.label(T::new(shown).font(theme::semibold(18.)))
-                    .on_hover_text(text);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    caption(ui, p, app.input_total_label());
-                });
-            });
-            if n == 1
-                && app.ui.page == Page::Extract
-                && widgets::inline_link(ui, p, "浏览归档").clicked()
-            {
-                previewwin::open(app, app.list()[0].clone());
+            let browse = n == 1 && app.ui.page == Page::Extract;
+            let title = if n > 1 {
+                format!("{name} 等 {n} 项")
+            } else {
+                name.clone()
+            };
+            let (line, hover) = ui.allocate_exact_size(
+                vec2(ui.available_width(), widgets::SOURCE_H),
+                Sense::hover(),
+            );
+            let ic = if app.ui.page == Page::Extract {
+                Ic::Zip
+            } else if n > 1 {
+                Ic::Folder
+            } else {
+                widgets::file_icon(&name, app.list().first().is_some_and(|path| path.is_dir()))
+            };
+            let slot = if browse {
+                line.with_max_x(line.right() - 110.)
+            } else {
+                line
+            };
+            if widgets::source_label(ui, p, slot, ic, &title, &app.input_total_label()) {
+                hover.on_hover_text(title);
+            }
+            if browse {
+                let target = line
+                    .with_min_x(slot.right())
+                    .shrink2(vec2(0., (line.height() - theme::CONTROL_H) * 0.5));
+                let mut actions = widgets::pane(ui, "browse-quick", target);
+                if widgets::toolbar_action(&mut actions, p, Ic::OpenArchive, "浏览归档", false)
+                    .clicked()
+                {
+                    previewwin::open(app, app.list()[0].clone());
+                }
             }
             if n > 1 {
                 widgets::collapsible(ui, p, "文件清单", |ui| {
-                    widgets::file_head(ui, p, ROW_ACTIONS_W);
+                    widgets::file_head(ui, p, files::action_width(ui.available_width()));
                     ui.allocate_ui(vec2(ui.available_width(), 164.), |ui| rows(app, ui, p));
                 });
             }

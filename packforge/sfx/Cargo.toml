@@ -16,3 +16,6 @@ sevenz-rust2={version="0.27",default-features=false,features=["aes256"]}
 strip=true
 opt-level="s"
 panic="abort"
+
+[build-dependencies]
+kurbo="0.13.1"

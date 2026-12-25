@@ -233,9 +233,12 @@ fn scroll_draw(ui: &Ui, pal: &Pal, sp: &ScrollPos, off: f32) {
         Pos2::new(bar_x + BAR_GRAB, view.bottom()),
     );
     let hot = ui.rect_contains_pointer(strip) || ui.ctx().is_being_dragged(sp.key.with("bar"));
-    let t = ui
-        .ctx()
-        .animate_bool_responsive(sp.key.with("bar_hover"), hot);
+    let t = widgets::motion(
+        ui.ctx(),
+        sp.key.with("bar_hover"),
+        hot,
+        widgets::Motion::Hover,
+    );
     let scroll = ui.spacing().scroll;
     let width = egui::lerp(scroll.floating_width..=scroll.bar_width, t);
     let idle = if ui.rect_contains_pointer(view) {
@@ -323,12 +326,6 @@ impl<'a, 'b> Sk<'a, 'b> {
             Stroke::new(w, c),
             StrokeKind::Inside,
         );
-    }
-
-    pub fn hair(&self, x: f32, y: f32, w: f32) {
-        let r = Rect::from_min_size(Pos2::new(self.x(x), self.y(y)), Vec2::new(self.w(w), 1.0));
-        self.painter()
-            .rect_filled(r, CornerRadius::ZERO, self.pal.divider);
     }
 
     pub fn text(
@@ -443,32 +440,12 @@ impl<'a, 'b> Sk<'a, 'b> {
         resp
     }
 
-    // ---- 页面骨架 --------------------------------------------------------    /// 页头：24px 标题 + 36px 处的说明。两者共用同一份坐标，六页一致。
-    pub fn head(&self, title: &str, sub: &str) {
-        self.text(
-            0.0,
-            13.0,
-            Align2::LEFT_CENTER,
-            title,
-            theme::semibold(21.0),
-            self.pal.text,
-        );
-        self.text(
-            0.0,
-            45.0,
-            Align2::LEFT_CENTER,
-            sub,
-            theme::ui(12.5),
-            self.pal.text3,
-        );
-    }
-
     // ---- 控件 ------------------------------------------------------------
     /// 按钮。宽度由 `btn_w` 算，调用方给矩形；外观统一走 `widgets::paint_button`。
     pub fn button(&self, r: Rect, label: &str, icon: Option<Ic>, kind: Btn) -> Response {
         let resp = self.ui.interact(r, self.id(r), Sense::click());
         let hov = widgets::action_motion(&resp);
-        let press = resp.is_pointer_button_down_on();
+        let press = widgets::press_motion(&resp);
         let k = match kind {
             Btn::Primary => widgets::BtnKind::Primary,
             Btn::Ghost => widgets::BtnKind::Ghost,
@@ -481,6 +458,11 @@ impl<'a, 'b> Sk<'a, 'b> {
             icon,
             k,
             widgets::ButtonState {
+                intent: if icon.is_some() {
+                    widgets::icon_intent(&resp)
+                } else {
+                    0.
+                },
                 hover: hov,
                 press,
                 enabled: true,
@@ -511,8 +493,13 @@ impl<'a, 'b> Sk<'a, 'b> {
             icon,
             k,
             widgets::ButtonState {
+                intent: if icon.is_some() {
+                    widgets::icon_intent(&resp)
+                } else {
+                    0.
+                },
                 hover: hov,
-                press: false,
+                press: widgets::press_motion(&resp),
                 enabled: true,
             },
         );
@@ -522,107 +509,6 @@ impl<'a, 'b> Sk<'a, 'b> {
                 .set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         resp
-    }
-
-    /// 输入框外壳：底、描边、右侧动作按钮（从右往左排，和「更改」一致）。
-    ///
-    fn field_frame(
-        &self,
-        r: Rect,
-        fid: egui::Id,
-        idle: Color32,
-        acts: &[&str],
-        tag: &str,
-    ) -> (Rect, Option<usize>) {
-        self.fill(r, theme::RADIUS as f32, self.pal.card);
-        widgets::field_line(
-            self.ui,
-            self.pal,
-            r,
-            fid,
-            self.ui.memory(|m| m.has_focus(fid)),
-            idle,
-        );
-        let mut right = r.right() - self.w(6.0);
-        let mut hit = None;
-        let bh = 24.0;
-        for (i, a) in acts.iter().enumerate().rev() {
-            let f = theme::ui(11.0);
-            let bw = self.measure(a, &f) + 22.0;
-            let br = Rect::from_min_size(
-                Pos2::new(right - self.w(bw), r.center().y - bh / 2.0),
-                Vec2::new(self.w(bw), bh),
-            );
-            let resp = self
-                .ui
-                .interact(br, self.id(r).with((tag, i)), Sense::click());
-            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-            let h = widgets::action_motion(&resp);
-            let text = self.painter().text(
-                br.center(),
-                Align2::CENTER_CENTER,
-                *a,
-                f,
-                theme::mix(self.pal.text2, self.pal.accent, h),
-            );
-            widgets::underline(&self.painter(), text, self.pal.accent, h);
-            if resp.clicked() {
-                hit = Some(i);
-            }
-            right = br.left() - self.w(6.0);
-        }
-        // 输入区几乎铺满整块（左边与按钮之间）：点击落点偏上偏下都不会空
-        let tr = widgets::controls::field_content(r, self.w(10.), right - self.w(2.));
-        (tr, hit)
-    }
-
-    /// 可编辑字段：单行输入 + 右侧动作按钮。
-    ///
-    /// 底和边框由 `field_frame` 画，文字交给 `egui::TextEdit` 且去掉它自己的
-    /// 框——混合绘制里这是唯一能同时拿到「光标/选区/输入法/粘贴」的办法。
-    /// 返回被点的动作按钮下标。
-    pub fn edit_field(
-        &mut self,
-        bounds: Rect,
-        text: &mut String,
-        placeholder: &str,
-        reveal: bool,
-        acts: &[&str],
-    ) -> Option<usize> {
-        let (x, y) = (bounds.left(), bounds.top());
-        let r = self.rect(x, y, bounds.width(), bounds.height());
-        // id 必须跨帧稳定：跟着设计坐标走，而不是跟着绘制顺序
-        let fid = self.ui.id().with(("edf", x.to_bits(), y.to_bits()));
-        // 框内文字区以外的地方点了也要进编辑：TextEdit 只占文字区
-        if self
-            .ui
-            .interact(r, fid.with("hit"), Sense::click())
-            .clicked()
-        {
-            self.ui.memory_mut(|m| m.request_focus(fid));
-        }
-
-        let (tr, hit) = self.field_frame(r, fid, self.pal.field, acts, "edit-act");
-
-        let mut te = egui::TextEdit::singleline(text)
-            .id(fid)
-            .frame(false)
-            .font(theme::ui(13.0))
-            .text_color(self.pal.text)
-            .desired_width(f32::INFINITY)
-            .vertical_align(egui::Align::Center)
-            .margin(egui::Margin::same(0))
-            .hint_text(
-                egui::RichText::new(placeholder)
-                    .color(self.pal.text3)
-                    .font(theme::ui(11.5)),
-            );
-        if !reveal {
-            te = te.password(true);
-        }
-        // 点击文字区直接落光标；点框内其它地方由上面的 interact 接手
-        self.ui.put(tr, te);
-        hit
     }
 
     /// 绝对定位的滚动列表：返回当前应当绘制的行的矩形（已扣掉滚动偏移）。

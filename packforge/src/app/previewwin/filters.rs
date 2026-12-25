@@ -131,57 +131,70 @@ impl Extensions {
         let title = label(selected);
         let room =
             (ui.ctx().screen_rect().bottom() - ui.next_widget_position().y - 60.).clamp(150., 360.);
-        let width = (ui.available_width() - 602.).clamp(120., 152.);
-        let popup = widgets::show_dropdown(ui, p, "archive-extension", width, &title, room, |ui| {
-            ui.spacing_mut().item_spacing.y = theme::GAP_2;
-            widgets::line_edit(
-                ui,
-                p,
-                egui::TextEdit::singleline(&mut self.search)
-                    .hint_text("搜索扩展名")
-                    .margin(theme::FIELD_PAD)
-                    .desired_width(f32::INFINITY),
-            );
-            if !self.ready {
-                ui.label("正在读取文件类型…");
-            }
-            if self.partial {
-                ui.colored_label(p.warn, "仅显示已读取的类型");
-            }
-            let keys = self.matches();
-            if self.ready && keys.is_empty() {
-                ui.label("未找到匹配类型");
-            }
-            ui.spacing_mut().item_spacing.y = 0.;
-            let mut picked = None;
-            egui::ScrollArea::vertical()
-                .id_salt(("extensions", &self.search))
-                .max_height((room - 64.).min(8. * widgets::MENU_ROW))
-                .show_rows(ui, widgets::MENU_ROW, keys.len() + 1, |ui, range| {
-                    for i in range {
-                        let key = if i == 0 {
-                            String::new()
-                        } else {
-                            format!(".{}", keys[i - 1])
-                        };
-                        let on = key == *selected;
-                        let name = label(&key);
-                        let short = widgets::ellipsize(ui, &name, &theme::ui(13.), 148.);
-                        if widgets::menu_item(ui, p, &short, None, on)
-                            .on_hover_text(name)
-                            .clicked()
-                        {
-                            picked = Some(key);
-                            ui.memory_mut(|m| m.close_popup());
+        let width = (ui.available_width() - 612.).clamp(112., 164.);
+        let popup = widgets::show_dropdown(
+            ui,
+            p,
+            "archive-extension",
+            width,
+            &title,
+            widgets::MenuBody::Search(room),
+            |ui| {
+                ui.spacing_mut().item_spacing.y = theme::GAP_2;
+                widgets::line_edit(
+                    ui,
+                    p,
+                    egui::TextEdit::singleline(&mut self.search)
+                        .hint_text("搜索扩展名")
+                        .margin(theme::FIELD_PAD)
+                        .desired_width(f32::INFINITY),
+                );
+                if !self.ready {
+                    ui.label("正在读取文件类型…");
+                }
+                if self.partial {
+                    ui.colored_label(p.warn, "仅显示已读取的类型");
+                }
+                let keys = self.matches();
+                if self.ready && keys.is_empty() {
+                    ui.label("未找到匹配类型");
+                }
+                ui.spacing_mut().item_spacing.y = 0.;
+                let mut picked = None;
+                egui::ScrollArea::vertical()
+                    .id_salt(("extensions", &self.search))
+                    .max_height((room - 64.).min(8. * widgets::MENU_ROW))
+                    .show_rows(ui, widgets::MENU_ROW, keys.len() + 1, |ui, range| {
+                        for i in range {
+                            let key = if i == 0 {
+                                String::new()
+                            } else {
+                                format!(".{}", keys[i - 1])
+                            };
+                            let on = key == *selected;
+                            let name = label(&key);
+                            let short = widgets::ellipsize(ui, &name, &theme::ui(13.), 148.);
+                            let row = widgets::menu_item(ui, p, &short, None, on);
+                            let row = if short != name {
+                                row.on_hover_text(name)
+                            } else {
+                                row
+                            };
+                            if row.clicked() {
+                                picked = Some(key);
+                                ui.memory_mut(|m| m.close_popup());
+                            }
                         }
-                    }
-                });
-            if let Some(key) = picked {
-                *selected = key;
-                self.search.clear();
-            }
-        });
-        popup.on_hover_text(title);
+                    });
+                if let Some(key) = picked {
+                    *selected = key;
+                    self.search.clear();
+                }
+            },
+        );
+        if widgets::ellipsize(ui, &title, &theme::ui(13.), width - 42.) != title {
+            popup.on_hover_text(title);
+        }
     }
 }
 
@@ -192,19 +205,25 @@ pub(super) fn bar(app: &mut App, ctx: &egui::Context, p: &Pal) {
     }
     egui::TopBottomPanel::top("archive-tools")
         .resizable(false)
+        .show_separator_line(false)
         .exact_height(48. * phase)
         .frame(
             egui::Frame::new()
-                .fill(p.surface)
+                .fill(p.sidebar)
                 .inner_margin(egui::Margin::symmetric(theme::PAGE_INSET as i8, 0)),
         )
         .show(ctx, |ui| {
             // 控件保持原高，随面板下沿滑入，裁剪区外不接收点击。
-            let mut row = ui.max_rect();
+            let bounds = ui.max_rect();
+            let mut row = bounds;
             row.max.y -= 8.;
             row.min.y = row.max.y - 32.;
             let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(row));
-            ui.set_opacity(phase);
+            ui.shrink_clip_rect(bounds);
+            if !app.pv.filters.expanded {
+                ui.disable();
+            }
+            ui.multiply_opacity(phase);
             if let Some(path) = app.pv.path.clone() {
                 app.pv.extensions.update(
                     path,
@@ -214,31 +233,56 @@ pub(super) fn bar(app: &mut App, ctx: &egui::Context, p: &Pal) {
             }
             let f = &mut app.pv.filters;
             let before = f.clone();
-            ui.spacing_mut().item_spacing = egui::vec2(8., 6.);
+            ui.spacing_mut().item_spacing =
+                egui::vec2(if bounds.width() < 804. { 5. } else { 9. }, 6.);
             ui.horizontal(|ui| {
                 app.pv.extensions.show(ui, p, &mut f.ext);
                 ui.add_space(6.);
-                ui.label("大小 (MiB)");
+                ui.label(
+                    egui::RichText::new("大小 (MiB)")
+                        .font(theme::ui(12.))
+                        .color(p.text2),
+                );
                 widgets::integer_field(ui, p, &mut f.min, 0..=100000000, 70., "最小");
                 ui.label("–");
                 widgets::integer_field(ui, p, &mut f.max, 0..=100000000, 70., "最大");
                 ui.add_space(6.);
-                ui.label("最近");
+                ui.label(
+                    egui::RichText::new("最近")
+                        .font(theme::ui(12.))
+                        .color(p.text2),
+                );
                 widgets::integer_field(ui, p, &mut f.days, 0..=36500, 62., "不限");
-                ui.label("天");
+                ui.label(
+                    egui::RichText::new("天")
+                        .font(theme::ui(12.))
+                        .color(p.text2),
+                );
                 ui.add_space(6.);
-                for (column, descending, ascending) in
-                    [(1, "大文件优先", "小文件优先"), (2, "最近修改", "最早修改")]
-                {
-                    let label = if f.order == column && f.reverse {
-                        ascending
-                    } else {
-                        descending
-                    };
-                    if widgets::inline_link(ui, p, label).clicked() {
-                        f.sort_column(column);
-                    }
-                }
+                let mut sorting = (f.order, f.reverse);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(118., theme::CONTROL_H),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        widgets::choice(
+                            ui,
+                            p,
+                            "result-sort",
+                            &mut sorting,
+                            &[
+                                ((0, false), "名称升序"),
+                                ((0, true), "名称降序"),
+                                ((1, true), "大文件优先"),
+                                ((1, false), "小文件优先"),
+                                ((2, true), "最近修改"),
+                                ((2, false), "最早修改"),
+                                ((3, false), "类型升序"),
+                                ((3, true), "类型降序"),
+                            ],
+                        );
+                    },
+                );
+                (f.order, f.reverse) = sorting;
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if widgets::quiet_action(ui, p, "重置", false).clicked() {
                         *f = Filters {

@@ -1,163 +1,35 @@
-//! 覆盖层：轻提示与拖拽落点遮罩
-
 use super::*;
-
-pub(super) fn toast(ctx: &egui::Context, p: &Pal, msg: &str, err: bool, t0: Instant) {
-    let dt = t0.elapsed().as_secs_f32();
-    let a = if dt < 0.16 {
-        dt / 0.16
-    } else if dt > 3.7 {
-        ((4.0 - dt) / 0.3).max(0.0)
-    } else {
-        1.0
-    };
-    if a <= 0.0 {
-        return;
-    }
-    // 淡入 / 淡出都按时间算，交给自己催帧，否则收尾会「停一下再消失」
-    if a < 1.0 {
-        ctx.request_repaint_after(std::time::Duration::from_millis(16));
-    }
-    let screen = ctx.screen_rect();
-    let font = theme::ui(13.0);
-    // 按窗口宽度限宽并换行：RAR 密码错误那种带长文件名的消息，
-    // 原先按整串算宽度会撑出窗口，居中后左边被裁、文字还断开。
-    let max_w = (screen.width() - 32.0).clamp(120.0, 560.0);
-    let text_w = max_w - 52.0;
-    // 成功绿、失败红，统一实心底 + 白字。
-    // galley 必须直接用 fg 排版：已排好版的 galley 再传 tint 给 painter.galley 不生效，
-    // 之前浅底白字的根因就是这里。
-    let bg = if err { p.err } else { p.ok };
-    let fg = p.on_status();
-    let icbg = p.toast_icon(err);
-    let mut text = msg.to_string();
-    let mut galley = ctx.fonts(|f| f.layout(text.clone(), font.clone(), fg, text_w));
-    if galley.size().y > 120.0 {
-        // 再长就截短，免得提示盖住半个窗口
-        text = format!("{}…", text.chars().take(90).collect::<String>());
-        galley = ctx.fonts(|f| f.layout(text.clone(), font.clone(), fg, text_w));
-    }
-    let w = galley.size().x + 52.0;
-    let h = (galley.size().y + 22.0).max(40.0);
-    let x = screen.center().x - w / 2.0;
-    let y = screen.bottom() - 94.0 - h + (1.0 - a) * 10.0;
-
-    {
-        let mut ui = overlay_ui(
-            ctx,
-            "toast",
-            Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h)),
-        );
-        {
-            ui.set_opacity(a);
-            let (r, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
-            let painter = ui.painter().clone();
-            painter.rect_filled(r, CornerRadius::same(theme::RADIUS), bg);
-            let cr =
-                Rect::from_center_size(Pos2::new(r.left() + 20.0, r.center().y), Vec2::splat(18.0));
-            painter.circle_filled(cr.center(), 9.0, icbg);
-            widgets::icon(
-                &painter,
-                cr.center(),
-                9.0,
-                if err { Ic::Warn } else { Ic::Check },
-                fg,
-                1.8,
-                bg,
-            );
-            painter.galley(
-                Pos2::new(r.left() + 36.0, r.center().y - galley.size().y / 2.0),
-                galley,
-                fg,
-            );
-        }
-    }
-}
-
 pub(super) fn drop_overlay(app: &mut App, ctx: &egui::Context, p: &Pal) {
     let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty()) || app.ui.demo_drop;
-    let key = egui::Id::new("drop-veil");
-    let t = if app.ui.demo_drop {
-        1.0
+    let archives = !app.quick
+        && app.files.comp_inputs.is_empty()
+        && ctx.input(|i| {
+            !i.raw.hovered_files.is_empty()
+                && i.raw.hovered_files.iter().all(|file| {
+                    file.path.as_ref().is_some_and(|path| {
+                        matches!(
+                            crate::preview::kind_of(&path.to_string_lossy(), false),
+                            crate::preview::Kind::Archive
+                        )
+                    })
+                })
+        });
+    let (action, hint) = if app.ui.page == Page::Tools {
+        ("松开选择工具输入文件", "将在当前工具中替换已选文件")
+    } else if app.ui.page == Page::Extract {
+        ("松开添加到解压列表", "添加后可以浏览归档或选择解压位置")
+    } else if archives {
+        ("松开选择归档操作", "可以选择解压或再次压缩")
     } else {
-        widgets::anim_bool(ctx, key, hovering, 0.12)
+        ("松开添加到压缩列表", "确认输出设置后再开始压缩")
     };
-    if t <= 0.001 {
-        return;
-    }
-    let screen = ctx.screen_rect();
-    // 视觉中心对准内容区（标题栏 44 + 标签栏 48 之下），而不是整个窗口
-    let mid = (screen.top() + TITLE_H + TAB_H + screen.bottom()) / 2.0;
-    {
-        let mut ui = overlay_ui(ctx, "drop-veil", screen);
-        {
-            ui.set_opacity(t);
-            let (r, _) = ui.allocate_exact_size(screen.size(), Sense::hover());
-            let painter = ui.painter().clone();
-            painter.rect_filled(r, CornerRadius::ZERO, p.drop_scrim(t));
-            let card = r.shrink(22.0);
-            painter.rect_filled(
-                card,
-                CornerRadius::same(theme::RADIUS),
-                theme::alpha(p.bg, 245),
-            );
-            widgets::dashed(
-                &painter,
-                card,
-                theme::RADIUS as f32,
-                Stroke::new(2.0, p.accent),
-            );
-
-            let archives = !app.quick
-                && app.files.comp_inputs.is_empty()
-                && ctx.input(|i| {
-                    !i.raw.hovered_files.is_empty()
-                        && i.raw.hovered_files.iter().all(|file| {
-                            file.path.as_ref().is_some_and(|path| {
-                                matches!(
-                                    crate::preview::kind_of(&path.to_string_lossy(), false),
-                                    crate::preview::Kind::Archive
-                                )
-                            })
-                        })
-                });
-            let (action, hint) = if app.ui.page == Page::Tools {
-                ("松开选择工具输入文件", "将在当前工具中替换已选文件")
-            } else if app.ui.page == Page::Extract {
-                ("松开添加到解压列表", "添加后可以浏览归档或选择解压位置")
-            } else if archives {
-                ("松开选择归档操作", "可以选择解压或再次压缩")
-            } else {
-                ("松开添加到压缩列表", "确认输出设置后再开始压缩")
-            };
-            let cx = card.center().x;
-            let cy = mid;
-            let tile = Rect::from_center_size(Pos2::new(cx, cy - 64.0), Vec2::splat(56.0));
-            painter.rect_filled(tile, CornerRadius::same(theme::RADIUS), p.accent);
-            widgets::icon(
-                &painter,
-                tile.center(),
-                26.0,
-                Ic::FilePlus,
-                p.on_accent,
-                1.8,
-                p.accent,
-            );
-            painter.text(
-                Pos2::new(cx, cy + 20.0),
-                Align2::CENTER_CENTER,
-                action,
-                theme::semibold(17.0),
-                p.text,
-            );
-            painter.text(
-                Pos2::new(cx, cy + 48.0),
-                Align2::CENTER_CENTER,
-                hint,
-                theme::ui(12.5),
-                p.text2,
-            );
-        }
-    }
-    let _ = app;
+    widgets::drop_target(
+        ctx,
+        p,
+        hovering,
+        action,
+        hint,
+        TITLE_H,
+        app.ui.page == Page::Extract,
+    );
 }

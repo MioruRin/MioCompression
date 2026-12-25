@@ -2,7 +2,7 @@
 use super::*;
 
 pub const TREE_ROW_H: f32 = 34.;
-const STEP: f32 = 15.;
+const STEP: f32 = 18.;
 
 pub struct TreeNode<'a> {
     pub path: &'a str,
@@ -22,13 +22,13 @@ pub enum TreeAction {
 fn indent(width: f32, depth: usize) -> f32 {
     // 在窄侧栏里渐进压缩缩进，给深层文件夹保留可读宽度。
     let budget = (width - 116.).max(0.);
-    let step = STEP.min(budget / 6.);
+    let step = STEP.min((budget / 4.).max(12.));
     (step * depth as f32).min(budget)
 }
 
 pub fn tree_item(ui: &mut Ui, p: &Pal, row: Rect, node: TreeNode<'_>) -> Option<TreeAction> {
     let id = ui.id().with(("tree", node.path));
-    let r = row.shrink2(Vec2::new(7., 1.));
+    let r = row.shrink2(Vec2::new(10., 1.5));
     let x = r.left() + 6. + indent(r.width(), node.depth);
     let cy = row.center().y;
     let hit = ui
@@ -50,64 +50,91 @@ pub fn tree_item(ui: &mut Ui, p: &Pal, row: Rect, node: TreeNode<'_>) -> Option<
     let over = hit.hovered() && inside(hit.hover_pos());
     let active = node.current;
     let ink = if active {
-        p.accent
+        p.text
     } else {
         theme::mix(p.text2, p.text, hover)
     };
     if active {
-        painter.rect_filled(r, theme::RADIUS, theme::mix(p.card, p.sel, 0.36));
-        painter.rect_filled(
-            Rect::from_center_size(r.left_center() + Vec2::new(2., 0.), Vec2::new(3., 18.)),
-            1,
-            p.mark,
-        );
+        painter.add(selection(p, r, 1.));
     } else {
         painter.rect_filled(r, theme::RADIUS, fade(p.hover, hover));
     }
-    if node.depth > 0 && node.depth <= 6 {
-        let gx = r.left() + 16. + indent(r.width(), node.depth - 1);
-        painter.vline(gx, row.y_range(), Stroke::new(1., p.border));
+    let mut previous = -1.;
+    for level in 0..node.depth.min(8) {
+        let guide = indent(r.width(), level);
+        let end = indent(r.width(), level + 1);
+        if end - guide < 6. || guide == previous {
+            break;
+        }
+        previous = guide;
+        let gx = r.left() + 16. + guide;
+        let near = level + 1 == node.depth;
+        let strength = if near {
+            if p.dark {
+                34
+            } else {
+                21
+            }
+        } else if p.dark {
+            19
+        } else {
+            12
+        };
+        if !active {
+            painter.vline(
+                gx,
+                row.y_range(),
+                Stroke::new(controls::hairline_width(ui), theme::alpha(p.text, strength)),
+            );
+        }
     }
     if let Some(open) = node.expanded {
-        let phase = motion(ui.ctx(), id.with("expanded"), open, 0.15);
-        let t = motion(ui.ctx(), id.with("arrow-hover"), over, 0.10);
+        let phase = motion(ui.ctx(), id.with("expanded"), open, Motion::Expand);
+        let t = motion(ui.ctx(), id.with("arrow-hover"), over, Motion::Hover);
         painter.rect_filled(
             arrow.shrink2(Vec2::new(1., 5.)),
             theme::RADIUS,
-            fade(p.hover_strong, t),
+            fade(
+                if active {
+                    theme::alpha(p.text, 20)
+                } else {
+                    p.hover_strong
+                },
+                t,
+            ),
         );
         chevron(
             ui,
             arrow.center(),
-            theme::mix(p.text3, ink, if open { 1. } else { hover }),
+            theme::mix(p.text3, ink, if active || open { 1. } else { hover }),
             phase,
         );
     }
-    icon(
+    object(
         painter,
-        Pos2::new(x + 32., cy),
+        p,
+        Pos2::new(x + 31., cy),
         17.,
         if node.depth == 0 { Ic::Zip } else { Ic::Folder },
-        ink,
-        1.6,
-        p.bg,
     );
     let font = if active || node.depth == 0 {
         theme::semibold(13.)
     } else {
         theme::ui(13.)
     };
-    let name = ellipsize(ui, node.label, &font, (r.right() - x - 55.).max(1.));
-    painter.with_clip_rect(r).text(
-        Pos2::new(x + 46., cy),
-        Align2::LEFT_CENTER,
-        name,
-        font,
-        if active { p.text } else { ink },
-    );
+    let name = ellipsize(ui, node.label, &font, (r.right() - x - 54.).max(1.));
+    painter
+        .with_clip_rect(r.intersect(painter.clip_rect()))
+        .text(
+            Pos2::new(x + 46., cy),
+            Align2::LEFT_CENTER,
+            &name,
+            font,
+            ink,
+        );
     if node.focused || hit.has_focus() {
         painter.rect_stroke(
-            r,
+            r.expand(1.),
             theme::RADIUS,
             Stroke::new(1., p.accent),
             StrokeKind::Inside,
@@ -115,17 +142,13 @@ pub fn tree_item(ui: &mut Ui, p: &Pal, row: Rect, node: TreeNode<'_>) -> Option<
     }
     let clicked = hit.clicked();
     let toggle = inside(hit.interact_pointer_pos());
-    hit.on_hover_text(if over {
-        if node.expanded == Some(true) {
-            "收起子目录"
+    if name != node.label && !over {
+        hit.on_hover_text(if node.depth == 0 {
+            node.label
         } else {
-            "展开子目录"
-        }
-    } else if node.depth == 0 {
-        node.label
-    } else {
-        node.path
-    });
+            node.path
+        });
+    }
     clicked.then_some(if toggle {
         TreeAction::Toggle
     } else {
@@ -185,7 +208,7 @@ fn crumb(
     ui.painter().with_clip_rect(r).text(
         r.center(),
         Align2::CENTER_CENTER,
-        short,
+        &short,
         font,
         if current { p.text } else { p.text2 },
     );
@@ -194,7 +217,11 @@ fn crumb(
     } else {
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
     };
-    response.on_hover_text(full)
+    if short != label {
+        response.on_hover_text(full)
+    } else {
+        response
+    }
 }
 
 /// 输入、返回路径都用归档格式（根为 ""，无末尾斜线）。隐藏的祖先都可直接跳转。

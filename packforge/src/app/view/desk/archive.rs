@@ -6,23 +6,48 @@ pub(super) fn archive(app: &mut App, ui: &mut Ui, p: &Pal) {
         app.desk.folder.clear();
         app.desk.query.clear();
     }
-    ui.add_space(theme::GAP_4);
+    ui.add_space(theme::GAP_3);
+    let wide = ui.available_width() >= 488.;
     ui.horizontal(|ui| {
         widgets::section_title(ui, p, "归档内容");
+        if wide {
+            if let Some((
+                _,
+                preview::Preview::List {
+                    files,
+                    bytes: total,
+                    more: false,
+                    ..
+                },
+            )) = &app.files.preview
+            {
+                caption(
+                    ui,
+                    p,
+                    format!("  {files} 项   ·   展开后 {}", bytes(*total)),
+                );
+            }
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 2.;
             let src = app.desk.source.clone();
             ui.add_enabled_ui(!app.busy(), |ui| {
-                if widgets::toolbar_action(ui, p, Ic::Check, "校验", false)
+                if widgets::toolbar_action(ui, p, Ic::Check, "校验", ui.available_width() < 272.)
                     .on_hover_text("校验归档完整性，不解压到磁盘")
                     .clicked()
                 {
                     app.start_verify(src.clone());
                 }
             });
-            if widgets::toolbar_action(ui, p, Ic::Zip, "浏览归档", false)
-                .on_hover_text("在独立窗口查看文件、预览和解压所选项")
-                .clicked()
+            if widgets::toolbar_action(
+                ui,
+                p,
+                Ic::OpenArchive,
+                "浏览归档",
+                ui.available_width() < 156.,
+            )
+            .on_hover_text("在独立窗口查看文件、预览和解压所选项")
+            .clicked()
             {
                 previewwin::open(app, src);
             }
@@ -42,20 +67,22 @@ pub(super) fn archive(app: &mut App, ui: &mut Ui, p: &Pal) {
                 reading(ui, p);
                 return;
             }
-            caption(
-                ui,
-                p,
-                format!(
-                    "{} 项   ·   展开后 {}{}",
-                    files,
-                    bytes(*total),
-                    if *more {
-                        "   ·   仅显示前 5000 项"
-                    } else {
-                        ""
-                    }
-                ),
-            );
+            if !wide || *more {
+                caption(
+                    ui,
+                    p,
+                    format!(
+                        "{} 项   ·   展开后 {}{}",
+                        files,
+                        bytes(*total),
+                        if *more {
+                            "   ·   仅显示前 5000 项"
+                        } else {
+                            ""
+                        }
+                    ),
+                );
+            }
             widgets::search_field(
                 ui,
                 p,
@@ -65,7 +92,7 @@ pub(super) fn archive(app: &mut App, ui: &mut Ui, p: &Pal) {
             );
             let dir = &mut app.desk.folder;
             let q = app.desk.query.trim().to_lowercase();
-            if q.is_empty() {
+            if q.is_empty() && !dir.is_empty() {
                 let (r, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 30.), Sense::hover());
                 if let Some(path) = widgets::breadcrumbs(ui, p, r, "根目录", dir) {
@@ -124,10 +151,10 @@ pub(super) fn archive(app: &mut App, ui: &mut Ui, p: &Pal) {
                     },
                 );
             }
+            ui.spacing_mut().item_spacing.y = 0.;
             if !nodes.is_empty() {
                 widgets::file_head(ui, p, 46.);
             }
-            ui.spacing_mut().item_spacing.y = 0.;
             ScrollArea::vertical()
                 .id_salt(("tree", dir.clone(), &q))
                 .show_rows(ui, widgets::FILE_ROW_H, nodes.len(), |ui, range| {
@@ -138,8 +165,8 @@ pub(super) fn archive(app: &mut App, ui: &mut Ui, p: &Pal) {
                             Sense::hover(),
                         );
                         let hot = widgets::file_row_bg(ui, p, rect);
-                        let size = if *file { bytes(*size) } else { "—".into() };
-                        widgets::file_cells(
+                        let size = if *file { bytes(*size) } else { String::new() };
+                        let cropped = widgets::file_cells(
                             ui,
                             p,
                             rect,
@@ -159,9 +186,13 @@ pub(super) fn archive(app: &mut App, ui: &mut Ui, p: &Pal) {
                         let hit = rect.with_max_x(rect.right() - 46.);
                         let open = ui
                             .interact(hit, ui.id().with(("entry", i)), Sense::click())
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .on_hover_text(&path)
-                            .clicked();
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let open = if cropped {
+                            open.on_hover_text(&path)
+                        } else {
+                            open
+                        }
+                        .clicked();
                         if *file {
                             let mut actions = ui.new_child(
                                 egui::UiBuilder::new()

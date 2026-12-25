@@ -3,10 +3,10 @@ use super::*;
 
 pub fn dialog_frame(ctx: &Context, p: &Pal) -> egui::Frame {
     egui::Frame::new()
-        .inner_margin(20)
-        .corner_radius(theme::RADIUS)
+        .inner_margin(22)
+        .corner_radius(12)
         .fill(p.form_surface())
-        .stroke(Stroke::new(1., p.border))
+        .stroke(Stroke::new(1. / ctx.pixels_per_point(), p.border))
         .shadow(ctx.style().visuals.window_shadow)
 }
 
@@ -23,21 +23,11 @@ pub fn confirm_danger(
     let modal = dialog(ctx, p, id, title, |ui| {
         ui.label(detail);
         dialog_actions(ui, |ui| {
+            if button(ui, p, "取消", None, true, true, theme::CONTROL_H).clicked() {
+                answer = Some(false);
+            }
             if button_ex(ui, p, action, None, BtnKind::Danger, true, theme::CONTROL_H).clicked() {
                 answer = Some(true);
-            }
-            if button_ex(
-                ui,
-                p,
-                "取消",
-                None,
-                BtnKind::Secondary,
-                true,
-                theme::CONTROL_H,
-            )
-            .clicked()
-            {
-                answer = Some(false);
             }
         });
     });
@@ -71,8 +61,9 @@ pub fn fade_scrim(ctx: &Context, p: &Pal) {
     if frame == ctx.cumulative_pass_nr() {
         return;
     }
-    let remaining = (1. - (ctx.input(|i| i.time) - time) / 0.11).clamp(0., 1.) as f32;
-    if remaining <= 0. {
+    let remaining = (1. - (ctx.input(|i| i.time) - time) / f64::from(Motion::Hover.seconds()))
+        .clamp(0., 1.) as f32;
+    if noanim() || remaining <= 0. {
         ctx.data_mut(|d| d.remove::<(u64, f64)>(id));
         return;
     }
@@ -84,7 +75,17 @@ pub fn fade_scrim(ctx: &Context, p: &Pal) {
         );
     ctx.request_repaint();
 }
-pub fn paint_dialog(ui: &Ui, p: &Pal, card: Rect) {
+pub fn modal_layer(ctx: &Context, p: &Pal, id: &str, size: Vec2) -> (Ui, Rect) {
+    let screen = ctx.screen_rect();
+    let phase = arrival(ctx, Id::new(id), Motion::Dialog);
+    let mut ui = crate::layout::overlay_ui(ctx, id, screen);
+    ui.multiply_opacity(phase);
+    ui.allocate_rect(screen, Sense::click());
+    let card = Rect::from_center_size(screen.center() + Vec2::new(0., (1. - phase) * 4.), size);
+    paint_dialog(&ui, p, card);
+    (ui, card)
+}
+fn paint_dialog(ui: &Ui, p: &Pal, card: Rect) {
     mark_dialog(ui.ctx());
     let frame = dialog_frame(ui.ctx(), p);
     ui.painter()
@@ -100,15 +101,17 @@ pub fn dialog(
     body: impl FnOnce(&mut Ui),
 ) -> egui::ModalResponse<()> {
     mark_dialog(ctx);
+    let phase = arrival(ctx, Id::new(id), Motion::Dialog);
     egui::Modal::new(Id::new(id))
         .frame(dialog_frame(ctx, p))
-        .backdrop_color(dialog_backdrop(p))
+        .backdrop_color(dialog_backdrop(p).gamma_multiply(phase))
         .show(ctx, |ui| {
+            ui.multiply_opacity(phase);
             ui.set_width((ctx.screen_rect().width() - 72.).clamp(220., 360.));
             ui.spacing_mut().item_spacing = egui::vec2(8., 10.);
             ui.label(
                 egui::RichText::new(title)
-                    .font(theme::semibold(18.))
+                    .font(theme::semibold(17.))
                     .color(p.text),
             );
             ui.visuals_mut().override_text_color = Some(p.text2);
@@ -126,27 +129,15 @@ pub fn dialog_actions(ui: &mut Ui, actions: impl FnOnce(&mut Ui)) {
 }
 
 pub fn dialog_option(ui: &mut Ui, p: &Pal, ic: Ic, label: &str, detail: &str) -> Response {
-    let (r, res) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 56.), Sense::click());
-    let t = motion(
-        ui.ctx(),
-        res.id.with("hover"),
-        res.hovered() || res.has_focus(),
-        0.12,
-    );
+    let (r, res) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 62.), Sense::click());
+    let row = Row::new(r, false);
     let painter = ui.painter();
-    let bg = theme::mix(p.card_alt, p.sel, t);
-    painter.rect_filled(r, theme::RADIUS, bg);
-    let y = r.center().y;
-    icon(
-        painter,
-        Pos2::new(r.left() + 23., y),
-        20.,
-        ic,
-        p.accent,
-        1.5,
-        bg,
-    );
-    let x = r.left() + 46.;
+    let bg = p.surface;
+    painter.rect_filled(row.face, theme::RADIUS, bg);
+    row.feedback(ui, p, &res);
+    let y = row.content.center().y;
+    symbol(ui, p, Pos2::new(row.content.left() + 10., y), ic);
+    let x = row.content.left() + 32.;
     painter.text(
         Pos2::new(x, y - 10.),
         Align2::LEFT_CENTER,
@@ -163,7 +154,7 @@ pub fn dialog_option(ui: &mut Ui, p: &Pal, ic: Ic, label: &str, detail: &str) ->
     );
     icon(
         painter,
-        Pos2::new(r.right() - 18., y),
+        Pos2::new(row.content.right() - 7., y),
         15.,
         Ic::ChevronRight,
         p.text3,

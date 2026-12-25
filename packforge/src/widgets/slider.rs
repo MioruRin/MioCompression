@@ -1,21 +1,27 @@
 //! 支持键盘、拖动和双击复位的数值滑块。
 use super::*;
 use egui::vec2;
-pub const RAIL_VALUE_WIDTH: f32 = 32.;
+
 pub fn numeric_slider<N: egui::emath::Numeric>(
     ui: &mut Ui,
     p: &Pal,
+    title: &str,
     value: &mut N,
     range: std::ops::RangeInclusive<N>,
     recommended: N,
 ) -> Rect {
-    let track_width = ui.available_width() - RAIL_VALUE_WIDTH - ui.spacing().item_spacing.x;
-    let (r, hit) = ui.allocate_exact_size(
-        vec2(track_width.max(22.), theme::CONTROL_H),
-        Sense::click_and_drag(),
-    );
-    let a = r.left() + 7.;
-    let b = r.right() - 7.;
+    let caption = field_caption(ui, p, title);
+    let header = caption.rect;
+    let (r, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 24.), Sense::click_and_drag());
+    hit.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), value.to_f64(), title));
+    let help = if title == "压缩等级" {
+        "等级越高通常压得越小，耗时和内存占用也可能增加。"
+    } else {
+        "提高并行度可加快处理，也会增加处理器负载和内存占用。"
+    };
+    caption.on_hover_text(help);
+    let a = r.left() + 6.;
+    let b = r.right() - 6.;
     let y = r.center().y;
     let lo = range.start().to_f64();
     let span = range.end().to_f64() - lo;
@@ -47,20 +53,31 @@ pub fn numeric_slider<N: egui::emath::Numeric>(
     let c = Pos2::new(a + t * (b - a), y);
     let painter = ui.painter();
     painter.line_segment(
-        [Pos2::new(a, y), Pos2::new(b, y)],
+        [Pos2::new(r.left() + 1., y), Pos2::new(r.right() - 1., y)],
         Stroke::new(2., p.border),
     );
-    painter.line_segment([Pos2::new(a, y), c], Stroke::new(2., p.accent));
-    let size = if hit.hovered() || hit.dragged() {
-        12.
-    } else {
-        10.
-    };
-    painter.rect_filled(
-        Rect::from_center_size(c, Vec2::splat(size)),
-        theme::RADIUS,
-        p.accent,
+    painter.line_segment([Pos2::new(r.left() + 1., y), c], Stroke::new(2., p.accent));
+    let hover = motion(
+        ui.ctx(),
+        hit.id.with("thumb-hover"),
+        hit.hovered() || hit.dragged(),
+        Motion::Hover,
     );
+    let press = motion(
+        ui.ctx(),
+        hit.id.with("thumb-press"),
+        hit.is_pointer_button_down_on(),
+        Motion::Press,
+    );
+    let radius = 6.5 + hover - press;
+    painter.circle_filled(c + vec2(0., 1.), radius + 0.5, p.shadow);
+    painter.circle_filled(c, radius, p.card);
+    painter.circle_stroke(
+        c,
+        radius,
+        Stroke::new(controls::hairline_width(ui), p.border),
+    );
+    painter.circle_filled(c, 3.75 + hover - press, p.accent);
     if hit.has_focus() {
         painter.rect_stroke(
             r,
@@ -74,10 +91,8 @@ pub fn numeric_slider<N: egui::emath::Numeric>(
             "左右方向键微调，双击恢复推荐值 {}",
             recommended.to_f64()
         ));
-    let (readout, _) =
-        ui.allocate_exact_size(vec2(RAIL_VALUE_WIDTH, theme::CONTROL_H), Sense::hover());
     ui.painter().text(
-        readout.right_center(),
+        header.right_center(),
         Align2::RIGHT_CENTER,
         format!("{:.0}", value.to_f64()),
         theme::semibold(13.),

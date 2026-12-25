@@ -34,7 +34,7 @@ pub(super) fn pump(app: &mut App, ctx: &egui::Context) {
                     close(app);
                     return;
                 }
-                app.pv.toast = Some((msg, Instant::now(), false));
+                app.pv.toast.post(msg, false);
                 // 条目变了：重进当前目录拿新列表
                 let d = app.pv.dir.clone();
                 enter_dir(app, d);
@@ -42,7 +42,7 @@ pub(super) fn pump(app: &mut App, ctx: &egui::Context) {
             Err(e) => {
                 app.desk.after_apply = false;
                 app.desk.quit = false;
-                app.pv.toast = Some((e, Instant::now(), true));
+                app.pv.toast.post(e, true);
             }
         }
     }
@@ -74,11 +74,11 @@ pub(super) fn pump(app: &mut App, ctx: &egui::Context) {
     }
     if let Some(r) = msg {
         app.pv.open_rx = None;
-        app.pv.toast = Some(match r {
-            Some(Ok(m)) => (m, Instant::now(), false),
-            Some(Err(e)) => (e, Instant::now(), true),
-            None => ("打开失败：后台线程已退出".into(), Instant::now(), true),
-        });
+        match r {
+            Some(Ok(m)) => app.pv.toast.post(m, false),
+            Some(Err(e)) => app.pv.toast.post(e, true),
+            None => app.pv.toast.post("打开失败：后台线程已退出".into(), true),
+        }
     }
 
     // 2) 收目录分页结果（每次请求只回一页）
@@ -96,7 +96,9 @@ pub(super) fn pump(app: &mut App, ctx: &egui::Context) {
         // 线程没了就别再自动重试，否则会每帧起一个线程
         app.pv.dir_more = false;
         if app.pv.rows.is_empty() && app.pv.subdirs.is_empty() {
-            app.pv.toast = Some(("读取目录失败：后台线程已退出".into(), Instant::now(), true));
+            app.pv
+                .toast
+                .post("读取目录失败：后台线程已退出".into(), true);
         }
     }
     if let Some(m) = page {
@@ -290,11 +292,9 @@ fn apply_dir(app: &mut App, msg: preview::DirMsg) {
                     let offset = app.pv.rows.len();
                     request_dir(app, offset);
                 } else {
-                    app.pv.toast = Some((
-                        "未找到这项文件，请重新读取目录".into(),
-                        Instant::now(),
-                        true,
-                    ));
+                    app.pv
+                        .toast
+                        .post("未找到这项文件，请重新读取目录".into(), true);
                 }
             }
         }

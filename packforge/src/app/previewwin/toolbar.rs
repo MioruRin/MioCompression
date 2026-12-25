@@ -6,31 +6,30 @@ use super::*;
 
 pub(super) fn titlebar(app: &mut App, ctx: &egui::Context, p: &Pal) {
     egui::TopBottomPanel::top("pv-title")
+        .show_separator_line(false)
         .exact_height(TITLE_H)
-        .frame(egui::Frame::new().fill(p.bg))
+        .frame(egui::Frame::new().fill(p.sidebar))
         .show(ctx, |ui| {
             let bar =
                 Rect::from_min_size(ui.min_rect().min, Vec2::new(ui.available_width(), TITLE_H));
             let painter = ui.painter().clone();
 
-            if super::super::window_controls(ui, p, bar) {
-                close(app);
-                if !app.pv.open {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            }
+            let area = Rect::from_min_max(
+                bar.min + Vec2::new(168., 7.),
+                bar.max - Vec2::new(if app.pv.editable { 158. } else { 206. }, 6.),
+            );
             let logo = Rect::from_center_size(
-                Pos2::new(bar.left() + 22.0, bar.center().y),
-                Vec2::splat(18.0),
+                Pos2::new(bar.left() + 24.0, bar.center().y),
+                Vec2::splat(22.0),
             );
             super::super::paint_logo(&painter, &app.sys.logo, logo);
 
             painter.text(
-                Pos2::new(bar.left() + 38., bar.center().y),
+                Pos2::new(bar.left() + 43., bar.center().y),
                 Align2::LEFT_CENTER,
-                "MioCompression   /   归档管理",
-                theme::semibold(12.5),
-                p.text2,
+                "MioCompression",
+                theme::semibold(14.),
+                p.text,
             );
             // 标签页和窗口共用标题栏，右侧留出拖动区。
             if !app.pv.editable {
@@ -42,32 +41,27 @@ pub(super) fn titlebar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                     p.text3,
                 );
             }
-            let area = Rect::from_min_max(
-                bar.min + Vec2::new(226., 6.),
-                bar.max - Vec2::new(if app.pv.editable { 158. } else { 206. }, 6.),
-            );
             let mut tabs_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
             tabs_ui.set_clip_rect(area);
-            tabs::bar(app, &mut tabs_ui);
-
-            painter.line_segment(
-                [
-                    Pos2::new(bar.left(), bar.bottom() - 0.5),
-                    Pos2::new(bar.right(), bar.bottom() - 0.5),
-                ],
-                Stroke::new(1.0, theme::mix(p.bg, p.divider, 0.7)),
-            );
+            let used = tabs::bar(app, &mut tabs_ui);
+            let occupied = area.with_max_x(area.right().min(area.left() + used + 4.));
+            if super::super::window_controls(ui, p, bar, &[occupied]) {
+                close(app);
+                if !app.pv.open {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
         });
 }
 
 pub(super) fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
     egui::TopBottomPanel::top("pv-tool")
+        .show_separator_line(false)
         .exact_height(TOOL_H)
-        .frame(egui::Frame::new().fill(p.bg))
+        .frame(egui::Frame::new().fill(p.sidebar))
         .show(ctx, |ui| {
             let bar =
                 Rect::from_min_size(ui.min_rect().min, Vec2::new(ui.available_width(), TOOL_H));
-            let painter = ui.painter().clone();
             let mut sk = Sk::new(ui, p, Pos2::ZERO, 1.0);
 
             if !matches!(app.pv.data, preview::Preview::List { .. }) {
@@ -122,7 +116,19 @@ pub(super) fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 app.pv.panel = !app.pv.panel;
                 ctx.request_repaint();
             }
-            let mut edge = right - 46.;
+            let mut edge = right - 52.;
+            let compact = bar.width() < 924.;
+            let divide = |x: f32| {
+                sk.painter().vline(
+                    x,
+                    cy - 8. ..=cy + 8.,
+                    Stroke::new(
+                        widgets::controls::hairline_width(sk.ui),
+                        theme::mix(p.sidebar, p.text, 0.14),
+                    ),
+                );
+            };
+            divide(right - 42.);
             let files_only = !app.pv.sel.is_empty() && !app.pv.has_selected_dir();
             let one_folder = app.pv.sel.len() == 1 && !files_only;
             let mut hit = None;
@@ -151,9 +157,18 @@ pub(super) fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 {
                     continue;
                 }
+                let icon_only =
+                    compact && matches!(id, Action::Add | Action::Verify | Action::Delete);
+                let width = if icon_only { 34. } else { width };
+                if matches!(id, Action::Open | Action::Extract) {
+                    edge -= 6.;
+                }
                 edge -= width;
                 let btn = at(edge, width);
-                let clicked = if matches!(id, Action::Open | Action::Extract) {
+                let clicked = if icon_only {
+                    let mut child = widgets::pane(sk.ui, ("archive-short", label), btn);
+                    widgets::toolbar_action(&mut child, p, icon, label, true).clicked()
+                } else if matches!(id, Action::Open | Action::Extract) {
                     sk.button(btn, label, Some(icon), Btn::Primary).clicked()
                 } else {
                     widgets::ghost_action_at(sk.ui, btn, p, icon, label, id == Action::Delete, true)
@@ -168,8 +183,23 @@ pub(super) fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 action.run(app, ctx);
             }
             let before = app.pv.query.clone();
-            let start = 62.;
-            let sr = at(start, (edge - start - 112.).clamp(108., 340.));
+            // Reserve room for the largest selection toolbar. Selecting a row
+            // should never move the search box or filter under the pointer.
+            let start = theme::PAGE_INSET + 44.;
+            let reserved = if compact { 76. } else { 156. }
+                + if !app.pv.editable {
+                    0.
+                } else if compact {
+                    38.
+                } else {
+                    100.
+                }
+                + 116.;
+            let sr = at(
+                start,
+                (right - 52. - reserved - start - 112.)
+                    .clamp(112., (bar.width() * 0.34).clamp(314., 488.)),
+            );
             let f = &mut app.pv.filters;
             let label = if f.expanded {
                 "收起筛选"
@@ -178,10 +208,24 @@ pub(super) fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
             } else {
                 "筛选"
             };
-            if sk
-                .button(at(sr.right() + 8., 98.), label, None, Btn::Ghost)
-                .clicked()
-            {
+            let filter = at(
+                sr.right() + 8.,
+                if f.expanded {
+                    84.
+                } else if f.active() {
+                    72.
+                } else {
+                    60.
+                },
+            );
+            if f.expanded || f.active() {
+                sk.fill(
+                    filter,
+                    theme::RADIUS as f32,
+                    theme::mix(p.sidebar, p.text, 0.09),
+                );
+            }
+            if sk.button(filter, label, None, Btn::Ghost).clicked() {
                 f.expanded = !f.expanded;
             }
             let mut search = sk.ui.new_child(
@@ -203,31 +247,17 @@ pub(super) fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
             if app.pv.query != before {
                 start_search(app, ctx);
             }
-            painter.line_segment(
-                [
-                    Pos2::new(bar.left(), bar.bottom() - 0.5),
-                    Pos2::new(bar.right(), bar.bottom() - 0.5),
-                ],
-                Stroke::new(1.0, theme::mix(p.bg, p.divider, 0.7)),
-            );
         });
 }
 
 pub(super) fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
     egui::TopBottomPanel::bottom("pv-foot")
         .exact_height(FOOT_H)
-        .frame(egui::Frame::new().fill(p.bg))
+        .frame(egui::Frame::new().fill(p.sidebar))
         .show(ctx, |ui| {
             let bar =
                 Rect::from_min_size(ui.min_rect().min, Vec2::new(ui.available_width(), FOOT_H));
             let painter = ui.painter().clone();
-            painter.line_segment(
-                [
-                    Pos2::new(bar.left(), bar.top() + 0.5),
-                    Pos2::new(bar.right(), bar.top() + 0.5),
-                ],
-                Stroke::new(1.0, theme::mix(p.bg, p.divider, 0.7)),
-            );
 
             let chosen: HashSet<_> = app.pv.sel.iter().map(String::as_str).collect();
             let sel: u64 = if chosen.is_empty() {
@@ -278,7 +308,7 @@ pub(super) fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 Pos2::new(bar.left() + theme::PAGE_INSET, bar.center().y),
                 Align2::LEFT_CENTER,
                 left,
-                theme::ui(11.0),
+                theme::ui(11.5),
                 p.text3,
             );
 
@@ -297,8 +327,8 @@ pub(super) fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
             painter.text(
                 Pos2::new(bar.right() - theme::PAGE_INSET, bar.center().y),
                 Align2::RIGHT_CENTER,
-                widgets::ellipsize(ui, &right, &theme::ui(11.0), bar.width() - 240.0),
-                theme::ui(11.0),
+                widgets::ellipsize(ui, &right, &theme::ui(11.5), bar.width() - 240.0),
+                theme::ui(11.5),
                 p.text3,
             );
         });

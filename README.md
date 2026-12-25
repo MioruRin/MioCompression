@@ -3,19 +3,19 @@
   <h1>MioCompression</h1>
   <p>Windows 压缩工具，支持批量解压、归档预览和任务排队。</p>
   <p>
-    <a href="https://github.com/MioruRin/MioCompression/releases/download/v0.8.0/MioCompression-Setup.exe"><b>下载安装版</b></a>　·
-    <a href="https://github.com/MioruRin/MioCompression/releases/tag/v0.8.0">v0.8.0 更新日志</a>
+    <a href="https://github.com/MioruRin/MioCompression/releases/download/v0.9.0/MioCompression-Setup.exe"><b>下载安装版</b></a>　·
+    <a href="https://github.com/MioruRin/MioCompression/releases/tag/v0.9.0">v0.9.0 更新日志</a>
   </p>
 </div>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/v0.8.0/compress-dark.png">
-  <img src="docs/images/v0.8.0/compress-light.png" width="100%" alt="压缩主界面，左侧切换功能，中间可拖入文件，右侧选择 ZIP 和平衡档位">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui-spec/r12/compress-empty-dark.png">
+  <img src="docs/images/ui-spec/r12/compress-empty-light.png" width="100%" alt="压缩主界面，左侧切换功能，中间可拖入文件，右侧选择 ZIP 和平衡档位">
 </picture>
 
 把文件或文件夹拖进清单，在右侧选择格式、压缩偏好和保存位置。确认底部显示的输出路径后，点击「开始压缩」或按 `Ctrl+Enter`。
 
-[安装](#安装)　·　[压缩](#压缩)　·　[解压](#解压)　·　[归档管理](#归档管理)　·　[任务中心](#任务中心)　·　[开发文档](DEVELOPMENT.md)
+[安装](#安装)　·　[压缩](#压缩)　·　[解压](#解压)　·　[归档管理](#归档管理)　·　[任务队列](#任务队列)　·　[文件工具](#文件工具)　·　[外观](#快捷模式与外观)　·　[开发文档](DEVELOPMENT.md)
 
 ## 安装
 
@@ -23,13 +23,13 @@
 
 运行 `MioCompression-Setup.exe`，默认安装到当前用户的 `%LOCALAPPDATA%\Programs\MioCompression`。
 
-下载后可用 PowerShell 的 `Get-FileHash` 核对 [发行说明](https://github.com/MioruRin/MioCompression/releases/tag/v0.8.0)中的 SHA-256。
+下载后可用 PowerShell 的 `Get-FileHash` 核对 [发行说明](https://github.com/MioruRin/MioCompression/releases/tag/v0.9.0)中的 SHA-256。
 
 ## 压缩
 
 拖动设置栏左边缘调整宽度，双击恢复默认。压缩和解压共用同一栏宽，下次打开时会记住。
 
-按 `Ctrl+O` 添加文件，按 `Ctrl+Shift+O` 添加文件夹。在「保存位置」选择「第一项所在目录」时，清单第一项的位置决定输出目录。也可以直接粘贴自定义路径。
+按 `Ctrl+O` 添加文件，按 `Ctrl+Shift+O` 添加文件夹。多项压缩时，在「保存位置」选择「第一项所在目录」，归档将保存到清单首项所在的位置。也可以直接粘贴自定义路径。
 
 清单支持 `Ctrl` 逐项选择、`Shift` 连选和 `Ctrl+A` 全选。`Delete` 从清单移除所选项，源文件保留。`Ctrl+Z` 可撤销最近十次移除或清空。选择只用于编辑清单，开始任务时会处理本页全部输入。
 
@@ -42,15 +42,15 @@
 | 保留目录结构并指定压缩算法 | TAR | 可以只打包，也可生成 `.tar.zst`、`.tar.xz` 等。 |
 | 单独压缩一个文件 | 单文件流 | 只能选择一个文件，不保留目录树。 |
 
-日常使用可以从「平衡」开始。在「高级设置」中调整参数后，程序会按格式自动记住选择。估算峰值超过可用内存的 75% 时，可点击「降低内存占用」。[查看格式与参数](docs/CONFIG.md#输出格式)
+日常使用可以从「平衡」开始。展开高级设置调整参数后，程序会按格式自动记住选择。估算峰值超过可用内存的 75% 时，可点击「降低内存占用」。[查看格式与参数](docs/CONFIG.md#输出格式)
 
 ## 解压
 
 把 `demo.zip` 拖入「解压」页，列表下方就能查看包内目录。右侧选择解压方式、输出位置和同名文件处理规则。
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/v0.8.0/extract-dark.png">
-  <img src="docs/images/v0.8.0/extract-light.png" width="100%" alt="解压主界面，demo.zip 下方展开目录，右侧选择解压方式与同名处理规则">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui-spec/r12/extract-empty-dark.png">
+  <img src="docs/images/ui-spec/r12/extract-empty-light.png" width="100%" alt="解压工作区，拖入压缩包后可在右侧选择解压方式、保存位置和同名处理规则">
 </picture>
 
 | 解压方式 | 输出位置 |
@@ -67,11 +67,11 @@
 
 > **0.5.0 使用提醒**　请先升级到 0.5.1 或更新版本再编辑加密 ZIP。已用旧版写回的归档请保留原包和 `.bak`，升级无法自动恢复损坏内容。修复说明见[更新记录](CHANGELOG.md)。
 
-只想取出一张图时，点击侧栏「打开归档」，或点击解压页的「浏览归档」。打开右上角的预览栏，单击 `StoreLogo.png` 确认内容，再点「解压所选」。
+只想取出一张图时，点击标题栏右侧的「打开归档」，或点击解压页的「浏览归档」。打开右上角的预览栏，单击 `banner.png` 确认内容，再点「解压所选」。
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/v0.8.0/archive-dark.png">
-  <img src="docs/images/v0.8.0/archive-light.png" width="100%" alt="归档管理中选中StoreLogo.png，左侧显示目录树，右侧显示图片预览">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/v0.9.0/archive-dark.png">
+  <img src="docs/images/v0.9.0/archive-light.png" width="100%" alt="归档管理中选中 banner.png，左侧显示目录树，右侧显示图片预览">
 </picture>
 
 - **切换目录**　点击目录箭头展开或收起，点击名称进入目录。在目录树内用上下键移动，左右键展开或收起。路径栏中的「…」可直接跳转到任意隐藏的上级目录。
@@ -90,14 +90,9 @@
 
 </details>
 
-## 任务中心
+## 任务队列
 
-在任务中心可以按名称或输出目录搜索，也可以只看失败记录。任务运行时可以继续添加任务，调整等待顺序或移除等待项。失败后队列暂缓，处理完点击「继续队列」。启用历史记录可保留最近 50 条已结束任务，重新载入时恢复参数和输出路径，密码需重新输入。
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/v0.8.0/history-dark.png">
-  <img src="docs/images/v0.8.0/history-light.png" width="100%" alt="任务中心可搜索历史记录和筛选失败任务">
-</picture>
+有任务运行或排队时，侧栏会显示「任务队列」。任务运行期间可以继续添加任务，查看进度，调整等待顺序或移除等待项。失败后队列暂缓，处理完点击「继续队列」。等待项仅保留在当前会话中。批量任务可在结果窗口单独处理失败项。
 
 ## 文件工具
 
@@ -111,19 +106,24 @@
 
 ## 自解压程序
 
-选择 EXE 格式，在「高级设置」中指定程序图标、标题和默认解压位置。收到程序的人可以修改保存路径，选择同名文件处理方式。已加密的文件需要输入密码。开始保存前可取消，完成后可打开文件夹或复制路径。新界面只随新生成的自解压文件分发。
+选择 EXE 格式，展开高级设置，指定程序图标、标题和默认解压位置。收到程序的人可以修改保存路径，选择同名文件处理方式。已加密的文件需要输入密码。开始保存前可取消，完成后可打开文件夹或复制路径。新界面只随新生成的自解压文件分发。
 
 ## 快捷模式与外观
 
 在「设置 → 系统集成」启用右键菜单后，可从资源管理器直接进入快捷任务窗口。Windows 11 新式菜单受系统策略影响。默认打开方式可在 Windows「设置 → 应用 → 默认应用」中调整。
 
-在「设置 → 外观」选择暖灰、樱粉或薄荷，搭配浅色、深色或跟随系统。打开「自定义配色」，可以点色块取色，也可以输入六位色值。先设全局默认，再为压缩、解压、归档管理等页面单独调整。明暗模式分别保存。
+在「设置 → 外观」选择浅色、深色或跟随系统。可独立启用 Windows 主题色，也可以关闭界面动画。打开「自定义配色」，可以点色块取色，也可以输入六位色值。先设全局默认，再为压缩、解压、归档管理等页面单独调整。明暗模式分别保存。
 
-![薄荷主题的自定义配色与实时预览](docs/images/appearance-custom-060.png)
+在「归档文件图标」中切换 Mio 归档盒、折角拉链、精装书脊或封箱纸带。选择只影响交由 MioCompression 管理的文件图标，默认打开方式保持不变。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui-spec/r12/appearance-dark.png">
+  <img src="docs/images/ui-spec/r12/appearance-light.png" width="100%" alt="外观设置中的浅深色预览、四套归档图标和系统强调色选项">
+</picture>
 
 ## 开发与反馈
 
-[构建与测试](DEVELOPMENT.md) · [界面规范](DEVELOPMENT.md#界面规范) · [控件规格](docs/DESIGN.md) · [配置与命令行](docs/CONFIG.md) · [更新记录](CHANGELOG.md)
+[构建与测试](DEVELOPMENT.md) · [界面规范](docs/UI-SPEC.md) · [控件与接口](docs/DESIGN.md) · [配置与命令行](docs/CONFIG.md) · [更新记录](CHANGELOG.md)
 
 在 [Issues](https://github.com/MioruRin/MioCompression/issues) 报告问题时，请附版本、文件格式、分卷情况、复现步骤与错误信息，先隐去密码和私人路径。
 

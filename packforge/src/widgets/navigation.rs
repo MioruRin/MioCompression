@@ -2,60 +2,14 @@
 use super::*;
 
 /// 工作区的工具标签，共用统一选中标记和焦点。
-pub fn tool_tab(
+pub fn archive_tab(
     ui: &mut Ui,
     p: &Pal,
+    label: &str,
     index: usize,
-    selected: bool,
-    width: f32,
-    item: (Ic, &str, &str),
-) -> bool {
-    let (ic, title, detail) = item;
-    let (r, res) = ui.allocate_exact_size(egui::vec2(width, 38.), Sense::click());
-    let paint = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
-    let active = selected || res.hovered() || res.has_focus();
-    let color = if active { p.accent } else { p.text2 };
-    let x = r.center().x - 38.;
-    icon(
-        &paint,
-        egui::pos2(x + 8., r.center().y),
-        16.,
-        ic,
-        color,
-        1.65,
-        p.surface,
-    );
-    paint.text(
-        egui::pos2(x + 23., r.center().y),
-        Align2::LEFT_CENTER,
-        title,
-        if active {
-            theme::semibold(13.)
-        } else {
-            theme::ui(13.)
-        },
-        color,
-    );
-    if selected {
-        let line = egui::Rect::from_min_size(egui::pos2(x, r.bottom() - 2.), egui::vec2(75., 2.));
-        sliding_line(
-            ui,
-            ui.id().with("tools-line"),
-            index,
-            ui.min_rect().min,
-            line,
-            p.mark,
-        );
-    } else if active {
-        paint.hline(x..=x + 75., r.bottom() - 1., egui::Stroke::new(1., color));
-    }
-    focus_ring(ui, p, &res);
-    res.on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(detail)
-        .clicked()
-}
-/// 二级工具带 / 标签行上的文字切换钮：无底，选中用强调色文字 + 2px 下划线。
-pub fn archive_tab(ui: &mut Ui, p: &Pal, label: &str, index: usize, on: bool) -> Response {
+    on: bool,
+    closable: bool,
+) -> (Response, bool) {
     let font = if on {
         theme::semibold(13.)
     } else {
@@ -66,32 +20,51 @@ pub fn archive_tab(ui: &mut Ui, p: &Pal, label: &str, index: usize, on: bool) ->
         .layout_no_wrap(label.to_owned(), theme::semibold(13.), p.text)
         .size()
         .x;
-    let (r, resp) = ui.allocate_exact_size(Vec2::new(tw + 20., 32.), Sense::click());
-    let h = motion(ui.ctx(), resp.id.with("hover"), resp.hovered(), 0.12);
-    let col = theme::mix(p.text2, p.text, if on { 1. } else { h });
-    if !on {
-        ui.painter().rect_filled(r, theme::RADIUS, fade(p.hover, h));
-    }
+    let width = (tw + 53.).clamp(112., 213.);
+    let tail = if closable { 26. } else { 0. };
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width + tail, 34.), Sense::hover());
+    let body = rect.with_max_x(rect.right() - tail - if closable { 6. } else { 0. });
+    let id = ui.id().with(("archive-tab", index));
+    let resp = ui.interact(body, id, Sense::click());
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::SelectableLabel,
+            ui.is_enabled(),
+            on,
+            label,
+        )
+    });
+    let h = action_motion(&resp);
+    let selected = motion(ui.ctx(), id.with("active"), on, Motion::Control);
+    let col = theme::mix(p.text2, p.text, selected.max(h));
+    let fill = theme::mix(p.sidebar, p.text, h * 0.045);
+    ui.painter()
+        .rect_filled(rect, 8, theme::mix(fill, p.bg, selected));
+    let title = compact_filename(ui, label, &font, (body.width() - 44.).max(1.));
+    icon(
+        ui.painter(),
+        rect.left_center() + egui::vec2(19., 0.),
+        16.,
+        Ic::Zip,
+        col,
+        1.45,
+        p.bg,
+    );
     ui.painter().text(
-        r.center() - Vec2::new(0., if on { 1. } else { 0. }),
-        Align2::CENTER_CENTER,
-        label,
+        rect.left_center() + egui::vec2(34., 0.),
+        Align2::LEFT_CENTER,
+        &title,
         font,
         col,
     );
-    if on {
-        let mark =
-            Rect::from_center_size(Pos2::new(r.center().x, r.bottom() - 2.), Vec2::new(tw, 2.));
-        sliding_line(
-            ui,
-            ui.id().with("archive-tabs"),
-            index,
-            ui.min_rect().min,
-            mark,
-            p.mark,
-        );
-    }
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    focus_ring(ui, p, &resp);
+    let close = closable && {
+        let button =
+            Rect::from_center_size(rect.right_center() - egui::vec2(17., 0.), Vec2::splat(30.));
+        let mut close = pane(ui, id.with("close"), button);
+        file_action(&mut close, p, Some(Ic::Close), "关闭归档", 0., false).clicked()
+    };
+    (resp.on_hover_cursor(egui::CursorIcon::PointingHand), close)
 }
 
 /// 窗口内的图标按钮（32 见方）：开启用强调短线，未开启悬停浮灰。
@@ -101,14 +74,15 @@ pub fn icon_button(sk: &mut crate::layout::Sk, r: Rect, ic: Ic, on: bool, tip: &
         .id()
         .with(("icon-btn", r.left().to_bits(), r.top().to_bits()));
     let resp = sk.ui.interact(r, id, Sense::click()).on_hover_text(tip);
-    let hv = anim_bool(sk.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.1);
+    let hv = motion(
+        sk.ui.ctx(),
+        resp.id.with("h"),
+        resp.hovered(),
+        Motion::Hover,
+    );
     let p = sk.pal;
     if on {
-        sk.fill(
-            Rect::from_center_size(Pos2::new(r.center().x, r.bottom() - 2.), Vec2::new(14., 2.)),
-            0.,
-            p.accent,
-        );
+        sk.fill(r, theme::RADIUS as f32, theme::mix(p.sidebar, p.text, 0.09));
     } else if hv > 0.001 {
         sk.fill(
             r,
@@ -121,7 +95,7 @@ pub fn icon_button(sk: &mut crate::layout::Sk, r: Rect, ic: Ic, on: bool, tip: &
     } else {
         (p.text3, p.bg)
     };
-    icon(&sk.painter(), r.center(), 15.0, ic, color, 1.8, bg);
+    icon(&sk.painter(), r.center(), 17., ic, color, 1.5, bg);
     if resp.hovered() {
         sk.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -136,8 +110,13 @@ pub fn seg_cell(sk: &mut crate::layout::Sk, r: Rect, ic: Ic, on: bool, tip: &str
         .id()
         .with(("seg", r.left().to_bits(), r.top().to_bits()));
     let resp = sk.ui.interact(rr, id, Sense::click()).on_hover_text(tip);
-    let hv = motion(sk.ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
-    let selected = motion(sk.ui.ctx(), resp.id.with("selected"), on, 0.16);
+    let hv = motion(
+        sk.ui.ctx(),
+        resp.id.with("h"),
+        resp.hovered(),
+        Motion::Hover,
+    );
+    let selected = motion(sk.ui.ctx(), resp.id.with("selected"), on, Motion::Control);
     sk.fill(
         rr,
         theme::RADIUS as f32,
@@ -158,83 +137,255 @@ pub fn seg_cell(sk: &mut crate::layout::Sk, r: Rect, ic: Ic, on: bool, tip: &str
 }
 
 /// The reserved layer keeps the moving background behind all labels and icons.
-pub fn nav_item(
-    ui: &mut Ui,
-    p: &Pal,
-    label: &str,
+struct RailItem {
+    r: Rect,
+    label: &'static str,
     ic: Ic,
-    layer: Option<egui::layers::ShapeIdx>,
-    opacity: f32,
     count: usize,
-) -> bool {
-    let (r, res) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.), Sense::click());
-    let hover = motion(ui.ctx(), res.id.with("hover"), res.hovered(), 0.12);
-    let selected = motion(ui.ctx(), res.id.with("selected"), layer.is_some(), 0.16);
-    ui.painter()
-        .rect_filled(r, theme::RADIUS, fade(p.hover, hover * (1. - selected)));
-    if let Some(slot) = layer {
-        let moving = slide_rect(ui.ctx(), Id::new("main-rail-marker"), label, Pos2::ZERO, r);
-        let mark = Rect::from_center_size(
-            Pos2::new(moving.left() + 2., moving.center().y),
-            Vec2::new(3., 18.),
-        );
-        ui.painter().set(
-            slot,
-            egui::Shape::Vec(vec![
-                egui::Shape::rect_filled(moving, theme::RADIUS, theme::mix(p.bg, p.card, 0.82)),
-                egui::Shape::rect_filled(mark, 0, p.mark),
-            ]),
-        );
-    }
-    let c = theme::mix(p.text2, p.accent, selected);
-    icon(
-        ui.painter(),
-        Pos2::new(r.left() + 22., r.center().y),
-        20.,
-        ic,
-        c,
-        1.6,
-        p.bg,
-    );
-    if opacity > 0. {
-        ui.painter().with_clip_rect(r).text(
-            Pos2::new(r.left() + 44., r.center().y),
-            Align2::LEFT_CENTER,
+    intent: f32,
+    on: bool,
+}
+impl RailItem {
+    fn paint(&self, painter: &egui::Painter, c: Color32, opacity: f32) {
+        let Self {
+            r,
             label,
-            theme::semibold(14.),
-            fade(theme::mix(p.text2, p.text, selected), opacity),
+            ic,
+            count,
+            intent,
+            on,
+        } = *self;
+        let x = r.left() + 22.;
+        animated_icon(
+            painter,
+            Pos2::new(x, r.center().y),
+            19.,
+            ic,
+            c,
+            1.45,
+            intent,
         );
+        if opacity > 0. {
+            painter
+                .with_clip_rect(r.intersect(painter.clip_rect()))
+                .text(
+                    Pos2::new(r.left() + 42., r.center().y),
+                    Align2::LEFT_CENTER,
+                    label,
+                    if on {
+                        theme::semibold(13.)
+                    } else {
+                        theme::ui(13.)
+                    },
+                    fade(c, opacity),
+                );
+        }
+        if count > 0 && opacity > 0. {
+            let text = if count > 999 {
+                "999+".into()
+            } else {
+                count.to_string()
+            };
+            let painter = painter.with_clip_rect(r.intersect(painter.clip_rect()));
+            let w = (text.len() as f32 * 6.5 + 10.).max(20.);
+            let badge = Rect::from_center_size(
+                r.right_center() - egui::vec2(10. + w / 2., 0.),
+                egui::vec2(w, 18.),
+            );
+            painter.rect_filled(
+                badge,
+                6,
+                fade(theme::alpha(c, if on { 21 } else { 13 }), opacity),
+            );
+            painter.text(
+                badge.center(),
+                Align2::CENTER_CENTER,
+                text,
+                theme::ui(11.5),
+                fade(c, opacity),
+            );
+        } else if count > 0 {
+            painter.circle_filled(r.right_top() + egui::vec2(-8., 8.), 2.5, c);
+        }
     }
-    if count > 0 && opacity > 0. {
-        let text = if count > 999 {
-            "999+".into()
-        } else {
-            count.to_string()
-        };
-        ui.painter().with_clip_rect(r).text(
-            r.right_center() - egui::vec2(10., 0.),
-            Align2::RIGHT_CENTER,
-            text,
-            theme::mono(12.),
-            fade(p.text2, opacity),
-        );
-    } else if count > 0 {
-        ui.painter()
-            .circle_filled(r.right_top() + egui::vec2(-8., 8.), 2.5, p.accent);
-    }
-    focus_ring(ui, p, &res);
-    let tip = if count == 0 {
-        label.to_string()
-    } else {
-        format!("{label}  ·  {count} 项")
-    };
-    res.on_hover_text(tip)
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
 }
 
-/// 以格为单位滑动，滚动面板、改变窗口宽度时跟随当前布局。
-/// 自定义参数没有选中档位，重新选中时直接落在目标格。
+/// Page markers travel only within a contiguous group. Commands do not
+/// participate in selection, even when drawn on the same rail.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RailRole {
+    Work,
+    Library,
+    Settings,
+}
+
+pub fn selection(p: &Pal, tile: Rect, t: f32) -> egui::Shape {
+    let shade = theme::surface_shade(p.sidebar);
+    let face = theme::mix(
+        theme::mix(p.sidebar, p.card, 0.94),
+        theme::mix(p.sidebar, p.text, 0.106),
+        shade,
+    );
+    let fill = theme::mix(face, p.accent, 0.055 * theme::accent_strength(p.mark));
+    let blur = egui::epaint::Shadow {
+        offset: [0, 1],
+        blur: 4,
+        spread: 0,
+        color: fade(theme::alpha(p.shadow, (16. + 24. * shade) as u8), t),
+    };
+    egui::Shape::Vec(vec![
+        blur.as_shape(tile, 8).into(),
+        egui::Shape::rect_filled(tile, 8, fade(fill, t)),
+        egui::Shape::rect_stroke(
+            tile,
+            8,
+            Stroke::new(1., fade(theme::alpha(p.text, (10. + 5. * shade) as u8), t)),
+            StrokeKind::Inside,
+        ),
+    ])
+}
+
+pub struct NavRail<'a> {
+    p: &'a Pal,
+    opacity: f32,
+    active: RailRole,
+    underlay: egui::layers::ShapeIdx,
+}
+impl<'a> NavRail<'a> {
+    pub fn new(ui: &Ui, p: &'a Pal, opacity: f32, active: RailRole) -> Self {
+        Self {
+            p,
+            opacity,
+            active,
+            underlay: ui.painter().add(egui::Shape::Noop),
+        }
+    }
+
+    pub fn item(
+        &self,
+        ui: &mut Ui,
+        role: RailRole,
+        label: &'static str,
+        ic: Ic,
+        on: bool,
+        count: usize,
+    ) -> bool {
+        let p = self.p;
+        let (r, res) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), RAIL_ROW), Sense::click());
+        res.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::SelectableLabel,
+                ui.is_enabled(),
+                on,
+                label,
+            )
+        });
+        let hover = action_motion(&res);
+        let group = Id::new(("main-rail", role));
+        let t = motion(
+            ui.ctx(),
+            group.with("visibility"),
+            self.active == role,
+            Motion::Control,
+        );
+        if !on {
+            ui.painter()
+                .rect_filled(r, theme::RADIUS, fade(p.hover, hover));
+        }
+        let local = if role == RailRole::Settings { t } else { 0. };
+        if local > 0. {
+            ui.painter().add(selection(p, r, local));
+        }
+        if on && matches!(role, RailRole::Work | RailRole::Library) {
+            let tile = slide_rect(ui.ctx(), group, label, ui.max_rect().min, r);
+            ui.painter().set(self.underlay, selection(p, tile, t));
+        }
+        let item = RailItem {
+            r,
+            label,
+            ic,
+            count,
+            intent: icon_intent(&res),
+            on,
+        };
+        item.paint(
+            ui.painter(),
+            theme::mix(p.text2, p.text, if on { 1. } else { hover }),
+            self.opacity,
+        );
+        focus_ring(ui, p, &res);
+        let res = if self.opacity < 0.9 {
+            res.on_hover_text(if count == 0 {
+                label.to_owned()
+            } else {
+                format!("{label}  ·  {count} 项")
+            })
+        } else {
+            res
+        };
+        res.on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+    }
+    pub fn footer(&self, ui: &mut Ui, settings_on: bool) -> (bool, bool) {
+        let size = ui.available_width();
+        // The button first clears the settings icon horizontally, then
+        // descends alongside the label as the rail opens. Keep both hits disjoint.
+        let travel = egui::remap_clamp(size, 90.0..=144.0, 0.0..=1.0);
+        let (area, _) = ui.allocate_exact_size(
+            egui::vec2(size, RAIL_ROW + (RAIL_ROW + 6.) * (1. - travel)),
+            Sense::hover(),
+        );
+        let row = Rect::from_min_size(
+            area.left_bottom() - egui::vec2(0., RAIL_ROW),
+            egui::vec2((size - RAIL_ROW - 6.).max(44.), RAIL_ROW),
+        );
+        let mut slot = pane(ui, "rail-settings", row);
+        let open = self.item(
+            &mut slot,
+            RailRole::Settings,
+            "设置",
+            Ic::Gear,
+            settings_on,
+            0,
+        );
+        let bw = RAIL_ROW + 4. * (1. - travel);
+        let btn = area
+            .with_min_x(area.right() - bw)
+            .with_max_y(area.top() + RAIL_ROW);
+        let hit = ui.interact(btn, ui.id().with("toggle-theme"), Sense::click());
+        let p = self.p;
+        let (ic, tip) = if p.dark {
+            (Ic::Sun, "切换到浅色模式")
+        } else {
+            (Ic::Moon, "切换到深色模式")
+        };
+        hit.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), tip)
+        });
+        let h = action_motion(&hit);
+        let face = Rect::from_center_size(btn.center(), Vec2::splat(34. - press_motion(&hit) * 2.));
+        ui.painter()
+            .rect_filled(face, 8, theme::mix(p.sidebar, p.text, h * 0.075));
+        animated_icon(
+            ui.painter(),
+            face.center(),
+            18.,
+            ic,
+            theme::mix(p.text2, p.text, h),
+            1.5,
+            icon_intent(&hit),
+        );
+        focus_ring(ui, p, &hit);
+        (
+            open,
+            hit.on_hover_text(tip)
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked(),
+        )
+    }
+}
+
 pub fn segment_indicator(
     ui: &Ui,
     p: &Pal,
@@ -264,17 +415,27 @@ pub fn segment_indicator(
     .shrink(3.);
     let painter = ui.painter().with_clip_rect(group);
     painter.rect_filled(
-        tile,
-        theme::RADIUS,
-        theme::mix(p.card, p.mark, if p.dark { 0.15 } else { 0.10 }),
+        tile.translate(egui::vec2(0., 1.)),
+        theme::RADIUS - 2,
+        theme::alpha(p.shadow, 16),
     );
     painter.rect_filled(
-        Rect::from_min_size(
-            tile.min + egui::vec2(0., 5.),
-            egui::vec2(2.5, tile.height() - 10.),
+        tile,
+        theme::RADIUS - 2,
+        if p.dark {
+            theme::mix(p.card, p.text, 0.12)
+        } else {
+            p.card
+        },
+    );
+    painter.rect_stroke(
+        tile,
+        theme::RADIUS - 2,
+        Stroke::new(
+            controls::hairline_width(ui),
+            theme::mix(p.divider, p.mark, 0.06),
         ),
-        0,
-        p.mark,
+        StrokeKind::Inside,
     );
 }
 
@@ -294,7 +455,7 @@ pub fn segment_surface(ui: &Ui, p: &Pal, resp: &Response, on: bool, h: f32) {
     }
 }
 
-pub fn segmented_ex(
+pub fn segmented_choice(
     ui: &mut Ui,
     p: &Pal,
     key: &str,
@@ -302,18 +463,51 @@ pub fn segmented_ex(
     selected: usize,
     cell_w: Option<f32>,
 ) -> Option<usize> {
+    option_strip(ui, p, key, options, selected, cell_w, StripKind::Choice)
+}
+
+pub fn page_tabs(
+    ui: &mut Ui,
+    p: &Pal,
+    key: &str,
+    options: &[&str],
+    selected: usize,
+    cell_w: Option<f32>,
+) -> Option<usize> {
+    option_strip(ui, p, key, options, selected, cell_w, StripKind::Tabs)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StripKind {
+    Choice,
+    Tabs,
+}
+
+fn option_strip(
+    ui: &mut Ui,
+    p: &Pal,
+    key: &str,
+    options: &[&str],
+    selected: usize,
+    cell_w: Option<f32>,
+    kind: StripKind,
+) -> Option<usize> {
     if options.is_empty() {
         return None;
     }
     let avail = ui.available_width().max(0.);
     let w = cell_w.map_or(avail, |c| (c * options.len() as f32).min(avail));
-    let (inner, _) = ui.allocate_exact_size(Vec2::new(w, 34.), Sense::hover());
-    let preference = matches!(key, "level" | "tool-format");
-    if preference {
-        ui.painter().rect_filled(inner, theme::RADIUS, p.card);
+    let (inner, _) = ui.allocate_exact_size(Vec2::new(w, theme::CONTROL_H), Sense::hover());
+    let choice = kind == StripKind::Choice;
+    if choice {
+        ui.painter().rect_filled(
+            inner,
+            theme::RADIUS,
+            theme::mix(p.surface, p.text, if p.dark { 0.060 } else { 0.036 }),
+        );
     }
     let cell_w = inner.width() / options.len() as f32;
-    if preference {
+    if choice {
         segment_indicator(ui, p, key, inner, cell_w, options.len(), selected);
     }
     let mut out = None;
@@ -325,34 +519,14 @@ pub fn segmented_ex(
         let id = ui.id().with((key, i));
         let resp = ui.interact(cell, id, Sense::click());
         let on = i == selected;
-        let h = motion(ui.ctx(), resp.id.with("h"), resp.hovered() && !on, 0.12);
-        if preference {
+        let h = motion(
+            ui.ctx(),
+            resp.id.with("h"),
+            resp.hovered() && !on,
+            Motion::Hover,
+        );
+        if choice {
             segment_surface(ui, p, &resp, on, h);
-        } else if key == "assoc-tab" {
-            let pos = Pos2::new(cell.left(), cell.center().y);
-            let font = if on {
-                theme::semibold(12.5)
-            } else {
-                theme::ui(12.5)
-            };
-            let color = if on {
-                p.accent
-            } else {
-                theme::mix(p.text3, p.text, h)
-            };
-            let text = ui
-                .painter()
-                .text(pos, Align2::LEFT_CENTER, *label, font, color);
-            if on {
-                let line = Rect::from_min_size(
-                    Pos2::new(text.left(), cell.bottom() - 3.),
-                    Vec2::new(text.width(), 2.),
-                );
-                sliding_line(ui, ui.id().with(key), i, inner.min, line, color);
-            } else if resp.has_focus() {
-                ui.painter()
-                    .hline(text.x_range(), cell.bottom() - 2., Stroke::new(1., color));
-            }
         } else if on || resp.has_focus() {
             let mark = Rect::from_center_size(
                 Pos2::new(cell.center().x, cell.bottom() - 2.),
@@ -365,11 +539,11 @@ pub fn segmented_ex(
             }
         }
         let (font, col) = if on {
-            (theme::semibold(13.), p.text)
+            (theme::semibold(13.), if choice { p.accent } else { p.text })
         } else {
             (theme::ui(13.), theme::mix(p.text2, p.text, h))
         };
-        if key != "assoc-tab" {
+        {
             ui.painter()
                 .text(cell.center(), Align2::CENTER_CENTER, *label, font, col);
         }

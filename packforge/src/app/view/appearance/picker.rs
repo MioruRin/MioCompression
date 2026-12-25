@@ -165,20 +165,13 @@ pub(super) fn swatch(
                         *color = next;
                     }
                     let stamp = id.with("copied");
-                    let now = ui.input(|i| i.time);
-                    let copied = ui
-                        .data(|d| d.get_temp::<f64>(stamp))
-                        .is_some_and(|t| now - t < 1.2);
-                    if copied {
-                        ui.ctx()
-                            .request_repaint_after(std::time::Duration::from_millis(150));
-                    }
+                    let copied = widgets::acknowledged(ui, stamp, false);
                     if widgets::quiet_action(ui, p, if copied { "已复制" } else { "复制" }, false)
                         .on_hover_text("复制 HEX 色值")
                         .clicked()
                     {
                         ui.ctx().copy_text(format!("#{}", theme::hex(*color)));
-                        ui.data_mut(|d| d.insert_temp(stamp, now));
+                        widgets::acknowledged(ui, stamp, true);
                     }
                 });
                 ui.horizontal(|ui| {
@@ -337,7 +330,7 @@ mod tests {
         use egui::{Event, Key, Modifiers, PointerButton, RawInput};
         let ctx = egui::Context::default();
         theme::install_fonts(&ctx);
-        let p = theme::palette(false, theme::Preset::Mint);
+        let p = theme::pal(false);
         theme::apply_style(&ctx, &p);
         let uid = Id::new("test-color");
         let popup = uid.with("picker");

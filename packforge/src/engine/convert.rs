@@ -10,8 +10,7 @@ use std::{
     sync::Arc,
 };
 
-pub fn convert(path: &Path, format: Format, password: &str, p: &Arc<Progress>) -> Result<PathBuf> {
-    let base = path.parent().context("无输出目录")?;
+fn conversion_spec(path: &Path, format: Format) -> (Algo, String) {
     let algo = match format {
         Format::Zip => Algo::Deflate,
         Format::SevenZ => Algo::Xz,
@@ -22,6 +21,23 @@ pub fn convert(path: &Path, format: Format, password: &str, p: &Arc<Progress>) -
         archive::base_stem(path),
         format.ext(algo)
     );
+    (algo, name)
+}
+
+pub(crate) fn conversion_target(path: &Path, format: Format) -> PathBuf {
+    path.with_file_name(conversion_spec(path, format).1)
+}
+
+pub(crate) fn merge_target(path: &Path) -> Option<PathBuf> {
+    match volume_kind(path)? {
+        VolumeKind::WinZip => Some(conversion_target(&path.with_extension("zip"), Format::Zip)),
+        VolumeKind::Numbered => Some(path.with_extension("")),
+    }
+}
+
+pub fn convert(path: &Path, format: Format, password: &str, p: &Arc<Progress>) -> Result<PathBuf> {
+    let base = path.parent().context("无输出目录")?;
+    let (algo, name) = conversion_spec(path, format);
     let dst = base.join(&name);
     ensure!(!dst.exists(), "目标已存在 {}", dst.display());
     let work = tempfile::tempdir_in(base)?;
@@ -114,7 +130,13 @@ fn parts(path: &Path, prefix: &str, width: usize) -> Result<Vec<PathBuf>> {
     Ok(out)
 }
 
-pub fn merge(path: &Path, password: &str, p: &Arc<Progress>) -> Result<PathBuf> {
+#[derive(Copy, Clone, Eq, PartialEq)]
+pub(crate) enum VolumeKind {
+    WinZip,
+    Numbered,
+}
+
+pub(crate) fn volume_kind(path: &Path) -> Option<VolumeKind> {
     let ext = path
         .extension()
         .unwrap_or_default()
@@ -125,17 +147,28 @@ pub fn merge(path: &Path, password: &str, p: &Arc<Progress>) -> Result<PathBuf> 
             .strip_prefix('z')
             .is_some_and(|x| x.len() >= 2 && x.bytes().all(|v| v.is_ascii_digit()))
     {
+        Some(VolumeKind::WinZip)
+    } else if ext.len() >= 3 && ext.bytes().all(|v| v.is_ascii_digit()) {
+        Some(VolumeKind::Numbered)
+    } else {
+        None
+    }
+}
+
+pub fn merge(path: &Path, password: &str, p: &Arc<Progress>) -> Result<PathBuf> {
+    let kind = volume_kind(path);
+    if kind == Some(VolumeKind::WinZip) {
         let last = path.with_extension("zip");
         ensure!(last.is_file(), "缺少末卷 {}", last.display());
         parts(path, "z", 2)?;
         return convert(&last, Format::Zip, password, p);
     }
     ensure!(
-        ext.len() >= 3 && ext.bytes().all(|v| v.is_ascii_digit()),
+        kind == Some(VolumeKind::Numbered),
         "请选择 .001 数字分卷或 .z01 分卷，RAR 请使用解压或转换"
     );
     let list = parts(path, "", 3)?;
-    let dst = path.with_extension("");
+    let dst = merge_target(path).context("无效分卷名")?;
     ensure!(!dst.exists(), "目标已存在 {}", dst.display());
     let dir = path.parent().context("缺少输出目录")?;
     let total = list
@@ -227,6 +260,7 @@ fn convert_roundtrip() {
             continue;
         }
         let converted = convert(&src, format, "", &Progress::new()).unwrap();
+        assert_eq!(conversion_target(&src, format), converted);
         if format == Format::SevenZ {
             let data = fs::read(&converted).unwrap();
             let n = data.len() / 2;
@@ -255,5 +289,32 @@ fn convert_roundtrip() {
         )
         .unwrap();
         assert_eq!(fs::read(out.join("demo.txt")).unwrap(), b"abc");
+    }
+}
+
+#[test]
+fn merge_input_identification() {
+    assert_eq!(
+        merge_target(Path::new("文件.zip.001")),
+        Some("文件.zip".into())
+    );
+    assert_eq!(
+        merge_target(Path::new("附件.z01")),
+        Some("附件.converted.zip".into())
+    );
+    for name in ["sample.Z01", "sample.zip", "sample.z101"] {
+        assert!(matches!(
+            volume_kind(Path::new(name)),
+            Some(VolumeKind::WinZip)
+        ));
+    }
+    for name in ["archive.001", "archive.7z.0002"] {
+        assert!(matches!(
+            volume_kind(Path::new(name)),
+            Some(VolumeKind::Numbered)
+        ));
+    }
+    for name in ["archive.7z", "archive.01", "a.z", "c.part1.rar", "a.zzz"] {
+        assert!(volume_kind(Path::new(name)).is_none());
     }
 }

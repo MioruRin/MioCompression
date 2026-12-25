@@ -3,29 +3,38 @@ use super::*;
 
 /// 整行开关：标签左对齐、开关右对齐并贴齐输入框右缘。返回是否被点击。
 pub fn switch_row(ui: &mut Ui, p: &Pal, value: &mut bool, label: &str) -> bool {
-    let (r, res) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.), Sense::click());
+    let (id, r) = ui.allocate_space(Vec2::new(ui.available_width(), theme::CONTROL_H));
+    let res = Row::field_hit(ui, id, r);
     let changed = res.clicked();
     if changed {
         *value = !*value;
     }
-    let t = motion(ui.ctx(), res.id, *value, 0.16);
-    let hover = motion(ui.ctx(), res.id.with("hover"), res.hovered(), 0.12);
-    focus_ring(ui, p, &res);
-    paint_switch(ui.painter(), r.right_center() - Vec2::new(14., 0.), p, t);
-    ui.painter().text(
-        r.left_center(),
+    let t = motion(ui.ctx(), res.id, *value, Motion::Control);
+    let row = Row::field(ui, r);
+    let hover = row.feedback(ui, p, &res);
+    paint_switch(ui.painter(), row.switch(), p, t);
+    let (title, detail) = label.split_once("   ·   ").unwrap_or((label, ""));
+    let name = ui.painter().text(
+        row.content.left_center(),
         Align2::LEFT_CENTER,
-        label,
+        title,
         theme::ui(13.),
         theme::mix(p.text2, p.text, hover),
     );
+    if !detail.is_empty() {
+        ui.painter().text(
+            name.right_center() + Vec2::new(9., 0.),
+            Align2::LEFT_CENTER,
+            detail,
+            theme::ui(12.),
+            p.text3,
+        );
+    }
+    res.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *value, label)
+    });
     res.on_hover_cursor(egui::CursorIcon::PointingHand);
     changed
-}
-
-/// 表单字段标签：全应用统一 13 号、次要色。
-pub fn field_label(ui: &mut Ui, p: &Pal, label: &str) {
-    ui.label(egui::RichText::new(label).size(13.).color(p.text2));
 }
 
 /// Keep a separate draft while editing so partial numbers never resize the field.
@@ -98,9 +107,9 @@ pub fn field_error(ui: &Ui, p: &Pal, r: Rect) {
 }
 
 pub fn field_line(ui: &Ui, p: &Pal, r: Rect, id: Id, focused: bool, idle: Color32) {
-    let t = motion(ui.ctx(), id.with("focus-line"), focused, 0.16);
+    let t = motion(ui.ctx(), id.with("focus-line"), focused, Motion::Control);
     let stroke = if idle == p.field {
-        theme::mix(p.card, idle, 0.64)
+        controls::idle_outline(p)
     } else {
         idle
     };
@@ -114,34 +123,12 @@ pub fn password_field(
     visible: &mut bool,
     hint: &str,
 ) -> Response {
-    let margin = egui::Margin {
-        left: 10,
-        right: 34,
-        top: 8,
-        bottom: 8,
-    };
-    let response = line_edit(
-        ui,
-        p,
-        egui::TextEdit::singleline(value)
-            .password(!*visible)
-            .hint_text(hint)
-            .margin(margin)
-            .desired_width(f32::INFINITY),
-    );
-    reveal(
-        ui,
-        p,
-        response
-            .rect
-            .with_max_x(response.rect.right() + margin.rightf()),
-        visible,
-    );
-    response
+    controls::password(ui, p, value, visible, hint, theme::ui(13.))
 }
 
 pub fn search_field(ui: &mut Ui, p: &Pal, value: &mut String, hint: &str, width: f32) -> Response {
     let margin = egui::Margin {
+        left: 32,
         right: 34,
         ..theme::FIELD_PAD
     };
@@ -152,6 +139,15 @@ pub fn search_field(ui: &mut Ui, p: &Pal, value: &mut String, hint: &str, width:
             .hint_text(hint)
             .margin(margin)
             .desired_width((width - margin.sum().x).max(1.)),
+    );
+    icon(
+        ui.painter(),
+        field.interact_rect.left_center() + Vec2::new(16., 0.),
+        16.,
+        Ic::Search,
+        p.text3,
+        1.35,
+        p.card,
     );
     if ui.is_enabled()
         && !ui.memory(|m| m.any_popup_open())
@@ -200,26 +196,30 @@ pub fn sized_edit(ui: &mut Ui, p: &Pal, width: f32, edit: egui::TextEdit<'_>) ->
 
 pub fn line_edit(ui: &mut Ui, p: &Pal, edit: egui::TextEdit<'_>) -> Response {
     let bg = ui.painter().add(egui::Shape::Noop);
-    let resp = ui.add(edit.frame(false));
+    let resp = ui.add(
+        edit.frame(false)
+            .min_size(Vec2::new(0., theme::CONTROL_H))
+            .vertical_align(egui::Align::Center),
+    );
     field_surface(ui, p, bg, &resp);
     resp
 }
 
 pub fn paint_switch(painter: &egui::Painter, center: Pos2, p: &theme::Pal, t: f32) {
-    let track = Rect::from_center_size(center, Vec2::new(28., 14.));
-    painter.rect_filled(track, theme::RADIUS, theme::mix(p.card_alt, p.mark, t));
+    let track = Rect::from_center_size(center, Vec2::new(32., 18.));
+    let off = theme::mix(p.surface, p.text, if p.dark { 0.19 } else { 0.24 });
+    let fill = theme::mix(off, p.mark, t);
+    painter.rect_filled(track, 9, fill);
     painter.rect_stroke(
         track,
-        theme::RADIUS,
-        Stroke::new(1., theme::mix(p.border, p.mark, t)),
+        9,
+        Stroke::new(1., theme::alpha(p.text, 14)),
         StrokeKind::Inside,
     );
-    let knob = Rect::from_center_size(center + Vec2::new(14. * t - 7., 0.), Vec2::splat(10.));
-    painter.rect_filled(
-        knob,
-        theme::RADIUS,
-        theme::mix(p.text2, theme::contrast_ink(p.mark), t),
-    );
+    let c = center + Vec2::new(14. * t - 7., 0.);
+    let knob = theme::mix(Color32::WHITE, theme::contrast_ink(p.mark), t);
+    painter.circle_filled(c + Vec2::new(0., 0.7), 6.85, Color32::from_black_alpha(32));
+    painter.circle_filled(c, 6.55, knob);
 }
 
 pub fn check(ui: &mut Ui, p: &Pal, value: &mut bool, label: &str) -> Response {
@@ -232,100 +232,15 @@ pub fn check(ui: &mut Ui, p: &Pal, value: &mut bool, label: &str) -> Response {
     check_cell(ui, p, value, label, w)
 }
 pub fn check_cell(ui: &mut Ui, p: &Pal, value: &mut bool, label: &str, width: f32) -> Response {
-    let (r, mut resp) = ui.allocate_exact_size(Vec2::new(width, 26.), Sense::click());
-    if resp.clicked() {
-        *value = !*value;
-        resp.mark_changed();
-    }
-    resp.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *value, label)
-    });
-    let t = anim_bool(ui.ctx(), resp.id.with("fill"), *value, 0.14);
-    let h = anim_bool(
-        ui.ctx(),
-        resp.id.with("hover"),
-        resp.hovered() || resp.has_focus(),
-        0.12,
-    );
-    let painter = ui.painter();
-    let center = r.left_center() + Vec2::new(11., 0.);
-    let square = Rect::from_center_size(center, Vec2::splat(15.));
-    let enabled = ui.is_enabled();
-    let accent = if enabled { p.accent } else { p.text3 };
-    let ink = theme::mix(p.text3, accent, t.max(h));
-    painter.rect_filled(r, theme::RADIUS, p.hover.gamma_multiply(h));
-    painter.rect_filled(square, theme::RADIUS, theme::mix(p.card, accent, t));
-    painter.rect_stroke(
-        square,
-        theme::RADIUS,
-        Stroke::new(1., ink),
-        StrokeKind::Inside,
-    );
-    if t > 0. {
-        let tick = [
-            center + Vec2::new(-4., 0.),
-            center + Vec2::new(-1.25, 2.75),
-            center + Vec2::new(4., -3.),
-        ];
-        painter.add(egui::Shape::line(
-            tick.to_vec(),
-            Stroke::new(1.8, p.on_accent.gamma_multiply(t)),
-        ));
-    }
-    painter.with_clip_rect(r.intersect(ui.clip_rect())).text(
-        r.left_center() + Vec2::new(27., 0.),
-        Align2::LEFT_CENTER,
-        label,
-        theme::ui(13.),
-        if enabled { p.text2 } else { p.text3 },
-    );
-    if resp.has_focus() {
-        painter.rect_stroke(
-            r,
-            theme::RADIUS,
-            Stroke::new(1., p.accent),
-            StrokeKind::Inside,
-        );
-    }
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    controls::check_cell(ui, p, value, label, width, theme::ui(13.))
+}
+/// A set of extensions is a single multi-choice group. Keep the same
+/// checkbox semantics while lowering the weight of large selections.
+pub fn format_check(ui: &mut Ui, p: &Pal, value: &mut bool, label: &str, width: f32) -> Response {
+    let mut tone = *p;
+    tone.accent = theme::mix(p.bg, p.mark, if p.dark { 0.15 } else { 0.09 });
+    tone.on_accent = p.text;
+    controls::check_cell(ui, &tone, value, label, width, theme::ui(13.))
 }
 
-/// Reserve space inside the field so the eye never covers editable text.
-pub fn reveal(ui: &mut Ui, p: &Pal, field: Rect, visible: &mut bool) {
-    let c = field.right_center() - Vec2::new(17., 0.);
-    let r = Rect::from_center_size(c, Vec2::splat(28.));
-    let res = ui.interact(r, ui.next_auto_id().with("eye"), Sense::click());
-    if res.clicked() {
-        *visible = !*visible;
-    }
-    let label = if *visible {
-        "隐藏密码"
-    } else {
-        "显示密码"
-    };
-    res.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
-    let painter = ui.painter();
-    let hover = action_motion(&res);
-    if hover > 0. {
-        painter.rect_filled(r, theme::RADIUS, fade(p.hover, hover));
-    }
-    let color = theme::mix(p.text2, p.text, if *visible { 1. } else { hover });
-    let stroke = Stroke::new(1.35, color);
-    for sign in [-1., 1.] {
-        painter.add(egui::Shape::line(
-            (-8..=8)
-                .map(|i| {
-                    let x = i as f32;
-                    c + Vec2::new(x, sign * 5. * (1. - x * x / 64.))
-                })
-                .collect(),
-            stroke,
-        ));
-    }
-    painter.circle_filled(c, 2.2, color);
-    if !*visible {
-        painter.line_segment([c - Vec2::new(6., 7.), c + Vec2::new(6., 7.)], stroke);
-    }
-    res.on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(label);
-}
+pub use controls::reveal;

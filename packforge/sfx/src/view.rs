@@ -10,38 +10,103 @@ use eframe::egui::{self, Align, Color32, FontId, Label, RichText, Ui, Vec2, View
 fn link(ui: &mut Ui, p: &Pal, label: &str, danger: bool) -> bool {
     let color = if danger { p.err } else { p.text2 };
     let resp = ui
-        .add(Label::new(RichText::new(label).size(14.).color(color)).sense(egui::Sense::click()))
+        .add(Label::new(RichText::new(label).size(13.).color(color)).sense(egui::Sense::click()))
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    let hot = ui
-        .ctx()
-        .animate_bool_with_time(resp.id, resp.hovered() || resp.has_focus(), 0.12);
+    let hot = controls::motion::state(
+        ui.ctx(),
+        resp.id,
+        resp.hovered() || resp.has_focus(),
+        controls::motion::Motion::Hover,
+    );
     controls::underline(ui.painter(), resp.rect, color, hot);
     resp.clicked()
 }
 
 fn primary(ui: &mut Ui, p: &Pal, text: &str) -> bool {
-    ui.add_sized(
-        controls::START,
-        egui::Button::new(RichText::new(text).size(14.).color(p.primary_ink))
-            .fill(p.primary)
-            .stroke(egui::Stroke::NONE)
-            .corner_radius(controls::RADIUS),
-    )
-    .clicked()
+    let (r, hit) = ui.allocate_exact_size(controls::START, egui::Sense::click());
+    let t = controls::motion::state(
+        ui.ctx(),
+        hit.id.with("primary"),
+        hit.hovered(),
+        controls::motion::Motion::Hover,
+    );
+    let down = controls::motion::state(
+        ui.ctx(),
+        hit.id.with("pressed"),
+        hit.is_pointer_button_down_on(),
+        controls::motion::Motion::Press,
+    );
+    ui.painter().rect_filled(
+        r,
+        controls::RADIUS,
+        controls::mix(p.primary, p.primary_ink, t * 0.055 + down * 0.075),
+    );
+    ui.painter().text(
+        r.center(),
+        egui::Align2::CENTER_CENTER,
+        text,
+        FontId::new(14., egui::FontFamily::Name("heading".into())),
+        p.primary_ink,
+    );
+    hit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
+    if hit.has_focus() {
+        ui.painter().rect_stroke(
+            r.shrink(2.),
+            controls::RADIUS,
+            egui::Stroke::new(1_f32, p.primary_ink),
+            egui::StrokeKind::Inside,
+        );
+    }
+    hit.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }
 
-fn heading(ui: &mut Ui, p: &Pal, text: &str) {
-    ui.add(Label::new(RichText::new(text).size(20.).strong().color(p.text)).truncate())
-        .on_hover_text(text);
+fn task_title(
+    ui: &mut Ui,
+    p: &Pal,
+    icon: controls::icons::Ic,
+    color: Color32,
+    text: &str,
+    detail: Option<&str>,
+    ratio: Option<f32>,
+) {
+    controls::task_heading(
+        ui,
+        p,
+        if detail.is_some() { 50. } else { 42. },
+        controls::TaskHeading {
+            icon,
+            color,
+            title: text,
+            detail,
+            ratio,
+            font: FontId::new(
+                if ratio.is_some() { 16. } else { 17. },
+                egui::FontFamily::Name("heading".into()),
+            ),
+        },
+    );
 }
 fn caption(ui: &mut Ui, p: &Pal, label: &str) {
     ui.label(RichText::new(label).color(p.text2).size(13.));
 }
-fn path_line(ui: &mut Ui, p: &Pal, path: &str) {
-    let short =
-        controls::compact_destination(ui, path, &FontId::proportional(13.), ui.available_width());
-    ui.add(Label::new(RichText::new(short).size(13.).color(p.text2)).truncate())
-        .on_hover_text(path);
+fn file_row(ui: &mut Ui, p: &Pal, ic: controls::icons::Ic, name: &str, path: &str) {
+    let (r, hit) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), controls::SOURCE_H),
+        egui::Sense::hover(),
+    );
+    let w = (r.width() - controls::LABEL_START - 8.).max(1.);
+    let font = FontId::new(14., egui::FontFamily::Name("heading".into()));
+    let title = controls::compact_destination(ui, name, &font, w);
+    let location = controls::compact_destination(ui, path, &FontId::proportional(12.), w);
+    controls::object_row(ui, p, r, ic, &title, &location, font);
+    if title != name || location != path {
+        hit.on_hover_text(format!("{name}\n{path}"));
+    }
+}
+fn option(ui: &mut Ui, p: &Pal, label: &str, field: impl FnOnce(&mut Ui)) {
+    controls::field_title(ui, p, label, FontId::proportional(13.));
+    field(ui);
 }
 
 impl App {
@@ -98,7 +163,7 @@ impl App {
                 let start = controls::start_button(
                     ui,
                     enabled,
-                    if enabled { p.primary } else { p.card_alt },
+                    if enabled { p.primary } else { p.accent_dim },
                     if enabled { p.primary_ink } else { p.text3 },
                     FontId::proportional(14.),
                 );
@@ -134,23 +199,31 @@ impl App {
     }
 
     fn body(&mut self, ui: &mut Ui, p: &Pal) {
-        ui.spacing_mut().item_spacing = Vec2::new(12., 9.);
+        ui.spacing_mut().item_spacing = Vec2::new(12., 8.);
+        ui.spacing_mut().interact_size.y = controls::CONTROL_H;
+        let room = ui.clip_rect().height();
         if let Some((path, replace, _)) = &self.job.pending {
-            heading(
+            ui.add_space(((room - 196.) * 0.36).clamp(0., 36.));
+            task_title(
                 ui,
                 p,
+                controls::icons::Ic::Warn,
+                p.warn,
                 if *replace {
                     "同名文件已存在"
                 } else {
                     "文件和文件夹重名"
                 },
+                None,
+                None,
             );
             ui.add_space(6.);
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            ui.add(Label::new(RichText::new(&*name).size(16.).strong()).truncate())
-                .on_hover_text(&*name);
-            path_line(ui, p, &path.display().to_string());
-            ui.add_space(8.);
+            let parent = path
+                .parent()
+                .map(|dir| dir.display().to_string())
+                .unwrap_or_default();
+            file_row(ui, p, controls::icons::Ic::File, &name, &parent);
             caption(
                 ui,
                 p,
@@ -160,11 +233,19 @@ impl App {
                     "无法直接覆盖。保留两份会给新项目自动编号。"
                 },
             );
-            ui.checkbox(&mut self.job.all, "对后续冲突使用相同操作");
+            controls::check_cell(
+                ui,
+                p,
+                &mut self.job.all,
+                "剩余同名文件按同样方式处理",
+                206.,
+                FontId::proportional(13.),
+            );
             return;
         }
         let filename = self.path.file_name().unwrap_or_default().to_string_lossy();
         if self.job.busy() || matches!(self.job.outcome, Outcome::Completed(_)) {
+            ui.add_space(((room - 196.) * 0.46).clamp(0., 64.));
             let complete = matches!(self.job.outcome, Outcome::Completed(_));
             let title = match self.job.outcome {
                 Outcome::Completed(0) => "解压完成".into(),
@@ -172,81 +253,133 @@ impl App {
                 _ if self.job.stopping() => "正在取消…".into(),
                 _ => self.job.status.clone(),
             };
-            heading(ui, p, &title);
-            ui.add(Label::new(RichText::new(&*filename).size(14.).color(p.text2)).truncate())
-                .on_hover_text(&*filename);
-            ui.add_space(6.);
-            let (r, _) =
-                ui.allocate_exact_size(Vec2::new(ui.available_width(), 6.), egui::Sense::hover());
-            controls::progress(
+            let (ic, color) = if complete {
+                (controls::icons::Ic::Check, p.ok)
+            } else {
+                (controls::icons::Ic::Folder, p.accent)
+            };
+            task_title(
                 ui,
-                r,
                 p,
-                if complete { 1. } else { self.job.progress },
-                !complete,
+                ic,
+                color,
+                &title,
+                Some(&filename),
+                (!complete).then_some(self.job.progress),
             );
             ui.add_space(6.);
+            if complete {
+                let (line, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 1.),
+                    egui::Sense::hover(),
+                );
+                ui.painter().hline(
+                    line.x_range(),
+                    line.center().y,
+                    egui::Stroke::new(controls::hairline_width(ui), p.divider),
+                );
+            } else {
+                let (r, _) = ui
+                    .allocate_exact_size(Vec2::new(ui.available_width(), 6.), egui::Sense::hover());
+                controls::progress(ui, r, p, self.job.progress, true);
+            }
+            ui.add_space(6.);
             ui.horizontal(|ui| {
-                caption(ui, p, "保存位置");
+                let width = ui.available_width() - 76.;
+                ui.allocate_ui(Vec2::new(width, controls::SOURCE_H), |ui| {
+                    file_row(
+                        ui,
+                        p,
+                        controls::icons::Ic::Folder,
+                        "解压位置",
+                        self.dest.trim(),
+                    );
+                });
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    if link(ui, p, "复制路径", false) {
+                    let key = ui.id().with("copy-destination");
+                    let copied = controls::motion::acknowledged(ui, key, false);
+                    if link(ui, p, if copied { "已复制" } else { "复制路径" }, false) {
+                        controls::motion::acknowledged(ui, key, true);
                         ui.ctx().copy_text(self.dest.trim().into());
                     }
                 });
             });
-            path_line(ui, p, self.dest.trim());
             if complete && !self.job.status.is_empty() {
                 caption(ui, p, &self.job.status);
             }
             return;
         }
-        heading(ui, p, &filename);
-        caption(ui, p, "解压到");
-        if controls::address(
+        task_title(
             ui,
             p,
-            &mut self.dest,
-            "输入完整路径或浏览文件夹",
-            false,
-            FontId::proportional(13.),
-        ) == controls::Address::Browse
-        {
-            if let Some(dir) = rfd::FileDialog::new()
-                .set_title("选择解压位置")
-                .pick_folder()
+            controls::icons::Ic::Zip,
+            p.accent,
+            &filename,
+            None,
+            None,
+        );
+        ui.add_space(8.);
+        controls::form_spacing(ui);
+        option(ui, p, "解压到", |ui| {
+            if controls::address(
+                ui,
+                p,
+                &mut self.dest,
+                "输入完整路径或浏览文件夹",
+                false,
+                FontId::proportional(13.),
+            ) == controls::Address::Browse
             {
-                self.dest = dir.display().to_string();
+                if let Some(dir) = rfd::FileDialog::new()
+                    .set_title("选择解压位置")
+                    .pick_folder()
+                {
+                    self.dest = dir.display().to_string();
+                }
             }
-        }
-        ui.horizontal(|ui| {
-            caption(ui, p, "同名文件");
-            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                fields::conflict(ui, p, &mut self.mode);
-            });
         });
-        if self.encrypted {
-            caption(ui, p, "解压密码");
-            fields::password(ui, p, &mut self.pw, &mut self.reveal);
+        if let Some(message) = blocker(&self.dest, false, "") {
+            ui.add_space(controls::NOTE_GAP - ui.spacing().item_spacing.y);
+            ui.add(Label::new(RichText::new(message).size(12.).color(p.warn)).wrap());
         }
-        let reason = blocker(&self.dest, self.encrypted, &self.pw);
+        option(ui, p, "同名文件", |ui| {
+            fields::conflict(ui, p, &mut self.mode)
+        });
+        let note = match self.mode {
+            Some(Choice::Overwrite) => Some(("同名文件将被覆盖，已有文件夹会合并。", p.warn)),
+            Some(Choice::Both) => Some(("同名文件会自动编号，已有文件夹会合并。", p.text3)),
+            Some(Choice::Skip) => Some(("跳过同名文件，已有文件夹会合并。", p.text3)),
+            None | Some(Choice::Cancel) => None,
+        };
+        if let Some((text, c)) = note {
+            ui.add_space(controls::NOTE_GAP - ui.spacing().item_spacing.y);
+            ui.add(Label::new(RichText::new(text).size(12.).color(c)).wrap());
+        }
+        if self.encrypted {
+            option(ui, p, "解压密码", |ui| {
+                controls::password(
+                    ui,
+                    p,
+                    &mut self.pw,
+                    &mut self.reveal,
+                    "输入解压密码",
+                    FontId::proportional(13.),
+                );
+            });
+        }
         let (hint, color) = match &self.job.outcome {
             Outcome::Failed(msg) => (format!("解压失败，{msg}"), p.err),
-            _ if reason.is_some() => (reason.unwrap().into(), p.text3),
             Outcome::Cancelled => ("已取消，可以重新开始。".into(), p.text2),
-            _ => match self.mode {
-                Some(Choice::Overwrite) => ("同名文件将被覆盖，已有文件夹会合并。".into(), p.err),
-                Some(Choice::Both) => ("同名文件会自动编号，已有文件夹会合并。".into(), p.text3),
-                Some(Choice::Skip) => ("同名文件会跳过，已有文件夹会合并。".into(), p.text3),
-                _ => ("遇到同名文件时逐项确认，已有文件夹会合并。".into(), p.text3),
-            },
+            _ => return,
         };
-        ui.add(Label::new(RichText::new(&hint).size(12.5).color(color)).wrap())
-            .on_hover_text(&hint);
+        ui.add_space(6. - ui.spacing().item_spacing.y);
+        ui.add(Label::new(RichText::new(&hint).size(12.).color(color)).wrap());
     }
 }
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        controls::motion::configure(ctx, true);
         self.job.poll();
         #[cfg(feature = "shot")]
         self.job.sample();
@@ -292,36 +425,38 @@ impl eframe::App for App {
             self.logo.id(),
             &title,
             FontId::proportional(13.),
-            [p.bg, p.text, p.divider],
+            &p,
             |ui, r| {
                 let hit = ui.interact(r, ui.id().with("close"), egui::Sense::click());
-                let h = ui.ctx().animate_bool_with_time(hit.id, hit.hovered(), 0.1);
+                let h = controls::motion::state(
+                    ui.ctx(),
+                    hit.id,
+                    hit.hovered(),
+                    controls::motion::Motion::Hover,
+                );
                 ui.painter().rect_filled(r, 0, p.err.gamma_multiply(h));
-                for sign in [-1., 1.] {
-                    let d = Vec2::new(4., 4. * sign);
-                    ui.painter().line_segment(
-                        [r.center() - d, r.center() + d],
-                        egui::Stroke::new(1.2_f32, if h > 0.5 { Color32::WHITE } else { p.text }),
-                    );
-                }
+                controls::icons::icon(
+                    ui.painter(),
+                    r.center(),
+                    16.,
+                    controls::icons::Ic::Close,
+                    if h > 0.5 { Color32::WHITE } else { p.text },
+                    1.2,
+                    p.bg,
+                );
                 hit.clicked()
             },
         ) {
             self.close(ctx);
         }
-        controls::task_footer(ctx, controls::FOOTER, false, p.bg, p.divider, |ui| {
-            self.footer(ui, &p)
+        controls::task_footer(ctx, controls::FOOTER, &p, |ui| self.footer(ui, &p));
+        controls::task_panel(ctx, &p, |ui| {
+            let mut body =
+                controls::motion::stage(ui, "task-body", sub, controls::motion::Route::Forward);
+            let ui = &mut body;
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, true])
+                .show(ui, |ui| self.body(ui, &p));
         });
-        egui::CentralPanel::default()
-            .frame(
-                egui::Frame::NONE
-                    .fill(p.bg)
-                    .inner_margin(egui::Margin::symmetric(22, 17)),
-            )
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| self.body(ui, &p));
-            });
     }
 }

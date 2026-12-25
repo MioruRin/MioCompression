@@ -10,7 +10,7 @@
 use anyhow::Result;
 use std::io::{Read, Write};
 
-#[derive(Copy, Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum Algo {
     Store,
     Lz4,

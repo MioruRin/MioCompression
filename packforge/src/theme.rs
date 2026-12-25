@@ -4,20 +4,23 @@
 
 /// 控件和外层分组按各自尺寸使用不同圆角。
 pub use crate::widgets::controls::RADIUS;
-pub const PANEL_RADIUS: u8 = 8;
+pub const PANEL_RADIUS: u8 = 10;
 // Shared logical points. See docs/DESIGN.md.
-pub const CONTROL_H: f32 = 32.;
+pub use crate::widgets::controls::{CONTROL_H, TEXT_INSET};
+pub const NAV_WIDTH: f32 = 162.;
+pub const WIDE_WINDOW: f32 = 960.;
+pub const TITLE_SIZE: f32 = 20.;
+pub const BODY_SIZE: f32 = 13.;
+pub const ACTION_H: f32 = 38.;
 pub const FIELD_GAP: egui::Vec2 = egui::vec2(12., 10.);
-pub const FIELD_PAD: egui::Margin = egui::Margin::symmetric(10, 7);
+pub const FIELD_PAD: egui::Margin = egui::Margin::symmetric(TEXT_INSET as i8, 4);
 /// 4 点间距阶梯：控件内 4、同组 8、组内段 12、组间 16、大段 24。
 pub const GAP_1: f32 = 4.;
 pub const GAP_2: f32 = 8.;
 pub const GAP_3: f32 = 12.;
 pub const GAP_4: f32 = 16.;
-pub const GAP_6: f32 = 24.;
-pub const GROUP_GAP: f32 = GAP_4;
 /// 主窗口与归档管理的统一左右内边距。
-pub const PAGE_INSET: f32 = 18.;
+pub const PAGE_INSET: f32 = 24.;
 
 use egui::{Color32, Context, FontData, FontDefinitions, FontFamily, FontId, TextStyle};
 
@@ -25,34 +28,54 @@ use egui::{Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Text
 
 pub use crate::widgets::controls::{mix, pal, Pal};
 
+/// Match the gamma-space blending of egui's overlay shapes. The caller
+/// supplies the final opacity (including for an already translucent shadow).
 pub fn alpha(c: Color32, a: u8) -> Color32 {
-    let [r, g, b, _] = c.to_array();
-    Color32::from_rgba_unmultiplied(r, g, b, a)
+    let [r, g, b, _] = c.to_srgba_unmultiplied();
+    Color32::from_rgb(r, g, b).gamma_multiply(f32::from(a) / 255.)
 }
 
 pub fn blend(a: &Pal, b: &Pal, t: f32) -> Pal {
+    if t <= 0. {
+        return *a;
+    }
+    if t >= 1. {
+        return *b;
+    }
     let m = |x, y| mix(x, y, t);
+    let bg = m(a.bg, b.bg);
+    let primary = m(a.primary, b.primary);
+    let accent = m(a.accent, b.accent);
+    // Foreground and background swap polarity. Keep type readable through the crossing.
+    let ink = |x, y, surface, minimum| {
+        let c = m(x, y);
+        if contrast(x, y) > 2. && contrast(c, surface) < minimum {
+            readable(c, surface, minimum)
+        } else {
+            c
+        }
+    };
     Pal {
         dark: if t < 0.5 { a.dark } else { b.dark },
-        bg: m(a.bg, b.bg),
+        bg,
         sidebar: m(a.sidebar, b.sidebar),
         surface: m(a.surface, b.surface),
         card: m(a.card, b.card),
         card_alt: m(a.card_alt, b.card_alt),
         border: m(a.border, b.border),
         divider: m(a.divider, b.divider),
-        text: m(a.text, b.text),
-        text2: m(a.text2, b.text2),
-        text3: m(a.text3, b.text3),
-        primary: m(a.primary, b.primary),
-        primary_ink: m(a.primary_ink, b.primary_ink),
+        text: ink(a.text, b.text, bg, 4.5),
+        text2: ink(a.text2, b.text2, bg, 4.),
+        text3: ink(a.text3, b.text3, bg, 3.),
+        primary,
+        primary_ink: ink(a.primary_ink, b.primary_ink, primary, 4.5),
         field: m(a.field, b.field),
         mark: m(a.mark, b.mark),
-        accent: m(a.accent, b.accent),
+        accent,
         accent_hover: m(a.accent_hover, b.accent_hover),
         accent_dim: m(a.accent_dim, b.accent_dim),
         sel: m(a.sel, b.sel),
-        on_accent: m(a.on_accent, b.on_accent),
+        on_accent: ink(a.on_accent, b.on_accent, accent, 4.5),
         hover: m(a.hover, b.hover),
         hover_strong: m(a.hover_strong, b.hover_strong),
         shadow: m(a.shadow, b.shadow),
@@ -62,36 +85,12 @@ pub fn blend(a: &Pal, b: &Pal, t: f32) -> Pal {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
-pub enum Preset {
-    #[default]
-    Warm,
-    Pink,
-    Mint,
-}
-impl Preset {
-    pub fn parse(s: &str) -> Self {
-        match s {
-            "pink" => Self::Pink,
-            "mint" => Self::Mint,
-            _ => Self::Warm,
-        }
-    }
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::Warm => "warm",
-            Self::Pink => "pink",
-            Self::Mint => "mint",
-        }
-    }
-}
-
 pub const SCOPES: [(&str, &str); 8] = [
     ("global", "全局默认"),
     ("compress", "压缩"),
     ("extract", "解压"),
     ("archive", "归档管理"),
-    ("tasks", "任务中心"),
+    ("tasks", "工具与队列"),
     ("quick", "快捷模式"),
     ("vault", "密码库"),
     ("settings", "设置"),
@@ -99,7 +98,7 @@ pub const SCOPES: [(&str, &str); 8] = [
 
 #[derive(Clone, PartialEq, Default)]
 pub struct Colors {
-    pub preset: Preset,
+    pub system_accent: bool,
     pub enabled: bool,
     pub overrides: std::collections::BTreeMap<String, [Color32; 4]>,
 }
@@ -138,7 +137,7 @@ impl Colors {
         }
     }
     pub fn resolve(&self, dark: bool, scope: &str) -> Pal {
-        let mut p = palette(dark, self.preset);
+        let mut p = pal(dark);
         if !self.enabled {
             return p;
         }
@@ -195,6 +194,17 @@ fn lum(c: Color32) -> f32 {
     };
     0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b())
 }
+/// Continuous tone for decorative surfaces while the theme is changing.
+/// Text and action foregrounds still use contrast_ink and readable.
+pub fn surface_shade(color: Color32) -> f32 {
+    1. - egui::remap_clamp(lum(color).sqrt(), 0.14..=0.88, 0.0..=1.0)
+}
+
+pub fn accent_strength(c: Color32) -> f32 {
+    let spread = c.r().max(c.g()).max(c.b()) - c.r().min(c.g()).min(c.b());
+    egui::remap_clamp(spread as f32, 8.0..=48.0, 0.0..=1.0)
+}
+
 pub fn contrast_ink(c: Color32) -> Color32 {
     if lum(c) > 0.179 {
         rgb(0x101212)
@@ -219,21 +229,11 @@ impl Pal {
         if lum(self.card) < 0.18 {
             mix(self.card, self.bg, 0.3)
         } else {
-            mix(self.card, Color32::WHITE, 0.72)
+            mix(self.card, self.text, 0.024)
         }
     }
-    /// Keep form fields visible against a group of settings without adding borders.
-    pub fn section_controls(&self) -> Self {
-        let mut local = *self;
-        local.card = mix(
-            self.section(),
-            self.text,
-            if lum(self.card) < 0.18 { 0.075 } else { 0.045 },
-        );
-        local
-    }
     pub fn panel(&self) -> Color32 {
-        self.surface
+        mix(self.bg, self.surface, 0.86)
     }
     /// Keep form hosts distinct from the standard input fill, including in custom palettes.
     pub fn form_surface(&self) -> Color32 {
@@ -259,66 +259,38 @@ impl Pal {
         self.accent = readable(self.mark, self.bg, 4.5);
         self.accent_hover = mix(self.accent, self.text, 0.2);
         self.on_accent = contrast_ink(self.accent);
-        self.accent_dim = mix(self.bg, self.accent, 0.16);
+        self.accent_dim = mix(self.bg, self.accent, 0.09);
         self.field = mix(self.card, readable(self.mark, self.card, 3.), 0.63);
     }
 }
-pub fn palette(dark: bool, preset: Preset) -> Pal {
-    let mut p = pal(dark);
-    if preset == Preset::Warm {
-        p.field = mix(p.border, p.accent, 0.22);
-        return p;
+impl Colors {
+    /// 系统强调色临时覆盖操作色，明暗和分页面配置仍然独立保存。
+    pub fn effective(&self, dark: bool, scope: &str, accent: Option<Color32>) -> Pal {
+        let mut p = self.resolve(dark, scope);
+        if let Some(c) = accent.filter(|_| self.system_accent) {
+            p.primary = readable(c, p.panel(), 3.);
+            p.primary_ink = contrast_ink(p.primary);
+            if contrast(p.primary, p.primary_ink) < 4.5 {
+                p.primary_ink = if lum(p.primary) > 0.179 {
+                    Color32::BLACK
+                } else {
+                    Color32::WHITE
+                };
+            }
+            p.mark = readable(c, p.bg, 3.);
+            p.accent = readable(c, p.bg, 4.65);
+            p.accent_hover = mix(p.accent, p.text, 0.2);
+            p.accent_dim = mix(p.bg, p.accent, 0.20);
+            p.sel = mix(p.bg, p.accent, if dark { 0.17 } else { 0.10 });
+            p.on_accent = contrast_ink(p.accent);
+        }
+        p
     }
-    let color = |day, night| rgb(if dark { night } else { day });
-    let pink = preset == Preset::Pink;
-    let tint = |rose, mint, night| color(if pink { rose } else { mint }, night);
-    p.bg = tint(0xFFF8FA, 0xF5FCF9, 0x1B1C1D);
-    p.surface = tint(0xF8EDF1, 0xE8F5EF, 0x222425);
-    p.sidebar = p.surface;
-    p.card = tint(0xFFFCFD, 0xFBFFFD, 0x2B2D2E);
-    p.card_alt = tint(0xEADBE1, 0xD7E8E1, 0x373A3B);
-    p.border = tint(0xB09FA7, 0x95ADA4, 0x656A69);
-    p.sel = tint(0xF8E2EB, 0xD7EFE6, 0x2B2E2F);
-    p.hover_strong = tint(0xDECED6, 0xC9DBD4, 0x383B3B);
-    p.text = tint(0x31282D, 0x272C2A, 0xEDEFEA);
-    p.mark = if pink {
-        color(0xA75772, 0xEFA9C0)
-    } else {
-        color(0x398C79, 0x89D8C2)
-    };
-    p.primary = if pink {
-        color(0xF5C6D6, 0xE8ABBF)
-    } else {
-        color(0xB3E7D9, 0x95D5C3)
-    };
-    p.accents();
-    p.primary_ink = if pink { rgb(0x51293B) } else { rgb(0x173F36) };
-    p.field = if pink {
-        color(0xC29AA9, 0x996F7F)
-    } else {
-        color(0x87B5A9, 0x59877D)
-    };
-    p
 }
 
-#[test]
-fn pink_light_controls_stand_out_on_settings_panel() {
-    let p = palette(false, Preset::Pink);
-    let panel = mix(p.bg, p.surface, 0.58);
-    let brightness = |c: Color32| {
-        0.2126 * f32::from(c.r()) + 0.7152 * f32::from(c.g()) + 0.0722 * f32::from(c.b())
-    };
-    // 以灰度差约束层次，避免仅靠粉色饱和度区分交互状态。
-    assert!(brightness(panel) - brightness(p.card_alt) >= 16.);
-    assert!(brightness(p.card_alt) - brightness(p.hover_strong) >= 10.);
-    assert!(brightness(p.card) - brightness(p.sel) >= 16.);
-    assert!(brightness(p.sel) - brightness(p.hover_strong) >= 6.);
-    assert!(brightness(p.card) - brightness(p.border) >= 80.);
-}
-
-/// 空态拖放区的虚线：从「边框灰」往主题色偏一点，跟着主题走。
-pub fn dash(p: &Pal) -> Color32 {
-    mix(p.border, p.accent, 0.12)
+fn contrast(a: Color32, b: Color32) -> f32 {
+    let (a, b) = (lum(a), lum(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 impl Pal {
@@ -328,50 +300,68 @@ impl Pal {
     pub fn on_status(&self) -> Color32 {
         Color32::WHITE
     }
-    pub fn toast_icon(&self, err: bool) -> Color32 {
-        alpha(self.on_status(), if err { 40 } else { 34 })
-    }
     pub fn modal_scrim(&self) -> Color32 {
         Color32::from_black_alpha(if self.dark { 140 } else { 92 })
-    }
-    pub fn drop_scrim(&self, t: f32) -> Color32 {
-        Color32::from_rgba_unmultiplied(15, 17, 23, (176.0 * t) as u8)
     }
     pub fn accent_pressed(&self) -> Color32 {
         mix(self.primary, self.primary_ink, 0.1)
     }
-    pub fn danger_fill(&self, press: bool, hover: f32) -> Color32 {
-        if press {
-            mix(self.err, Color32::BLACK, 0.14)
-        } else {
-            mix(self.err, Color32::WHITE, hover * 0.14)
-        }
+    pub fn danger_fill(&self, press: f32, hover: f32) -> Color32 {
+        mix(
+            self.form_surface(),
+            self.err,
+            0.045 + hover * 0.055 + press * 0.035,
+        )
     }
 }
 
 #[test]
-fn status_colors_ignore_palette_choice() {
+fn system_accent_preserves_contrast_and_semantic_colors() {
     for dark in [false, true] {
-        let a = palette(dark, Preset::Warm);
-        for preset in [Preset::Mint, Preset::Pink] {
-            let b = palette(dark, preset);
+        let colors = Colors {
+            system_accent: true,
+            ..Default::default()
+        };
+        let a = pal(dark);
+        assert_eq!(colors.effective(dark, "global", None).primary, a.primary);
+        for rgb24 in [
+            0, 0xffffff, 0xffff00, 0xb80042, 0x0078d4, 0x777777, 0x34b190, 0x337ab7,
+        ] {
+            let c = rgb(rgb24);
+            let b = colors.effective(dark, "global", Some(c));
+            assert!(contrast(b.primary, b.primary_ink) >= 4.5);
+            assert!(contrast(b.primary, b.panel()) >= 3.);
+            assert!(contrast(b.accent, b.bg) >= 4.5);
             assert_eq!(
-                (a.ok, a.warn, a.err, a.close_hover(), a.on_status()),
-                (b.ok, b.warn, b.err, b.close_hover(), b.on_status())
+                (
+                    a.ok,
+                    a.warn,
+                    a.err,
+                    a.close_hover(),
+                    a.on_status(),
+                    a.bg,
+                    a.field
+                ),
+                (
+                    b.ok,
+                    b.warn,
+                    b.err,
+                    b.close_hover(),
+                    b.on_status(),
+                    b.bg,
+                    b.field
+                )
+            );
+            assert_eq!(
+                Colors::default().effective(dark, "global", Some(c)).primary,
+                a.primary
             );
         }
     }
 }
 
-// ───────── fonts ─────────
-
 const MISANS: &[u8] = include_bytes!("../res/MiSans-Medium.ttf");
 const MISANS_SB: &[u8] = include_bytes!("../res/MiSans-Demibold.ttf");
-/// Lucide 子集：只保留界面实际用到的 39 个字形（13.8 KB）。
-/// 图标不再是「一笔一笔画出来的几何」，而是字体字形——同一 weight 下外接盒、
-/// 笔画密度、光学尺寸都是设计师统一调过的，不会再出现一个实心一个细线。
-const ICONS: &[u8] = include_bytes!("../res/icons.ttf");
-
 pub fn font_ui() -> FontFamily {
     FontFamily::Proportional
 }
@@ -385,7 +375,14 @@ pub fn ui(size: f32) -> FontId {
 }
 
 pub fn semibold(size: f32) -> FontId {
-    FontId::new(size, font_bold())
+    FontId::new(
+        size,
+        if size >= 16. {
+            FontFamily::Name("heading".into())
+        } else {
+            font_bold()
+        },
+    )
 }
 
 pub fn mono(size: f32) -> FontId {
@@ -403,19 +400,6 @@ pub fn install_fonts(ctx: &Context) {
     };
     add(&mut fonts, "misans", MISANS);
     add(&mut fonts, "misans-sb", MISANS_SB);
-
-    // 图标字体：Lucide 的 ascent 1000 / descent 0，字形正好压在基线上，
-    // 按 ascent/descent 居中后本来就落在文字的视觉中线上（和 Remix 时代下移 0.06em 的结果一致），
-    // 所以这里不再额外偏移，换 Remix 那种有 descent 的字体才需要正的 y_offset_factor。
-    fonts.font_data.insert(
-        "icons".to_string(),
-        std::sync::Arc::new(FontData::from_static(ICONS).tweak(egui::FontTweak {
-            scale: 1.0,
-            y_offset_factor: 0.0,
-            y_offset: 0.0,
-            baseline_offset_factor: 0.0,
-        })),
-    );
 
     let emoji: Vec<String> = ["NotoEmoji-Regular", "emoji-icon-font"]
         .iter()
@@ -436,33 +420,32 @@ pub fn install_fonts(ctx: &Context) {
     fonts.families.insert(FontFamily::Monospace, mono);
 
     fonts.families.insert(
-        FontFamily::Name("ui-semibold".into()),
-        vec!["misans-sb".to_string(), "misans".to_string()],
+        FontFamily::Name("heading".into()),
+        vec!["misans-sb".into(), "misans".into()],
     );
-
-    // 图标族独立注册：不参与 Proportional 回退，避免普通文字误命中图标码位
-    fonts
-        .families
-        .insert(FontFamily::Name("ic".into()), vec!["icons".to_string()]);
-
+    crate::widgets::controls::system_body(&mut fonts);
+    let mut emphasis = vec!["misans".to_string(), "misans-sb".to_string()];
+    if fonts.font_data.contains_key("seguisb.ttf") {
+        emphasis.insert(0, "seguisb.ttf".into());
+    }
+    fonts.families.insert(font_bold(), emphasis);
     ctx.set_fonts(fonts);
-}
-
-/// 图标字号：字形是正方形占满 em，所以 size 就是图标的视觉边长。
-pub fn icon(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("ic".into()))
 }
 
 // ───────── style ─────────
 
 pub fn apply_style(ctx: &Context, p: &Pal) {
     let mut style = (*ctx.style()).clone();
-    style.animation_time = if crate::widgets::noanim() { 0.0 } else { 0.16 };
+    style.animation_time = if crate::widgets::noanim() {
+        0.
+    } else {
+        crate::widgets::Motion::Control.seconds()
+    };
 
     style.text_styles = [
-        (TextStyle::Heading, semibold(21.0)),
-        (TextStyle::Body, ui(14.0)),
-        (TextStyle::Button, ui(14.0)),
+        (TextStyle::Heading, semibold(TITLE_SIZE)),
+        (TextStyle::Body, ui(BODY_SIZE)),
+        (TextStyle::Button, ui(BODY_SIZE)),
         (TextStyle::Small, ui(12.0)),
         (TextStyle::Monospace, mono(12.5)),
     ]
@@ -472,20 +455,20 @@ pub fn apply_style(ctx: &Context, p: &Pal) {
     style.spacing.button_padding = egui::vec2(12.0, 6.0);
     style.spacing.interact_size.y = CONTROL_H;
     style.spacing.slider_width = 160.0;
-    style.spacing.menu_margin = egui::Margin::same(4);
+    style.spacing.menu_margin = egui::Margin::same(crate::widgets::controls::MENU_PAD);
     style.spacing.indent = 16.0;
     // Animate the thumb inside a reserved gutter, keeping content width stable.
     let scroll = &mut style.spacing.scroll;
     scroll.floating = true;
-    scroll.bar_width = 6.0;
-    scroll.floating_width = 3.0;
+    scroll.bar_width = 5.0;
+    scroll.floating_width = 2.0;
     scroll.bar_outer_margin = 2.0;
     scroll.floating_allocated_width = scroll.bar_width + scroll.bar_outer_margin + 6.0;
     scroll.dormant_background_opacity = 0.0;
     scroll.active_background_opacity = 0.0;
     scroll.interact_background_opacity = 0.08;
     scroll.foreground_color = true;
-    scroll.dormant_handle_opacity = 0.26;
+    scroll.dormant_handle_opacity = 0.16;
     scroll.active_handle_opacity = 0.42;
     scroll.interact_handle_opacity = 0.70;
 
@@ -494,8 +477,8 @@ pub fn apply_style(ctx: &Context, p: &Pal) {
     } else {
         egui::Visuals::light()
     };
-    v.window_corner_radius = egui::CornerRadius::same(RADIUS);
-    v.menu_corner_radius = egui::CornerRadius::same(RADIUS);
+    v.window_corner_radius = egui::CornerRadius::same(12);
+    v.menu_corner_radius = egui::CornerRadius::same(9);
     v.button_frame = false;
     v.panel_fill = p.bg;
     v.window_fill = p.form_surface();
@@ -558,7 +541,6 @@ fn custom_button_does_not_recolor_fields_or_status() {
     for dark in [false, true] {
         let mut colors = Colors {
             enabled: true,
-            preset: Preset::Mint,
             ..Default::default()
         };
         let base = colors.resolve(dark, "global");
@@ -589,14 +571,28 @@ fn custom_button_does_not_recolor_fields_or_status() {
 #[test]
 fn sections_keep_control_and_panel_roles_distinct() {
     for dark in [false, true] {
-        for preset in [Preset::Warm, Preset::Pink, Preset::Mint] {
-            let p = palette(dark, preset);
-            let local = p.section_controls();
+        for p in [
+            pal(dark),
+            Colors {
+                system_accent: true,
+                ..Default::default()
+            }
+            .effective(dark, "global", Some(rgb(0x0078d4))),
+        ] {
             assert_ne!(p.section(), p.bg);
             assert_ne!(p.section(), p.panel());
-            assert_ne!(local.card, p.section());
-            assert_eq!(local.warn, p.warn);
-            assert_eq!(local.primary, p.primary);
+            assert_ne!(p.card, p.section());
+            assert_ne!(p.form_surface(), p.card);
         }
+    }
+}
+
+#[test]
+fn theme_flip_keeps_primary_text_legible_through_midpoint() {
+    let (a, b) = (pal(false), pal(true));
+    for i in 0..101 {
+        let at = blend(&a, &b, i as f32 / 100.);
+        assert!(contrast(at.text, at.bg) > 3.8, "body at {i}");
+        assert!(contrast(at.primary, at.primary_ink) > 3.8, "button at {i}");
     }
 }

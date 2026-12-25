@@ -14,9 +14,9 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
+use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 
 use crate::engine::rewrite::Change;
 use crate::layout::{Btn, Sk};
@@ -59,15 +59,15 @@ use toolbar::{actions, footer, titlebar, toolbar};
 use tree::tree_rows;
 use tree::{draw_side, rows_of};
 
-const TITLE_H: f32 = 44.0;
-const TOOL_H: f32 = 52.0;
-const FOOT_H: f32 = 30.0;
+const TITLE_H: f32 = 48.0;
+const TOOL_H: f32 = 54.0;
+const FOOT_H: f32 = 34.0;
 /// 暂存操作条：有改动时出现在状态栏上方
 const ACTION_H: f32 = 44.0;
 const SIDE_W: f32 = 226.0;
 const PANEL_W: f32 = 356.0;
 /// 三栏共用同一条栏头：标题落在 24 的中线，48 处一条发丝线，内容从 48 起。
-const CRUMB_H: f32 = 40.0;
+const CRUMB_H: f32 = 46.0;
 const ROW_H: f32 = widgets::FILE_ROW_H;
 const CELL_W: f32 = 126.0;
 const CELL_GAP: f32 = 10.0;
@@ -162,7 +162,7 @@ pub struct PvWin {
     search_rx: Option<Receiver<Vec<preview::Item>>>,
     /// 搜索结果（Some = 内容区正显示扁平结果列表）
     hits: Option<Vec<preview::Item>>,
-    toast: Option<(String, Instant, bool)>,
+    toast: crate::widgets::Toast,
 }
 
 /// 当前目录下的一条文件。目录用单独的字符串列表，所以这里不需要 `is_dir`。
@@ -173,6 +173,10 @@ struct Row {
 }
 
 impl PvWin {
+    pub(super) fn invalidate_system_icons(&mut self) {
+        self.sys.clear();
+    }
+
     /// Drop the archive, decoded content, textures and channel receivers together.
     /// Geometry and layout changes may not have been persisted yet.
     fn release_archive(&mut self, prefs: &crate::prefs::Prefs) {
@@ -236,7 +240,7 @@ impl PvWin {
             search_token: Default::default(),
             search_rx: None,
             hits: None,
-            toast: None,
+            toast: Default::default(),
         }
     }
 
@@ -376,7 +380,7 @@ fn open_at(app: &mut App, path: PathBuf, target: Option<String>) {
     app.pv.loading = None;
     app.pv.open_rx = None;
     app.pv.menu = None;
-    app.pv.toast = None;
+    app.pv.toast = Default::default();
     // 新开一个归档：旧归档的暂存改动不能带过来
     app.pv.staged.clear();
     app.pv.apply_rx = None;
@@ -521,7 +525,7 @@ pub(super) fn protect(app: &mut App, quit: bool) -> bool {
         return false;
     }
     if app.pv.applying.is_some() {
-        app.pv.toast = Some(("写入中，请稍候".into(), Instant::now(), false));
+        app.pv.toast.post("写入中，请稍候".into(), false);
         return true;
     }
     if app.pv.staged.is_empty() {
@@ -722,7 +726,7 @@ fn render_contents(app: &mut App, ctx: &egui::Context, p: &Pal) {
     footer(app, ctx, p);
     actions(app, ctx, p);
     egui::CentralPanel::default()
-        .frame(egui::Frame::new().fill(p.bg))
+        .frame(egui::Frame::new().fill(p.sidebar))
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             body(app, ui, p);

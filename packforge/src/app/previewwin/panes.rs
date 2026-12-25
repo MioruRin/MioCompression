@@ -44,10 +44,9 @@ pub(super) fn body(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     );
 
     let mut sk = Sk::new(ui, p, Pos2::ZERO, 1.0);
-    sk.fill(full, 0.0, p.bg);
+    sk.fill(full, 0., p.sidebar);
 
     if side_w > 0. {
-        sk.fill(side, 0., p.panel());
         let mut child = sk.ui.new_child(egui::UiBuilder::new().max_rect(side));
         child.set_clip_rect(side.intersect(full));
         child.set_opacity(egui::remap_clamp(tree_t, 0.4..=1., 0.0..=1.));
@@ -97,16 +96,20 @@ pub(super) fn body(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
             0.,
             p.divider,
         );
-        let tree = Rect::from_min_max(side.min + Vec2::new(0., CRUMB_H + 9.), side.max);
+        let tree = Rect::from_min_max(side.min + Vec2::new(0., CRUMB_H + 5.), side.max);
         sk.ui.set_clip_rect(sk.ui.clip_rect().intersect(tree));
         draw_side(app, &mut sk.sub(tree), p, tree);
     }
     if panel_w > 0. {
-        sk.fill(panel, 0., p.panel());
         let mut child = sk.ui.new_child(egui::UiBuilder::new().max_rect(panel));
         child.set_clip_rect(panel.intersect(full));
         child.set_opacity(egui::remap_clamp(peek_t, 0.45..=1., 0.0..=1.));
         let mut sk = Sk::new(&mut child, p, Pos2::ZERO, 1.);
+        sk.fill(
+            panel.shrink2(Vec2::new(8., 1.)),
+            theme::PANEL_RADIUS as f32,
+            p.panel(),
+        );
         let head_y = panel.top() + CRUMB_H * 0.5;
         sk.text(
             panel.left() + theme::PAGE_INSET,
@@ -136,35 +139,41 @@ pub(super) fn body(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
             p.divider,
         );
         let peek = Rect::from_min_max(panel.min + Vec2::new(0., CRUMB_H), panel.max);
-        draw_panel(app, &mut sk.sub(peek), p, peek);
+        let mut body = sk.sub(peek);
+        widgets::refresh_content(
+            body.ui,
+            "preview-entry",
+            (
+                &app.pv.path,
+                app.pv.sel.first(),
+                app.pv.sel.len(),
+                app.pv.peek.is_some(),
+            ),
+        );
+        draw_panel(app, &mut body, p, peek);
     }
     // The viewport animates, but wrapping uses the destination geometry.
+    let inset_left = 10. * (1. - tree_t);
+    let inset_right = 10. * (1. - peek_t);
+    let paper = Rect::from_min_max(
+        content.min + Vec2::new(inset_left, 1.),
+        content.max - Vec2::new(inset_right, 1.),
+    );
+    widgets::paint_sheet(sk.ui, p, paper);
+    let content = paper.shrink2(Vec2::new(8., 6.));
     let target_side = if show_tree { tree_size } else { 0. };
     let target_panel = if show_panel {
         panel_size.min((full.width() - target_side - 406.).max(0.))
     } else {
         0.
     };
-    let target_width = full.width() - target_side - target_panel;
+    let target_width = full.width()
+        - target_side
+        - target_panel
+        - if show_tree { 0. } else { 10. }
+        - if show_panel { 0. } else { 10. }
+        - 16.;
     draw_content(app, &mut sk, p, content, target_width);
 
     // 分界线最后画，压在两边底色上
-    if side_w > 0. {
-        sk.ui.painter().line_segment(
-            [
-                Pos2::new(side.right() - 0.5, side.top()),
-                Pos2::new(side.right() - 0.5, side.bottom()),
-            ],
-            Stroke::new(1.0, p.divider),
-        );
-    }
-    if panel_w > 0. {
-        sk.ui.painter().line_segment(
-            [
-                Pos2::new(panel.left() + 0.5, panel.top()),
-                Pos2::new(panel.left() + 0.5, panel.bottom()),
-            ],
-            Stroke::new(1.0, p.divider),
-        );
-    }
 }

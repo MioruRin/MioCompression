@@ -36,67 +36,57 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let [ar, ag, ab, aa] = a.to_array();
     let [br, bg, bb, ba] = b.to_array();
     let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
-    Color32::from_rgba_unmultiplied(l(ar, br), l(ag, bg), l(ab, bb), l(aa, ba))
+    // Color32 stores premultiplied channels. Re-applying alpha here would
+    // brighten translucent strokes during the theme transition.
+    Color32::from_rgba_premultiplied(l(ar, br), l(ag, bg), l(ab, bb), l(aa, ba))
 }
 
+/// 中性明暗色板。只有状态色携带固定的语义，强调色可独立替换。
 pub fn pal(dark: bool) -> Pal {
-    if dark {
-        Pal {
-            dark,
-            bg: Color32::from_rgb(0x1A, 0x1B, 0x19),
-            sidebar: Color32::from_rgb(0x23, 0x24, 0x22),
-            surface: Color32::from_rgb(0x23, 0x24, 0x22),
-            card: Color32::from_rgb(0x2A, 0x2B, 0x28),
-            card_alt: Color32::from_rgb(0x32, 0x33, 0x2E),
-            field: Color32::from_rgb(0x50, 0x51, 0x49),
-            border: Color32::from_rgb(0x50, 0x51, 0x49),
-            divider: Color32::from_rgb(0x36, 0x37, 0x33),
-            text: Color32::from_rgb(0xF1, 0xF0, 0xE9),
-            text2: Color32::from_rgb(0xD0, 0xD0, 0xC7),
-            text3: Color32::from_rgb(0xA6, 0xA8, 0x9E),
-            primary: Color32::from_rgb(0xE4, 0xB9, 0x93),
-            mark: Color32::from_rgb(0xE4, 0xB9, 0x93),
-            accent: Color32::from_rgb(0xE4, 0xB9, 0x93),
-            accent_hover: Color32::from_rgb(0xF0, 0xD1, 0xAF),
-            accent_dim: Color32::from_rgb(0x45, 0x3A, 0x30),
-            sel: Color32::from_rgb(0x3D, 0x35, 0x2D),
-            primary_ink: Color32::from_rgb(0x19, 0x1A, 0x18),
-            on_accent: Color32::from_rgb(0x19, 0x1A, 0x18),
-            hover: Color32::from_white_alpha(10),
-            hover_strong: Color32::from_rgb(0x3B, 0x3C, 0x36),
-            shadow: Color32::from_black_alpha(100),
-            ok: Color32::from_rgb(0xB7, 0xC8, 0x95),
-            warn: Color32::from_rgb(0xFF, 0xC1, 0x56),
-            err: Color32::from_rgb(0xF1, 0x77, 0x80),
-        }
-    } else {
-        Pal {
-            dark,
-            bg: Color32::from_rgb(0xFA, 0xFA, 0xF8),
-            sidebar: Color32::from_rgb(0xEF, 0xEE, 0xEA),
-            surface: Color32::from_rgb(0xEF, 0xEE, 0xEA),
-            card: Color32::from_rgb(0xFF, 0xFF, 0xFD),
-            card_alt: Color32::from_rgb(0xE5, 0xE5, 0xDD),
-            field: Color32::from_rgb(0xC9, 0xCB, 0xC1),
-            border: Color32::from_rgb(0xC9, 0xCB, 0xC1),
-            divider: Color32::from_rgb(0xDE, 0xDE, 0xD5),
-            text: Color32::from_rgb(0x26, 0x28, 0x22),
-            text2: Color32::from_rgb(0x51, 0x54, 0x4B),
-            text3: Color32::from_rgb(0x68, 0x6C, 0x62),
-            primary: Color32::from_rgb(0x28, 0x2C, 0x29),
-            mark: Color32::from_rgb(0x94, 0x50, 0x28),
-            accent: Color32::from_rgb(0x94, 0x50, 0x28),
-            accent_hover: Color32::from_rgb(0x68, 0x52, 0x3B),
-            accent_dim: Color32::from_rgb(0xF4, 0xE7, 0xDD),
-            sel: Color32::from_rgb(0xF3, 0xE7, 0xDA),
-            primary_ink: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            on_accent: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            hover: Color32::from_black_alpha(7),
-            hover_strong: Color32::from_rgb(0xDF, 0xDF, 0xD6),
-            shadow: Color32::from_black_alpha(30),
-            ok: Color32::from_rgb(0x53, 0x68, 0x3E),
-            warn: Color32::from_rgb(0x92, 0x5C, 0x00),
-            err: Color32::from_rgb(0xCA, 0x39, 0x45),
+    let tone = |day: u32, night: u32| {
+        let [_, r, g, b] = (if dark { night } else { day }).to_be_bytes();
+        Color32::from_rgb(r, g, b)
+    };
+    Pal {
+        dark,
+        bg: tone(0xffffff, 0x1d1e21),
+        sidebar: tone(0xf1f2f4, 0x16171a),
+        surface: tone(0xf7f8fa, 0x232428),
+        card: tone(0xffffff, 0x292a2e),
+        card_alt: tone(0xf2f3f5, 0x2e3035),
+        field: tone(0xd7d9df, 0x45474e),
+        border: tone(0xe0e2e6, 0x3c3e43),
+        divider: tone(0xe7e9ed, 0x343539),
+        text: tone(0x1c1e24, 0xeeeff2),
+        text2: tone(0x474a51, 0xced0d5),
+        text3: tone(0x636975, 0xabadb7),
+        primary: tone(0x222328, 0xf1f2f4),
+        primary_ink: tone(0xffffff, 0x1d1e21),
+        mark: tone(0x28282b, 0xe5e5ea),
+        accent: tone(0x222225, 0xefeff1),
+        accent_hover: tone(0x050505, 0xffffff),
+        accent_dim: tone(0xeceef1, 0x37393e),
+        sel: tone(0xeff1f4, 0x34363c),
+        on_accent: tone(0xffffff, 0x171719),
+        hover: if dark {
+            Color32::WHITE.gamma_multiply(13. / 255.)
+        } else {
+            Color32::from_black_alpha(10)
+        },
+        hover_strong: tone(0xe7e9ed, 0x414349),
+        shadow: Color32::from_black_alpha(if dark { 85 } else { 19 }),
+        ok: tone(0x287251, 0x88cdb0),
+        warn: tone(0x87550c, 0xf1bb74),
+        err: tone(0xbd3340, 0xff8a90),
+    }
+}
+
+#[test]
+fn hover_stays_subtle_during_theme_changes() {
+    for i in 0..=20 {
+        let layer = mix(pal(false).hover, pal(true).hover, i as f32 / 20.);
+        for c in [layer.r(), layer.g(), layer.b()] {
+            assert!(c <= layer.a() && c <= 13);
         }
     }
 }

@@ -81,7 +81,7 @@ pub(super) fn nested(app: &mut App, path: PathBuf, name: String, ctx: &egui::Con
         ctx.request_repaint();
     });
 }
-pub(super) fn bar(app: &mut App, ui: &mut egui::Ui) {
+pub(super) fn bar(app: &mut App, ui: &mut egui::Ui) -> f32 {
     let can = app.pv.staged.is_empty() && app.pv.applying.is_none();
     if app.pv.nested_rx.is_some() {
         ui.label("正在打开内层归档…");
@@ -95,7 +95,7 @@ pub(super) fn bar(app: &mut App, ui: &mut egui::Ui) {
                         app.pv.temp = Some(dir);
                         app.pv.editable = false;
                     }
-                    Err(e) => app.pv.toast = Some((e, Instant::now(), true)),
+                    Err(e) => app.pv.toast.post(e, true),
                 }
             }
         }
@@ -104,7 +104,7 @@ pub(super) fn bar(app: &mut App, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         let mut activate = None;
         let mut remove = None;
-        egui::ScrollArea::horizontal()
+        let strip = egui::ScrollArea::horizontal()
             .id_salt("tabs")
             .auto_shrink([false, true])
             .show(ui, |ui| {
@@ -117,19 +117,18 @@ pub(super) fn bar(app: &mut App, ui: &mut egui::Ui) {
                         app.pick(PendingPick::PreviewOpen);
                     }
                     ui.add_enabled_ui(can, |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.;
                         let active = app.tabs.active;
                         let count = app.tabs.inactive.len();
                         for slot in 0..=count {
-                            if slot != 0 {
-                                ui.separator();
-                            }
                             let on = slot == active;
                             let v = if on {
                                 &app.pv
                             } else {
                                 &app.tabs.inactive[slot - usize::from(slot > active)]
                             };
-                            let hit = widgets::archive_tab(ui, &pal, &v.name, slot, on);
+                            let (hit, close) =
+                                widgets::archive_tab(ui, &pal, &v.name, slot, on, count > 0);
                             if on
                                 && ui.data(|d| {
                                     d.get_temp::<usize>(egui::Id::new("archive-active"))
@@ -141,29 +140,17 @@ pub(super) fn bar(app: &mut App, ui: &mut egui::Ui) {
                                 });
                                 hit.scroll_to_me(None);
                             }
-                            if hit
-                                .on_hover_text(if on {
-                                    if v.temp.is_some() {
-                                        "内层归档 · 只读".to_string()
-                                    } else {
-                                        "当前归档".to_string()
-                                    }
-                                } else {
-                                    v.path
-                                        .as_ref()
-                                        .map(|s| s.display().to_string())
-                                        .unwrap_or_default()
-                                })
-                                .clicked()
-                                && !on
-                            {
+                            let hit = if v.temp.is_some() {
+                                hit.on_hover_text("内层归档 · 只读")
+                            } else if let Some(path) = v.path.as_ref() {
+                                hit.on_hover_text(path.display().to_string())
+                            } else {
+                                hit
+                            };
+                            if hit.clicked() && !on {
                                 activate = Some(slot - usize::from(slot > active));
                             }
-                            if count > 0
-                                && widgets::quiet_action(ui, &pal, "×", false)
-                                    .on_hover_text("关闭归档")
-                                    .clicked()
-                            {
+                            if close || (count > 0 && hit.middle_clicked()) {
                                 remove = Some(slot);
                             }
                         }
@@ -185,8 +172,11 @@ pub(super) fn bar(app: &mut App, ui: &mut egui::Ui) {
                 app.tabs.active -= usize::from(slot < active);
             }
         }
-    });
+        strip.content_size.x
+    })
+    .inner
 }
+
 #[test]
 fn nested_zip() {
     use std::io::{Cursor, Write};

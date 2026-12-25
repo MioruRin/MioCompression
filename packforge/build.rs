@@ -10,8 +10,17 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod build_icons;
 fn main() {
-    for input in ["shared", "sfx/src", "sfx/Cargo.toml", "sfx/Cargo.lock"] {
+    build_icons::compile("");
+
+    for input in [
+        "shared",
+        "sfx/src",
+        "sfx/build.rs",
+        "sfx/Cargo.toml",
+        "sfx/Cargo.lock",
+    ] {
         println!("cargo:rerun-if-changed={input}");
     }
     let status = Command::new(std::env::var_os("CARGO").unwrap())

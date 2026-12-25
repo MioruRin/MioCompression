@@ -5,25 +5,10 @@ use super::*;
 impl App {
     /// 当前生效的色板。切换主题后的一段时间内返回插值色板，做柔和过渡。
     pub(super) fn pal(&self) -> Pal {
-        if let Some((from, to, start)) = &self.ui.theme_fade {
-            let secs = self.ui.fade_secs.max(0.01);
-            let t = start.elapsed().as_secs_f32() / secs;
-            if t < 1.0 {
-                // ease-in-out：起止更缓，中段更快，观感顺滑
-                let e = if t < 0.5 {
-                    2.0 * t * t
-                } else {
-                    1.0 - (-2.0 * t + 2.0).powi(2) / 2.0
-                };
-                return theme::blend(from, to, e);
-            }
-        }
-        self.target_pal()
+        self.scoped_pal(self.scope())
     }
-
-    /// 目标色板（不考虑过渡）
-    pub(super) fn target_pal(&self) -> Pal {
-        let scope = if self.quick {
+    fn scope(&self) -> &'static str {
+        if self.quick {
             "quick"
         } else if self.task_root {
             "tasks"
@@ -34,66 +19,77 @@ impl App {
                 Page::Compress => "compress",
                 Page::Extract => "extract",
                 Page::Vault => "vault",
-                Page::History | Page::Tools => "tasks",
+                Page::Queue | Page::Tools => "tasks",
                 _ => "settings",
             }
-        };
-        self.scoped_pal(scope)
+        }
     }
+    fn target_scope(&self, scope: &str) -> Pal {
+        self.ui
+            .prefs
+            .colors
+            .effective(self.ui.dark, scope, self.ui.sys_accent)
+    }
+
     pub(super) fn scoped_pal(&self, scope: &str) -> Pal {
-        self.ui.prefs.colors.resolve(self.ui.dark, scope)
+        let target = self.target_scope(scope);
+        self.ui
+            .theme_fade
+            .as_ref()
+            .map_or(target, |fade| fade.sample(scope, &target))
     }
-
-    /// 从当前色板过渡到当前偏好。点预选色、开关「跟随系统」都走这里。
-    pub(super) fn retarget(&mut self, ctx: &egui::Context, from: Pal, secs: f32) {
-        let to = self.target_pal();
-        self.ui.theme_fade = Some((from, to, Instant::now()));
-        self.ui.fade_secs = secs;
-        ctx.request_repaint();
+    pub(super) fn begin_theme_change(&mut self, ctx: &egui::Context) {
+        self.ui.theme_fade = widgets::ThemeTransition::capture(ctx, |scope| self.scoped_pal(scope));
     }
-
     /// 触发一次主题切换过渡：从当前（可能是插值中的）色板过渡到目标主题。
     pub(super) fn fade_to(&mut self, dark: bool, ctx: &egui::Context) {
         if self.ui.dark == dark {
             return;
         }
-        let from = self.pal();
+        self.begin_theme_change(ctx);
         self.ui.dark = dark;
-        let to = self.target_pal();
-        self.ui.theme_fade = Some((from, to, Instant::now()));
-        self.ui.fade_secs = 0.35;
         // 窗口边框（深色标题栏 / 浅色）立即切换，不跟着渐变，避免系统材质抖动
         self.ui.applied_pal = None;
         ctx.request_repaint();
     }
 
-    /// 打开「跟随系统」时，把系统的深浅 / 强调色同步进来。
+    /// 空闲窗口也要跟进系统更改。读取失败时保留最后一次有效值。
     pub(super) fn sync_sys_theme(&mut self, ctx: &egui::Context) {
         let follow = self.ui.prefs.follow_dark;
-        if !follow && self.ui.page != Page::Appearance {
+        let accent = self.ui.prefs.colors.system_accent;
+        if !follow && !accent && self.ui.page != Page::Appearance {
             return;
         }
-        if self.ui.sys_t.elapsed() >= std::time::Duration::from_millis(1000) {
+        let period = std::time::Duration::from_secs(1);
+        if self.ui.sys_t.elapsed() >= period {
             self.ui.sys_t = Instant::now();
-            self.ui.sys_dark = crate::syscolor::dark();
-        }
-        if self.ui.prefs.follow_dark {
-            if let Some(d) = self.ui.sys_dark {
-                if d != self.ui.dark {
-                    self.fade_to(d, ctx);
-                }
+            self.ui.sys_dark = crate::syscolor::dark().or(self.ui.sys_dark);
+            let color = if accent || self.ui.page == Page::Appearance {
+                crate::syscolor::accent().or(self.ui.sys_accent)
+            } else {
+                self.ui.sys_accent
+            };
+            let dark = if follow {
+                self.ui.sys_dark.unwrap_or(self.ui.dark)
+            } else {
+                self.ui.dark
+            };
+            if self.ui.dark != dark || (accent && color != self.ui.sys_accent) {
+                self.begin_theme_change(ctx);
             }
+            self.ui.dark = dark;
+            self.ui.sys_accent = color;
         }
+        ctx.request_repaint_after(period.saturating_sub(self.ui.sys_t.elapsed()));
     }
 
-    /// 把窗口边框样式下发给系统。主题变化时重新下发（圆角、无系统按钮、深色边框）。
     pub(super) fn sync_chrome(&mut self) {
         let Some(hwnd) = self.sys.hwnd else {
             return;
         };
-        let pal = self.target_pal();
-        let archive = self.scoped_pal("archive");
-        let task = self.scoped_pal("tasks");
+        let pal = self.target_scope(self.scope());
+        let archive = self.target_scope("archive");
+        let task = self.target_scope("tasks");
         let key = (pal.dark, pal.bg, archive.bg, task.bg);
         if self.ui.chrome_applied == Some(key) {
             return;
@@ -114,15 +110,6 @@ impl App {
         self.ui.chrome_applied = Some(key);
         // 面板填充色变了，样式得重刷一遍
         self.ui.applied_pal = None;
-    }
-
-    /// 换页淡入：0.18s 内从 0 到 1，内容同时上浮 6px。
-    pub(super) fn page_anim(&self) -> f32 {
-        if crate::widgets::noanim() {
-            return 1.;
-        }
-        let t = (self.ui.page_t0.elapsed().as_secs_f32() / 0.18).clamp(0.0, 1.0);
-        t * t * (3. - 2. * t)
     }
 }
 
@@ -150,19 +137,39 @@ pub(super) fn paint_logo(painter: &egui::Painter, tex: &egui::TextureHandle, rec
 
 /// 标题栏上的一个窗口按钮（最小化 / 最大化 / 关闭）。
 /// 关闭按钮悬停变红，是 Windows 11 的固定约定，照抄能省掉一次试错。
-pub(super) fn window_controls(ui: &mut egui::Ui, p: &Pal, bar: Rect) -> bool {
-    let drag = ui.interact(
-        bar.with_max_x(bar.right() - 138.),
-        ui.id().with("title-drag"),
-        Sense::click_and_drag(),
-    );
-    if drag.drag_started_by(egui::PointerButton::Primary) {
-        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+pub(super) const WINDOW_BUTTONS: f32 = 3. * 46.;
+
+fn drag_regions(bar: Rect, controls: &[Rect]) -> Vec<Rect> {
+    let mut start = bar.left();
+    let mut regions = Vec::with_capacity(controls.len() + 1);
+    let end = bar.right() - WINDOW_BUTTONS;
+    for field in controls {
+        if field.left() > start {
+            regions.push(bar.with_min_x(start).with_max_x(field.left().min(end)));
+        }
+        start = start.max(field.right());
     }
+    if start < end {
+        regions.push(bar.with_min_x(start).with_max_x(end));
+    }
+    regions
+}
+
+pub(super) fn window_controls(ui: &mut egui::Ui, p: &Pal, bar: Rect, controls: &[Rect]) -> bool {
     let maxed = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
-    if drag.double_clicked() {
-        ui.ctx()
-            .send_viewport_cmd(egui::ViewportCommand::Maximized(!maxed));
+    for (i, region) in drag_regions(bar, controls).into_iter().enumerate() {
+        let drag = ui.interact(
+            region,
+            ui.id().with(("title-drag", i)),
+            Sense::click_and_drag(),
+        );
+        if drag.drag_started_by(egui::PointerButton::Primary) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        if drag.double_clicked() {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::Maximized(!maxed));
+        }
     }
     let mut x = bar.right();
     for (id, ic, close) in [
@@ -201,9 +208,7 @@ pub(super) fn window_button(
     id: &str,
 ) -> bool {
     let resp = ui.interact(rect, egui::Id::new(("wbtn", id)), Sense::click());
-    let t = ui
-        .ctx()
-        .animate_bool_with_time(resp.id, resp.hovered(), 0.08);
+    let t = widgets::action_motion(&resp);
     if t > 0.0 {
         let fill = if is_close {
             p.close_hover().gamma_multiply(t)
@@ -218,7 +223,7 @@ pub(super) fn window_button(
         // 用正文色而不是次级灰：浅色主题下 10px 的细线灰字几乎看不见
         p.text
     };
-    widgets::icon(ui.painter(), rect.center(), 11.0, ic, fg, 1.4, p.surface);
+    widgets::icon(ui.painter(), rect.center(), 16.0, ic, fg, 1.2, p.surface);
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -257,5 +262,17 @@ pub(super) fn edge_resize(ctx: &egui::Context) {
     ctx.set_cursor_icon(cursor);
     if ctx.input(|i| i.pointer.primary_pressed()) {
         ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(dir));
+    }
+}
+
+#[test]
+fn caption_commands_never_drag_or_maximize() {
+    for width in [760., 960., 1180., 1820.] {
+        let bar = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 48.));
+        let open = widgets::archive_action_bounds(bar, WINDOW_BUTTONS);
+        let regions = drag_regions(bar, &[open]);
+        assert!(open.right() + 16. <= bar.right() - WINDOW_BUTTONS);
+        assert!(regions.iter().all(|r| r.intersect(open).width() <= 0.));
+        assert!(regions.iter().any(|r| r.width() >= 400.));
     }
 }

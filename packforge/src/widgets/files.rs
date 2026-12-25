@@ -6,7 +6,7 @@ pub fn file_kind(name: &str, folder: bool) -> String {
         return "文件夹".into();
     }
     let ext = crate::preview::ext_of(name);
-    if ext.is_empty() {
+    if ext.is_empty() || ext.chars().all(|c| c.is_ascii_digit()) {
         "文件".into()
     } else {
         ext.to_uppercase()
@@ -27,9 +27,13 @@ pub fn file_icon(name: &str, folder: bool) -> Ic {
 }
 
 // ---- 文件表：与归档管理列表（previewwin::table）同一款式 ----------------------
-/// 行高与表头高，和归档管理列表保持一致。
-pub const FILE_ROW_H: f32 = 39.0;
-pub const FILE_HEAD_H: f32 = 32.0;
+/// The leading glyph identifies the item, while actions stay neutral and unframed.
+pub fn entry_glyph(painter: &egui::Painter, p: &Pal, at: Pos2, ic: Ic) {
+    object(painter, p, at, 19., ic);
+}
+
+pub const FILE_ROW_H: f32 = 36.0;
+pub const FILE_HEAD_H: f32 = 30.0;
 const FILE_KIND_W: f32 = 54.0;
 const FILE_SIZE_W: f32 = 76.0;
 /// 文件行默认列位：名称（含图标与动作区）。供表头与行共用，保证列线对齐。
@@ -45,12 +49,19 @@ pub fn file_head(ui: &mut Ui, p: &Pal, actions_w: f32) {
     paint_file_head(ui, p, rect, actions_w);
 }
 
+pub fn table_header(ui: &Ui, p: &Pal, r: Rect) {
+    ui.painter().rect_filled(
+        r.shrink2(egui::vec2(0., 1.)),
+        theme::RADIUS,
+        theme::mix(p.bg, p.text, if p.dark { 0.049 } else { 0.032 }),
+    );
+}
 pub fn paint_file_head(ui: &Ui, p: &Pal, rect: Rect, actions_w: f32) {
     let (kind_x, size_r) = file_cols(rect.right(), actions_w);
     let painter = ui.painter();
-    painter.rect_filled(rect, theme::RADIUS, theme::mix(p.surface, p.bg, 0.3));
+    table_header(ui, p, rect);
     let cy = rect.center().y;
-    let font = theme::ui(11.5);
+    let font = theme::ui(12.);
     painter.text(
         Pos2::new(rect.left() + 40., cy),
         Align2::LEFT_CENTER,
@@ -82,7 +93,7 @@ pub fn file_row_bg(ui: &Ui, p: &Pal, rect: Rect) -> f32 {
         ui.ctx(),
         ui.next_auto_id().with("frow"),
         ui.rect_contains_pointer(rect),
-        0.1,
+        Motion::Hover,
     );
     let painter = ui.painter();
     if t > 0.001 {
@@ -90,8 +101,8 @@ pub fn file_row_bg(ui: &Ui, p: &Pal, rect: Rect) -> f32 {
     }
     painter.rect_filled(
         Rect::from_min_size(
-            rect.left_bottom() + egui::vec2(16., -1.),
-            egui::vec2(rect.width() - 32., 1.),
+            rect.left_bottom() + egui::vec2(40., -1.),
+            egui::vec2((rect.width() - 40.).max(0.), 1.),
         ),
         theme::RADIUS,
         theme::mix(p.bg, p.divider, 0.32),
@@ -107,7 +118,89 @@ pub struct FileEntry<'a> {
 }
 
 /// 与表头使用同一列宽，调用方只指定行尾操作区。
-pub fn file_cells(ui: &Ui, p: &Pal, rect: Rect, actions: f32, entry: FileEntry<'_>) {
+/// Input and result objects use the same name and location axes. Dense
+/// tables keep the smaller one-line version in file_cells.
+pub use controls::SOURCE_H;
+pub fn source_label(ui: &Ui, p: &Pal, r: Rect, ic: Ic, name: &str, detail: &str) -> bool {
+    source_location(ui, p, r, ic, name, "", detail)
+}
+
+/// Measure the prefix independently so a long location can never eat the
+/// format, operation or size. Treat the path as opaque user data.
+pub fn source_location(
+    ui: &Ui,
+    p: &Pal,
+    r: Rect,
+    ic: Ic,
+    name: &str,
+    kind: &str,
+    path: &str,
+) -> bool {
+    let width = (r.width() - controls::LABEL_START - 8.).max(1.);
+    let font = theme::semibold(14.);
+    let title = compact_filename(ui, name, &font, width);
+    let hint = theme::ui(12.);
+    let prefix = if kind.is_empty() || path.is_empty() {
+        kind.to_string()
+    } else {
+        format!("{kind}   ·   ")
+    };
+    let room = width
+        - ui.painter()
+            .layout_no_wrap(prefix.clone(), hint.clone(), p.text3)
+            .size()
+            .x;
+    let (detail, cropped) = if room < 36. {
+        (
+            ellipsize(ui, kind, &hint, width),
+            !path.is_empty() || room < 0.,
+        )
+    } else {
+        let shown = if path.contains(['/', '\\']) {
+            compact_destination(ui, path, &hint, room)
+        } else {
+            ellipsize(ui, path, &hint, room)
+        };
+        (format!("{prefix}{shown}"), shown != path)
+    };
+    controls::object_row(ui, p, r, ic, &title, &detail, font);
+    title != name || cropped
+}
+
+pub fn input_item(ui: &Ui, p: &Pal, r: Rect, entry: FileEntry<'_>, path: &std::path::Path) -> bool {
+    let parent = path
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new(""))
+        .to_string_lossy()
+        .replace('/', "\\");
+    let mut region = r;
+    let summary = if r.width() >= 332. {
+        ui.painter().text(
+            r.right_center() - Vec2::new(8., 0.),
+            Align2::RIGHT_CENTER,
+            entry.size,
+            theme::mono(11.5),
+            p.text2,
+        );
+        region.max.x -= 86.;
+        entry.kind.to_string()
+    } else {
+        format!("{}   ·   {}", entry.kind, entry.size)
+    };
+    source_location(ui, p, region, entry.icon, entry.name, &summary, &parent)
+}
+
+pub fn file_cells(ui: &Ui, p: &Pal, rect: Rect, actions: f32, entry: FileEntry<'_>) -> bool {
+    annotated_file_cells(ui, p, rect, actions, entry, None)
+}
+pub fn annotated_file_cells(
+    ui: &Ui,
+    p: &Pal,
+    rect: Rect,
+    actions: f32,
+    entry: FileEntry<'_>,
+    note: Option<(&str, Color32)>,
+) -> bool {
     let (kind_x, size_r) = file_cols(rect.right(), actions);
     let FileEntry {
         icon: ic,
@@ -117,15 +210,7 @@ pub fn file_cells(ui: &Ui, p: &Pal, rect: Rect, actions: f32, entry: FileEntry<'
     } = entry;
     let painter = ui.painter();
     let cy = rect.center().y;
-    icon(
-        painter,
-        Pos2::new(rect.left() + 20., cy),
-        15.,
-        ic,
-        p.text3,
-        1.7,
-        p.bg,
-    );
+    entry_glyph(painter, p, Pos2::new(rect.left() + 20., cy), ic);
     let show_kind = rect.width() >= 418.;
     let name_end = if show_kind {
         kind_x
@@ -133,17 +218,31 @@ pub fn file_cells(ui: &Ui, p: &Pal, rect: Rect, actions: f32, entry: FileEntry<'
         size_r - FILE_SIZE_W
     };
     let name_w = (name_end - 12. - (rect.left() + 40.)).max(1.);
+    let title_y = if let Some((message, ink)) = note {
+        let font = theme::ui(12.);
+        let detail = ellipsize(ui, message, &font, name_w);
+        painter.text(
+            Pos2::new(rect.left() + 40., cy + 8.5),
+            Align2::LEFT_CENTER,
+            detail,
+            font,
+            ink,
+        );
+        cy - 8.
+    } else {
+        cy
+    };
     let nf = theme::ui(13.);
-    let shown = ellipsize(ui, name, &nf, name_w);
+    let shown = compact_filename(ui, name, &nf, name_w);
     painter.text(
-        Pos2::new(rect.left() + 40., cy),
+        Pos2::new(rect.left() + 40., title_y),
         Align2::LEFT_CENTER,
-        shown,
+        &shown,
         nf,
         p.text,
     );
     if show_kind && !kind.is_empty() {
-        let kf = theme::ui(11.5);
+        let kf = theme::ui(12.);
         let ks = ellipsize(ui, kind, &kf, FILE_KIND_W);
         painter.text(Pos2::new(kind_x, cy), Align2::LEFT_CENTER, ks, kf, p.text2);
     }
@@ -156,6 +255,7 @@ pub fn file_cells(ui: &Ui, p: &Pal, rect: Rect, actions: f32, entry: FileEntry<'
             p.text2,
         );
     }
+    shown != name
 }
 
 pub fn file_action(
@@ -169,12 +269,12 @@ pub fn file_action(
     let (r, res) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
     res.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     let hot = active || res.hovered() || res.has_focus();
-    let t = motion(ui.ctx(), res.id.with("hot"), hot, 0.12);
+    let t = motion(ui.ctx(), res.id.with("hot"), hot, Motion::Hover);
     let down = motion(
         ui.ctx(),
         res.id.with("press"),
         res.is_pointer_button_down_on(),
-        0.07,
+        Motion::Press,
     );
     let remove = matches!(ic, Some(Ic::Close));
     let idle = theme::mix(p.text3, p.text2, row);
@@ -192,4 +292,69 @@ pub fn file_action(
     }
     res.on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(label)
+}
+
+/// Shared by the task window and batch file tools.
+pub fn digest_row(ui: &mut Ui, p: &Pal, label: &str, value: &str) {
+    let layout = digest_layout(ui.available_width());
+    let rect = ui
+        .allocate_exact_size(Vec2::new(ui.available_width(), layout.0), Sense::hover())
+        .0;
+    let key = ui.id().with(("digest", label, value));
+    let ack = acknowledged(ui, key, false);
+    let start = rect.left_center();
+    let (title, body) = if layout.1 {
+        (start, start + egui::vec2(82., 0.))
+    } else {
+        (start - egui::vec2(0., 10.), start + egui::vec2(0., 10.))
+    };
+    let font = theme::mono(11.5);
+    let value_w = ui
+        .painter()
+        .layout_no_wrap(value.to_owned(), font.clone(), p.text)
+        .size()
+        .x;
+    let copy_x = if layout.1 {
+        (body.x + value_w + 26.).min(rect.right() - 15.)
+    } else {
+        rect.right() - 15.
+    };
+    let copy = Rect::from_center_size(Pos2::new(copy_x, rect.center().y), Vec2::splat(30.));
+    let mut action = pane(ui, key, copy);
+    if file_action(
+        &mut action,
+        p,
+        Some(if ack { Ic::Check } else { Ic::Copy }),
+        if ack { "已复制" } else { "复制校验值" },
+        0.,
+        false,
+    )
+    .clicked()
+    {
+        ui.ctx().copy_text(value.to_owned());
+        acknowledged(ui, key, true);
+    }
+    ui.painter().text(
+        title,
+        Align2::LEFT_CENTER,
+        label,
+        theme::semibold(12.),
+        p.text2,
+    );
+    let short = ellipsize(ui, value, &font, (copy.left() - body.x - 8.).max(1.));
+    let painted = ui
+        .painter()
+        .text(body, Align2::LEFT_CENTER, &short, font, p.text);
+    if short != value {
+        ui.interact(painted, key, Sense::hover())
+            .on_hover_text(value);
+    }
+}
+
+pub fn digest_layout(width: f32) -> (f32, bool) {
+    if width >= 594. {
+        (34., true)
+    } else {
+        (52., false)
+    }
 }

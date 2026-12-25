@@ -89,6 +89,9 @@ impl App {
         };
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx2 = ctx.clone();
+        if let crate::assoc::Op::FileIcons(style) = &op {
+            self.ui.pending_icons = Some(*style);
+        }
         let paint = self.ui.paint_icons;
         std::thread::spawn(move || {
             let r = crate::assoc::run_op(&op, paint).map_err(|e| format!("{e:#}"));
@@ -108,6 +111,11 @@ impl App {
         };
         match rx.try_recv() {
             Ok(Ok(msg)) => {
+                if let Some(style) = self.ui.pending_icons.take() {
+                    self.ui.prefs.file_icons = style;
+                    self.ui.saved.file_icons = style;
+                    self.pv.invalidate_system_icons();
+                }
                 self.expire_assoc_cache();
                 if self.ui.assoc_queue.is_empty() {
                     self.toast(msg, false);
@@ -115,6 +123,7 @@ impl App {
                 ctx.request_repaint();
             }
             Ok(Err(e)) => {
+                self.ui.pending_icons = None;
                 // 做砸了：勾选框按注册表里的真实状态重画
                 self.expire_assoc_cache();
                 self.toast(e, true);
@@ -127,6 +136,7 @@ impl App {
             }
             // 线程没了：当失败处理，别让按钮一直灰着
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.ui.pending_icons = None;
                 self.expire_assoc_cache();
                 self.toast("文件关联操作已中断", true);
             }

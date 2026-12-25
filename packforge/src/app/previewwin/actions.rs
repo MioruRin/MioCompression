@@ -48,11 +48,9 @@ pub(super) fn menu(app: &mut App, ctx: &egui::Context, p: &Pal) {
     if count == 0 || (folder && count != 1) {
         app.pv.menu = None;
         if count != 0 {
-            app.pv.toast = Some((
-                "请单独选择文件夹，或只选择文件".into(),
-                Instant::now(),
-                false,
-            ));
+            app.pv
+                .toast
+                .post("请单独选择文件夹，或只选择文件".into(), false);
         }
         return;
     }
@@ -105,11 +103,9 @@ pub(super) fn drag_out(app: &mut App, ctx: &egui::Context, names: Vec<String>) {
         })
         .collect();
     if files.is_empty() {
-        app.pv.toast = Some((
-            "请进入文件夹，选择要拖出的文件".into(),
-            Instant::now(),
-            true,
-        ));
+        app.pv
+            .toast
+            .post("请进入文件夹，选择要拖出的文件".into(), true);
         return;
     }
     let stamp = std::time::SystemTime::now()
@@ -121,7 +117,7 @@ pub(super) fn drag_out(app: &mut App, ctx: &egui::Context, names: Vec<String>) {
         std::process::id()
     ));
     if std::fs::create_dir_all(&dir).is_err() {
-        app.pv.toast = Some(("拖出失败：临时目录不可写".into(), Instant::now(), true));
+        app.pv.toast.post("拖出失败：临时目录不可写".into(), true);
         return;
     }
     let pw = (!app.pw.password.is_empty()).then(|| app.pw.password.clone());
@@ -137,7 +133,7 @@ pub(super) fn drag_out(app: &mut App, ctx: &egui::Context, names: Vec<String>) {
         &prog,
         &conflicts,
     ) {
-        app.pv.toast = Some((format!("拖出失败：{e:#}"), Instant::now(), true));
+        app.pv.toast.post(format!("拖出失败：{e:#}"), true);
         return;
     }
     let got: Vec<PathBuf> = files
@@ -151,11 +147,11 @@ pub(super) fn drag_out(app: &mut App, ctx: &egui::Context, names: Vec<String>) {
         })
         .collect();
     if got.is_empty() {
-        app.pv.toast = Some(("拖出失败：没有解出任何文件".into(), Instant::now(), true));
+        app.pv.toast.post("拖出失败：没有解出任何文件".into(), true);
         return;
     }
     if !crate::app::dragout::run(app.pv.hwnd.unwrap_or(0), &got) {
-        app.pv.toast = Some(("拖出失败：系统没有接受拖放".into(), Instant::now(), true));
+        app.pv.toast.post("拖出失败：系统没有接受拖放".into(), true);
     }
     ctx.request_repaint();
 }
@@ -167,7 +163,7 @@ fn stage_selected_delete(app: &mut App) {
     }
     let names = app.pv.ordered_sel();
     if names.is_empty() {
-        app.pv.toast = Some(("先选中要删除的文件".into(), Instant::now(), true));
+        app.pv.toast.post("先选中要删除的文件".into(), true);
         app.pv.menu = None;
         return;
     }
@@ -175,18 +171,16 @@ fn stage_selected_delete(app: &mut App) {
     for name in names {
         app.pv.stage(Change::Delete(name));
     }
-    app.pv.toast = Some((
-        format!("已暂存 {n} 个删除 · 点「应用改动」才写入"),
-        Instant::now(),
-        false,
-    ));
+    app.pv
+        .toast
+        .post(format!("已暂存 {n} 个删除 · 点「应用改动」才写入"), false);
     app.pv.menu = None;
 }
 
 /// 拖入 / 「添加」选中的文件进当前目录的暂存区。
 pub(in crate::app) fn stage_adds(app: &mut App, files: Vec<PathBuf>) {
     if !app.pv.editable || !matches!(app.pv.data, preview::Preview::List { .. }) {
-        app.pv.toast = Some(("当前归档无法添加文件".into(), Instant::now(), true));
+        app.pv.toast.post("当前归档无法添加文件".into(), true);
         return;
     }
     if files.is_empty() {
@@ -208,11 +202,10 @@ pub(in crate::app) fn stage_adds(app: &mut App, files: Vec<PathBuf>) {
         };
         app.pv.stage(Change::Add { src, dest });
     }
-    app.pv.toast = Some((
+    app.pv.toast.post(
         format!("已加入暂存 · {n} 个文件 · 点「应用改动」后写入归档"),
-        Instant::now(),
         false,
-    ));
+    );
 }
 
 /// 归档内某个条目的暂存状态标签。
@@ -292,7 +285,7 @@ pub(super) fn rename_dialog(app: &mut App, ctx: &egui::Context, p: &Pal) {
             let to = format!("{dir}{name}");
             if rn.from != to {
                 app.pv.stage(Change::Rename { from: rn.from, to });
-                app.pv.toast = Some(("已暂存改名".into(), Instant::now(), false));
+                app.pv.toast.post("已暂存改名".into(), false);
             }
             return;
         }
@@ -345,11 +338,9 @@ pub(super) fn apply_changes(app: &mut App, ctx: &egui::Context) {
     }
     // 分卷归档：重写只认单文件，动任何一卷都会把整组写坏，直接挡掉
     if crate::engine::archive::volume_set(&path).is_some() {
-        app.pv.toast = Some((
-            "分卷归档暂不支持应用改动，请先合并成一卷".into(),
-            Instant::now(),
-            true,
-        ));
+        app.pv
+            .toast
+            .post("分卷归档暂不支持应用改动，请先合并成一卷".into(), true);
         return;
     }
     // 前端先挡一道：不支持的格式不必起线程再失败
@@ -358,11 +349,9 @@ pub(super) fn apply_changes(app: &mut App, ctx: &egui::Context) {
         .map(|s| s.to_string_lossy().to_lowercase())
         .unwrap_or_default();
     if ext != "zip" && ext != "7z" {
-        app.pv.toast = Some((
-            "这种格式暂不支持应用改动（当前支持 ZIP / 7z）".into(),
-            Instant::now(),
-            true,
-        ));
+        app.pv
+            .toast
+            .post("这种格式暂不支持应用改动（当前支持 ZIP / 7z）".into(), true);
         return;
     }
     let pw = (!app.pw.password.is_empty()).then(|| app.pw.password.clone());
@@ -388,49 +377,7 @@ pub(super) fn apply_changes(app: &mut App, ctx: &egui::Context) {
 }
 
 pub(super) fn toast(app: &mut App, ctx: &egui::Context, p: &Pal) {
-    let Some((msg, t0, bad)) = app.pv.toast.clone() else {
-        return;
-    };
-    if t0.elapsed() > Duration::from_secs(3) {
-        app.pv.toast = None;
-        return;
-    }
-    ctx.request_repaint_after(Duration::from_millis(80));
-    let screen = ctx.screen_rect();
-    let font = theme::ui(11.5);
-    let w = ctx.fonts(|f| {
-        f.layout_no_wrap(msg.clone(), font.clone(), Color32::WHITE)
-            .size()
-            .x
-    }) + 28.0;
-    let r = Rect::from_center_size(
-        Pos2::new(screen.center().x, screen.bottom() - 52.0),
-        Vec2::new(w, 30.0),
-    );
-    let ui = crate::layout::overlay_ui(ctx, "pv-toast", r.expand(8.0));
-    let painter = ui.painter();
-    painter.rect_filled(
-        r,
-        CornerRadius::same(theme::RADIUS),
-        if bad {
-            theme::mix(p.card, p.warn, 0.18)
-        } else {
-            p.card
-        },
-    );
-    painter.rect_stroke(
-        r,
-        CornerRadius::same(theme::RADIUS),
-        Stroke::new(1.0, if bad { p.warn } else { p.border }),
-        StrokeKind::Inside,
-    );
-    painter.text(
-        r.center(),
-        Align2::CENTER_CENTER,
-        msg,
-        font,
-        if bad { p.warn } else { p.text },
-    );
+    app.pv.toast.show(ctx, p);
 }
 
 // ---------------------------------------------------------------------------
@@ -469,7 +416,7 @@ impl App {
             return;
         }
         if names.is_empty() {
-            self.pv.toast = Some(("先选中要解出的文件".into(), Instant::now(), true));
+            self.pv.toast.post("先选中要解出的文件".into(), true);
             return;
         }
         let opts = crate::engine::JobOptions {
@@ -511,11 +458,9 @@ impl App {
         let dest = std::env::temp_dir().join("MioCompression").join("preview");
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx2 = ctx.clone();
-        self.pv.toast = Some((
-            format!("正在解出 {}…", preview::base_of(&name)),
-            Instant::now(),
-            false,
-        ));
+        self.pv
+            .toast
+            .post(format!("正在解出 {}…", preview::base_of(&name)), false);
         self.pv.open_rx = Some(rx);
         std::thread::spawn(move || {
             let prog = crate::engine::Progress::new();

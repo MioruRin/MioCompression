@@ -4,7 +4,7 @@ use super::*;
 
 impl App {
     /// 探测输出目录是否可写。失败返回 true 表示需要管理员权限。
-    pub(super) fn out_needs_admin(record: &view::desk::Record) -> bool {
+    pub(super) fn out_needs_admin(record: &queue::PendingJob) -> bool {
         if record.route.per_source() {
             return record
                 .opts
@@ -37,7 +37,7 @@ impl App {
     /// 不继承环境变量，密码又不能进命令行），子进程按状态文件回传进度。
     /// 详见 `engine::elevate::JobSpec`。
     /// `ShellExecuteEx` 放在工作线程：它要等用户在 UAC 对话框上点确认，同步跑会卡住界面。
-    pub(super) fn request_elevation(&mut self, ctx: &egui::Context, record: view::desk::Record) {
+    pub(super) fn request_elevation(&mut self, ctx: &egui::Context, record: queue::PendingJob) {
         if self.task.elev_rx.is_some() || self.task.elev.is_some() {
             return;
         }
@@ -156,7 +156,7 @@ impl App {
     pub(super) fn begin_elevated(&mut self, proc_: isize, report: engine::elevate::Report) {
         let extract = self.task.elev_extract;
         self.task.run_is_extract = extract;
-        self.desk.details = self.quick;
+        self.desk.details = true;
         self.task.run_is_verify = false;
         self.task.last = None;
         self.taskwin.setup = false;
@@ -243,7 +243,6 @@ impl App {
                 if let Some(e) = self.task.elev.as_mut() {
                     e.ask_id = id;
                 }
-                self.ui.dlg_t0 = Instant::now();
                 self.ask_attention();
             }
         }

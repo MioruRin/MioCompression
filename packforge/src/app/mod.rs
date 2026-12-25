@@ -50,7 +50,7 @@ pub(crate) enum Page {
     Compress,
     Extract,
     Vault,
-    History,
+    Queue,
     Tools,
     Settings,
     Engine,
@@ -75,7 +75,7 @@ pub(crate) struct PwEdit {
 /// 解压时被加密拦下：在弹窗里补输密码。
 /// 密码本身不写回 `App::password` 以外的任何地方，直到用户确认。
 pub(crate) struct PwAsk {
-    retry: Option<view::desk::Record>,
+    retry: Option<queue::PendingJob>,
     pw: String,
     /// 存入密码库时一并保存的备注
     note: String,
@@ -197,7 +197,7 @@ pub(crate) struct Task {
     /// 等待 UAC 回答期间，事先约好的状态文件路径
     pub pending_report: Option<PathBuf>,
     /// 任务因权限失败：等这次任务收尾后发起提权
-    pub elev_pending: Option<view::desk::Record>,
+    pub elev_pending: Option<queue::PendingJob>,
     /// 这次提权跑的是解压吗。窗口切成进度页以后就没有「当前页」可看了，
     /// 标题 / 日志只能靠这个字段，否则压缩提权会显示成「解压任务」
     pub elev_extract: bool,
@@ -251,11 +251,12 @@ pub(crate) struct Ui {
 
     /// 系统深浅 / 强调色缓存（1s 节流，只在需要时读注册表）
     pub sys_dark: Option<bool>,
+    pub sys_accent: Option<egui::Color32>,
     pub sys_t: Instant,
 
     /// 这条轻提示该画在任务窗口而不是主窗口
     pub toast_task: bool,
-    pub toast: Option<(String, Instant, bool)>,
+    pub toast: crate::widgets::Toast,
     /// 文件关联状态缓存，避免每帧都去读注册表
     pub assoc_cache: Option<AssociationSnapshot>,
     /// 刚点过「设为默认」的格式：等下一次注册表快照回来核对，
@@ -263,11 +264,11 @@ pub(crate) struct Ui {
     pub assoc_expect: Vec<(String, Instant)>,
     /// 注册时是否顺带接管各格式的图标（品牌化）
     pub paint_icons: bool,
+    pub pending_icons: Option<crate::icons::Family>,
 
-    /// 主题切换过渡：记录起止色板与起始时间，`fade_secs` 内插值，避免瞬间跳变。
+    /// 各作用域从当前可见色板同步切换。
     /// None 表示当前没有过渡，直接用 `pal()`。换主题色与切深浅共用这一条管线。
-    pub theme_fade: Option<(Pal, Pal, Instant)>,
-    pub fade_secs: f32,
+    pub theme_fade: Option<widgets::ThemeTransition>,
     /// 上次下发给窗口的深色标记，主题变化时重新下发
     pub chrome_applied: Option<(bool, egui::Color32, egui::Color32, egui::Color32)>,
 
@@ -302,12 +303,9 @@ pub(crate) struct Ui {
     pub q_pv: Option<(std::path::PathBuf, egui::Pos2)>,
     /// 主窗口上次的位置与大小，下次启动还在原处（任务窗口 / 预览窗口同一套）
     pub main_geom: Option<[f32; 4]>,
-    /// 二级弹窗入场动画起点（密码编辑 / 密码选择共用）
-    pub dlg_t0: Instant,
+    /// 密码显示仅限本次询问，新一轮必须重新授权显示。
+    pub pw_session: u64,
     /// 页面切换淡入起点
-    pub page_t0: Instant,
-    /// 上一帧测得的页面内容高度。超出可视高度时，外壳的滚动靠它决定能滚多远。
-    pub page_h: f32,
     /// 上一帧的页面号：变了就重启动画
     pub shown_page: Page,
     /// 左侧导航是否收起成窄图标栏
@@ -519,8 +517,9 @@ impl App {
                 applied_pal: None,
                 page,
                 sys_dark,
+                sys_accent: crate::syscolor::accent(),
                 sys_t: Instant::now(),
-                toast: None,
+                toast: Default::default(),
                 toast_task: false,
                 demo_busy: false,
                 demo_drop: false,
@@ -528,8 +527,8 @@ impl App {
                 assoc_cache: None,
                 assoc_expect: Vec::new(),
                 paint_icons: true,
+                pending_icons: None,
                 theme_fade: None,
-                fade_secs: 0.35,
                 chrome_applied: None,
                 saved: prefs.clone(),
                 // 主窗口几何要在 `prefs` 被移动进 ui 之前先取出来
@@ -548,9 +547,7 @@ impl App {
                 update_rx: None,
                 q_pv: None,
                 // 首帧直接是最终状态，避免启动就淡入（截图与冷启动都更稳）
-                dlg_t0: Instant::now() - std::time::Duration::from_secs(9),
-                page_t0: Instant::now() - std::time::Duration::from_secs(9),
-                page_h: 0.0,
+                pw_session: 0,
                 shown_page: page,
                 nav_collapsed,
             },
@@ -578,7 +575,6 @@ impl App {
                 .map(|d| d.display().to_string())
                 .unwrap_or_default();
         }
-        app.restore_history();
         hooks::apply(&mut app, &cc.egui_ctx);
         // 偏好 / 截图环境可能给出「格式 + 算法」不匹配的组合（例如单文件流 + Store），
         // 启动时收一次，后面各入口就不用各写一遍。
@@ -594,6 +590,9 @@ impl App {
         // 视觉回归：`MIO_PREVIEW=<归档路径>` 启动即打开操作窗口
         #[cfg(feature = "shot")]
         if let Some(p) = hooks::env("MIO_PREVIEW") {
+            if let Some(path) = hooks::env("MIO_PV_FIRST") {
+                previewwin::open(&mut app, path.into());
+            }
             if let Some(name) = hooks::env("MIO_ENTRY") {
                 previewwin::open_entry(&mut app, p.into(), name)
             } else {
@@ -621,7 +620,7 @@ impl App {
             Page::Compress => 0,
             Page::Extract => 1,
             Page::Vault => 2,
-            Page::History => 7,
+            Page::Queue => 7,
             Page::Tools => 9,
             Page::Settings => 8,
             Page::Engine => 3,
@@ -745,7 +744,7 @@ impl App {
     }
 
     pub(super) fn toast(&mut self, msg: impl Into<String>, err: bool) {
-        self.ui.toast = Some((msg.into(), Instant::now(), err));
+        self.ui.toast.post(msg.into(), err);
         self.ui.toast_task = false;
     }
 
@@ -761,6 +760,8 @@ impl App {
             },
             colors: self.ui.prefs.colors.clone(),
             follow_dark: self.ui.prefs.follow_dark,
+            animations: self.ui.prefs.animations,
+            file_icons: self.ui.prefs.file_icons,
             nav_collapsed: self.ui.nav_collapsed,
             options_width: self.ui.prefs.options_width,
             route: self.desk.route(true),
@@ -909,7 +910,6 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         if !self.ui.confirm_close {
             self.ui.confirm_close = true;
-            self.ui.dlg_t0 = Instant::now();
         }
     }
 }
@@ -1061,6 +1061,15 @@ pub(crate) fn startup_args() -> (Option<Page>, Vec<PathBuf>) {
 }
 
 impl eframe::App for App {
+    #[cfg(feature = "shot")]
+    fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
+        if let Some(pos) = std::env::var("MIO_POINTER").ok().and_then(|v| {
+            let (x, y) = v.split_once(',')?;
+            Some(egui::pos2(x.parse().ok()?, y.parse().ok()?))
+        }) {
+            input.events.push(egui::Event::PointerMoved(pos));
+        }
+    }
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         // 中性底色。毛玻璃由 DwmEnableBlurBehindWindow 在窗口底下提供，
         // 各面板的半透明填充决定模糊透出多少；底色本身保持稳定灰阶，
@@ -1070,7 +1079,10 @@ impl eframe::App for App {
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         #[cfg(feature = "shot")]
-        hooks::capture_popup(ctx);
+        if hooks::capture_popup(ctx) && hooks::env_os("MIO_PENDING_DEMO") {
+            // Only the screenshot harness populates the synthetic queue.
+            self.task.quit_confirmed = true;
+        }
         if self.task.quit_confirmed {
             self.tools.poll();
             if self.tools.busy() {
@@ -1106,28 +1118,23 @@ impl eframe::App for App {
                 }
             }
         }
+        widgets::controls::motion::configure(ctx, self.ui.prefs.animations);
         self.sync_chrome();
         // 跟随系统：系统的深浅 / 强调色变了就跟着换（注册表 1s 节流）
         self.sync_sys_theme(ctx);
         // 主题过渡：过渡中每帧用插值色板刷样式并请求重绘，直到完成。
-        let fading = self
+        if self
             .ui
             .theme_fade
-            .as_ref()
-            .map(|(_, _, start)| start.elapsed().as_secs_f32() < self.ui.fade_secs + 0.01)
-            .unwrap_or(false);
-        let p = self.pal();
-        let key = p;
-        if fading || self.ui.applied_pal != Some(key) {
-            theme::apply_style(ctx, &p);
-            self.ui.applied_pal = Some(key);
-        }
-        if fading {
-            ctx.request_repaint();
-        } else if self.ui.theme_fade.is_some() {
-            // 过渡刚结束：用最终色板再刷一次，清掉插值状态
-            theme::apply_style(ctx, &p);
+            .as_mut()
+            .is_some_and(|fade| !fade.tick(ctx))
+        {
             self.ui.theme_fade = None;
+        }
+        let p = self.pal();
+        if self.ui.applied_pal != Some(p) {
+            theme::apply_style(ctx, &p);
+            self.ui.applied_pal = Some(p);
         }
 
         self.poll(ctx);

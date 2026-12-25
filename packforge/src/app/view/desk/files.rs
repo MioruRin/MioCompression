@@ -2,7 +2,7 @@
 use super::*;
 
 fn toolbar(app: &mut App, ui: &mut Ui, p: &Pal, ext: bool, n: usize) {
-    let compact = ui.available_width() < 414.;
+    let compact = ui.available_width() < 440.;
     ui.horizontal(|ui| {
         heading(
             ui,
@@ -11,23 +11,24 @@ fn toolbar(app: &mut App, ui: &mut Ui, p: &Pal, ext: bool, n: usize) {
             } else if ext {
                 "解压文件"
             } else {
-                "压缩文件"
+                "新建归档"
             },
         );
+        if n == 0 {
+            return;
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 2.;
-            if n > 0 {
-                if widgets::toolbar_action(ui, p, Ic::Trash, "清空", compact)
-                    .on_hover_text("清空本页清单，保留源文件")
-                    .clicked()
-                {
-                    app.dispatch(ui.ctx(), Command::Clear);
-                }
-                let (divider, _) = ui.allocate_exact_size(vec2(1., 14.), Sense::hover());
-                ui.painter().rect_filled(divider, 0, p.border);
+            if widgets::toolbar_action(ui, p, Ic::Trash, "清空", compact)
+                .on_hover_text("清空本页清单，保留源文件")
+                .clicked()
+            {
+                app.dispatch(ui.ctx(), Command::Clear);
             }
+            let (divider, _) = ui.allocate_exact_size(vec2(1., 14.), Sense::hover());
+            ui.painter().rect_filled(divider, 0, p.border);
             if !ext
-                && widgets::toolbar_action(ui, p, Ic::FolderPlus, "添加文件夹", compact && n > 0)
+                && widgets::toolbar_action(ui, p, Ic::FolderPlus, "添加文件夹", compact)
                     .on_hover_text(format!("添加文件夹（{}）", Command::AddFolder.keys()))
                     .clicked()
             {
@@ -57,6 +58,16 @@ fn selection_bar(app: &mut App, ui: &mut Ui, p: &Pal, n: usize) {
         ui.set_min_height(26.);
         if n == 0 {
             caption(ui, p, format!("已移除 {undo} 项"));
+        } else if n == 1 && chosen == 0 {
+            caption(
+                ui,
+                p,
+                if app.ui.page == Page::Extract {
+                    "源归档"
+                } else {
+                    "待压缩文件"
+                },
+            );
         } else if chosen > 0 && !wide {
             caption(ui, p, format!("已选 {chosen} / {n}"));
         } else {
@@ -108,36 +119,68 @@ fn selection_bar(app: &mut App, ui: &mut Ui, p: &Pal, n: usize) {
 pub(super) fn files(app: &mut App, ui: &mut Ui, p: &Pal, ext: bool) {
     let n = app.list().len();
     toolbar(app, ui, p, ext, n);
+    let n = app.list().len();
+    let mut scene = widgets::stage(
+        ui,
+        "inputs",
+        n == 0,
+        if n == 0 {
+            widgets::Route::Back
+        } else {
+            widgets::Route::Forward
+        },
+    );
+    let ui = &mut scene;
+    widgets::work_area(
+        ui.ctx(),
+        ui.available_rect_before_wrap().intersect(ui.clip_rect()),
+    );
+    ui.add_space(if n == 0 {
+        widgets::HEADER - theme::CONTROL_H - theme::GAP_2
+    } else {
+        2.
+    });
     if n > 0 || app.edit().undo_count() > 0 {
         selection_bar(app, ui, p, app.list().len());
     }
     let n = app.list().len();
     if n == 0 {
-        ui.add_space(8.);
-        if widgets::drop_zone(ui, p, ext, true) {
-            app.dispatch(ui.ctx(), Command::AddFiles);
+        if let Some(which) = widgets::empty_input(
+            ui,
+            p,
+            ext,
+            [Command::AddFiles.keys(), Command::AddFolder.keys()],
+        ) {
+            app.dispatch(
+                ui.ctx(),
+                match which {
+                    widgets::AddSource::Files => Command::AddFiles,
+                    widgets::AddSource::Folder => Command::AddFolder,
+                },
+            );
         }
         return;
     }
     ui.spacing_mut().item_spacing.y = 0.;
-    if !(ext && n == 1) {
-        widgets::file_head(ui, p, ROW_ACTIONS_W);
-    }
-    if ext && n == 1 {
-        row(app, ui, p, 0);
-        ui.spacing_mut().item_spacing.y = theme::GAP_2;
-        if app.ui.page == Page::Extract && app.list().len() == 1 {
+    widgets::hairline(ui, p);
+    if n == 1 && ext {
+        row(app, ui, p, 0, widgets::Placement::STILL);
+        if app.list().len() == 1 {
+            ui.spacing_mut().item_spacing.y = theme::GAP_2;
             super::archive::archive(app, ui, p);
         }
     } else {
         rows(app, ui, p);
-        ui.add_space(14.);
-        if widgets::drop_zone(ui, p, ext, false) {
-            app.dispatch(ui.ctx(), Command::AddFiles);
-        }
     }
 }
 
+pub(super) fn action_width(width: f32) -> f32 {
+    if width < 480. {
+        42.
+    } else {
+        ROW_ACTIONS_W
+    }
+}
 pub(super) const ROW_ACTIONS_W: f32 = 78.;
 pub(super) fn rows(app: &mut App, ui: &mut Ui, p: &Pal) {
     let n = app.list().len();
@@ -147,16 +190,31 @@ pub(super) fn rows(app: &mut App, ui: &mut Ui, p: &Pal) {
         ScrollArea::vertical()
             .id_salt("files")
             .auto_shrink([false, true])
-            .show_rows(ui, widgets::FILE_ROW_H, n, |ui, range| {
-                for i in range {
-                    if i < app.list().len() {
-                        row(app, ui, p, i);
+            .show_rows(
+                ui,
+                if app.quick {
+                    widgets::FILE_ROW_H
+                } else {
+                    widgets::SOURCE_H
+                },
+                n,
+                |ui, range| {
+                    let movement = widgets::flow(
+                        ui,
+                        "input-rows",
+                        n,
+                        range.clone().map(|i| (i, &app.list()[i])),
+                    );
+                    for (i, placement) in range.zip(movement) {
+                        if i < app.list().len() {
+                            row(app, ui, p, i, placement);
+                        }
                     }
-                }
-            });
+                },
+            );
     });
 }
-fn row(app: &mut App, ui: &mut Ui, p: &Pal, i: usize) {
+fn row(app: &mut App, ui: &mut Ui, p: &Pal, i: usize, placement: widgets::Placement) {
     let path = app.list()[i].clone();
     let (name, kind) = app.input_label(&path);
     let kind = if kind.is_empty() {
@@ -169,54 +227,61 @@ fn row(app: &mut App, ui: &mut Ui, p: &Pal, i: usize) {
         && (app.ui.page == Page::Extract
             || matches!(preview::kind_of(&name, false), preview::Kind::Archive));
 
-    ui.push_id(i, |ui| {
+    ui.push_id(egui::Id::new(&path), |ui| {
         let w = ui.available_width();
-        let (rect, _) = ui.allocate_exact_size(vec2(w, widgets::FILE_ROW_H), Sense::hover());
+        let height = if app.quick {
+            widgets::FILE_ROW_H
+        } else {
+            widgets::SOURCE_H
+        };
+        let (rect, _) = ui.allocate_exact_size(vec2(w, height), Sense::hover());
+        let actions = action_width(w);
+        let narrow = actions < ROW_ACTIONS_W;
+        let rect = placement.apply(ui, rect);
         let selected = !app.quick && app.edit().selected.contains(&i);
         if selected {
-            ui.painter()
-                .rect_filled(rect, theme::RADIUS, theme::mix(p.bg, p.mark, 0.13));
+            ui.painter().rect_filled(
+                rect,
+                theme::RADIUS,
+                theme::mix(p.bg, p.mark, if p.dark { 0.10 } else { 0.065 }),
+            );
             ui.painter().rect_filled(
                 Rect::from_min_size(rect.min + vec2(0., 7.), vec2(3., rect.height() - 14.)),
                 1,
                 p.mark,
             );
         }
-        let hot = widgets::file_row_bg(ui, p, rect);
+        let hot = if app.quick {
+            1.
+        } else {
+            widgets::file_row_bg(ui, p, rect)
+        };
         let ic = if arc {
             Ic::Zip
         } else {
             widgets::file_icon(&name, folder)
         };
-        let size = app.size_of(&path).map(bytes).unwrap_or_else(|| "…".into());
-        widgets::file_cells(
-            ui,
-            p,
-            rect,
-            ROW_ACTIONS_W,
-            widgets::FileEntry {
-                icon: ic,
-                name: &name,
-                kind: &kind,
-                size: &size,
-            },
-        );
-
-        let hit = rect.with_max_x(rect.right() - ROW_ACTIONS_W);
-        let action = if arc {
-            "浏览归档"
-        } else {
-            "在资源管理器中显示"
+        let size = app.size_of(&path).map(bytes).unwrap_or_else(|| "—".into());
+        let entry = widgets::FileEntry {
+            icon: ic,
+            name: &name,
+            kind: &kind,
+            size: &size,
         };
-        let tip = if app.quick {
-            format!("{}\n单击{action}", path.display())
+        let cropped = if app.quick {
+            widgets::file_cells(ui, p, rect, actions, entry)
         } else {
-            format!("{}\n双击{action}，按 Ctrl 或 Shift 多选", path.display())
+            widgets::input_item(ui, p, rect.with_max_x(rect.right() - actions), entry, &path)
         };
+        let hit = rect.with_max_x(rect.right() - actions);
         let r = ui
             .interact(hit, ui.id().with("name"), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(tip);
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let r = if cropped || !app.quick {
+            r.on_hover_text(path.display().to_string())
+        } else {
+            r
+        };
         widgets::focus_ring(ui, p, &r);
         let m = ui.input(|i| i.modifiers);
         if !app.quick && r.clicked() {
@@ -232,7 +297,7 @@ fn row(app: &mut App, ui: &mut Ui, p: &Pal, i: usize) {
 
         // 行尾动作区：固定在右侧，表头与各行的列线因此保持对齐
         let ar = Rect::from_min_max(
-            Pos2::new(rect.right() - ROW_ACTIONS_W + 4., rect.top()),
+            Pos2::new(rect.right() - actions + 4., rect.top()),
             Pos2::new(rect.right() - 4., rect.bottom()),
         );
         let mut child = ui.new_child(
@@ -241,60 +306,69 @@ fn row(app: &mut App, ui: &mut Ui, p: &Pal, i: usize) {
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
         child.spacing_mut().item_spacing.x = 4.;
-        if widgets::file_action(&mut child, p, Some(Ic::Close), "移出列表", hot, false).clicked()
+        if !narrow
+            && widgets::file_action(&mut child, p, Some(Ic::Close), "移出列表", hot, false)
+                .clicked()
         {
             app.dispatch(ui.ctx(), Command::RemoveOne(i));
             return;
         }
-        if arc {
-            let id = child.make_persistent_id(("actions", &path));
-            let open = child.memory(|m| m.is_popup_open(id));
-            let button = widgets::file_action(&mut child, p, None, "更多操作", hot, open);
-            if button.clicked() || r.secondary_clicked() {
-                child.memory_mut(|m| m.toggle_popup(id));
+        if arc || narrow {
+            let button = widgets::file_action(&mut child, p, None, "更多操作", hot, false);
+            #[derive(Clone, Copy)]
+            enum CommandItem {
+                Locate,
+                Remove,
+                Browse,
+                Verify,
+                Extract,
+                Repack,
             }
-            let side = if child.ctx().screen_rect().bottom() - button.rect.bottom() < 170. {
-                egui::AboveOrBelow::Above
+            use CommandItem::*;
+            let items = [
+                (
+                    if folder {
+                        "打开文件夹"
+                    } else {
+                        "在文件夹中显示"
+                    },
+                    Ic::Folder,
+                    Locate,
+                ),
+                ("浏览归档", Ic::Zip, Browse),
+                ("校验归档", Ic::Check, Verify),
+                ("解压到此处", Ic::Extract, Extract),
+                ("再次压缩", Ic::Archive, Repack),
+                ("移出列表", Ic::Close, Remove),
+            ];
+            let mut visible = items;
+            let mut count = if !arc {
+                1
+            } else if app.busy() {
+                2
             } else {
-                egui::AboveOrBelow::Below
+                5
             };
-            let mut anchor = button.clone();
-            anchor.rect = anchor.rect.expand2(vec2(0., 4.));
-            egui::popup::popup_above_or_below_widget(
-                &child,
-                id,
-                &anchor,
-                side,
-                egui::PopupCloseBehavior::CloseOnClick,
-                |ui| {
-                    ui.set_width(180.);
-                    ui.spacing_mut().item_spacing.y = 0.;
-                    if widgets::menu_item(ui, p, "在文件夹中显示", Some(Ic::Folder), false)
-                        .clicked()
-                    {
-                        locate(&path);
-                    }
-                    if widgets::menu_item(ui, p, "浏览归档", Some(Ic::Zip), false).clicked() {
-                        previewwin::open(app, path.clone());
-                    }
-                    widgets::menu_separator(ui, p);
-                    ui.add_enabled_ui(!app.busy(), |ui| {
-                        if widgets::menu_item(ui, p, "校验归档", Some(Ic::Check), false).clicked()
-                        {
-                            app.start_verify(path.clone());
-                        }
-                        if widgets::menu_item(ui, p, "解压到此处", Some(Ic::Extract), false)
-                            .clicked()
-                        {
-                            app.extract_archive_here(path.clone());
-                        }
-                        if widgets::menu_item(ui, p, "再次压缩", Some(Ic::Archive), false).clicked()
-                        {
-                            app.compress_now(ui.ctx(), vec![path.clone()]);
-                        }
-                    });
-                },
-            );
+            if narrow {
+                visible[count] = items[5];
+                count += 1;
+            }
+            if let Some(choice) = widgets::row_menu(
+                &mut child,
+                p,
+                &button,
+                &visible[..count],
+                r.secondary_clicked(),
+            ) {
+                match choice {
+                    Locate => locate(&path),
+                    Remove => app.dispatch(ui.ctx(), Command::RemoveOne(i)),
+                    Browse => previewwin::open(app, path.clone()),
+                    Verify => app.start_verify(path.clone()),
+                    Extract => app.extract_archive_here(path.clone()),
+                    Repack => app.compress_now(ui.ctx(), vec![path.clone()]),
+                }
+            }
         } else if widgets::file_action(
             &mut child,
             p,

@@ -10,13 +10,17 @@ use crate::theme::{self, Pal};
 
 #[path = "../shared/controls.rs"]
 pub mod controls;
-pub use controls::{address, chevron, underline, Address};
+pub use controls::{address, chevron, object, underline, Address};
 
+mod flow;
+pub use flow::{flow, Placement};
 mod motion;
 pub use motion::*;
 
-mod icons;
-pub use icons::*;
+pub use controls::icons::*;
+
+mod toast;
+pub use toast::Toast;
 
 mod dialogs;
 pub use dialogs::*;
@@ -45,6 +49,10 @@ pub use menus::*;
 mod hierarchy;
 pub use hierarchy::*;
 
+mod surface;
+pub use surface::*;
+mod rows;
+pub use rows::*;
 mod layout;
 pub use layout::*;
 

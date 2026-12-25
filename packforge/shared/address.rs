@@ -18,11 +18,14 @@ pub fn address(
     dim: bool,
     font: FontId,
 ) -> Address {
-    let (rect, slot) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.), Sense::hover());
+    let (rect, slot) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), super::CONTROL_H),
+        Sense::hover(),
+    );
     let id = slot.id.with("path");
     let original = id.with("original");
     let action = rect.with_min_x(rect.right() - 58.);
-    let inner = field_content(rect, 10., action.left() - 4.);
+    let inner = field_content(rect, super::TEXT_INSET, action.left() - 4.);
     let focused = ui.memory(|m| m.has_focus(id));
     let was_editing = ui.data(|d| d.get_temp::<String>(original)).is_some();
     let cancel = was_editing && ui.input(|i| i.key_pressed(egui::Key::Escape));
@@ -86,9 +89,12 @@ pub fn address(
     let hit = ui
         .interact(action, id.with("browse"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    let hot = ui
-        .ctx()
-        .animate_bool_with_time(hit.id, hit.hovered() || hit.has_focus(), 0.12);
+    let hot = super::motion::state(
+        ui.ctx(),
+        hit.id,
+        hit.hovered() || hit.has_focus(),
+        super::motion::Motion::Hover,
+    );
     ui.painter()
         .rect_filled(action.shrink(3.), RADIUS, p.hover.gamma_multiply(hot));
     let label = ui.painter().text(
@@ -99,11 +105,14 @@ pub fn address(
         p.accent,
     );
     underline(ui.painter(), label, p.accent, hot);
-    let t = ui
-        .ctx()
-        .animate_bool_with_time(id.with("outline"), editing, 0.13);
+    let t = super::motion::state(
+        ui.ctx(),
+        id.with("outline"),
+        editing,
+        super::motion::Motion::Focus,
+    );
     let idle = if text.trim().is_empty() || std::path::Path::new(text.trim()).is_absolute() {
-        mix(p.card, p.field, 0.72)
+        super::idle_outline(p)
     } else {
         p.warn
     };

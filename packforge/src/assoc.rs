@@ -129,8 +129,70 @@ pub fn icon_dir() -> PathBuf {
     base.join("MioCompression").join("icons")
 }
 
-pub fn icon_path(ext: &str) -> PathBuf {
-    icon_dir().join(format!("{ext}.ico"))
+use crate::icons::Family;
+
+fn icon_path(dir: &std::path::Path, family: Family, ext: &str) -> PathBuf {
+    dir.join(family.key()).join(format!("{ext}.ico"))
+}
+
+fn managed_icon(dir: &std::path::Path, ext: &str, old: &str) -> bool {
+    let ours = |p: PathBuf| old.eq_ignore_ascii_case(&p.to_string_lossy());
+    ours(dir.join(format!("{ext}.ico")))
+        || Family::ALL.iter().any(|&f| ours(icon_path(dir, f, ext)))
+}
+
+// 仅替换已经指向本程序的图标。既不新建关联，也不重写启动命令或默认应用。
+fn change_icons(family: Family) -> Result<String> {
+    let dir = icon_dir();
+    let current = crate::prefs::Prefs::load();
+    let mut next = current.clone();
+    next.file_icons = family;
+    let ts = targets(&registered_exts());
+    let mut pending = Vec::new();
+    if !ts.is_empty() {
+        crate::icons::write_icons(&dir, family)?;
+        let classes = hkcu()?.open_subkey("Software\\Classes")?;
+        for t in &ts {
+            let new = icon_path(&dir, family, t.icon).display().to_string();
+            for key in [progid(&t.ext), format!(".{}", t.ext)] {
+                let sub = format!("{key}\\DefaultIcon");
+                let old = match classes
+                    .open_subkey(&sub)
+                    .and_then(|k| k.get_value::<String, _>(""))
+                {
+                    Ok(v) => v,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(e) => return Err(e.into()),
+                };
+                if old != new && managed_icon(&dir, t.icon, &old) {
+                    let target = classes.open_subkey_with_flags(&sub, KEY_READ | KEY_SET_VALUE)?;
+                    pending.push((target, old, new.clone()));
+                }
+            }
+        }
+    }
+    let mut written = 0;
+    let mut apply = || -> Result<()> {
+        for (key, _, new) in &pending {
+            key.set_value("", new)?;
+            written += 1;
+        }
+        next.save_changes(&current)?;
+        Ok(())
+    };
+    if let Err(error) = apply() {
+        for (key, old, _) in pending.iter().take(written).rev() {
+            let _ = key.set_value("", old);
+        }
+        notify_shell();
+        return Err(error.context("切换归档图标失败"));
+    }
+    if ts.is_empty() {
+        Ok(format!("已选用{}，关联文件后生效", family.label()))
+    } else {
+        notify_shell();
+        Ok(format!("已切换为{}", family.label()))
+    }
 }
 
 fn app_icon() -> PathBuf {
@@ -140,6 +202,7 @@ fn app_icon() -> PathBuf {
 /// 集成面板上的一个动作，在工作线程里执行（见 [`run_op`]）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Op {
+    FileIcons(Family),
     /// 按勾选写入关联（连同分卷扩展名）
     Register(Vec<bool>),
     Unregister,
@@ -311,7 +374,13 @@ fn adopt_auto_file(classes: &RegKey, ext: &str) {
     let _ = classes.delete_subkey_all(&cur);
 }
 
-fn write_target(classes: &RegKey, exe_s: &str, t: &Target, paint: bool) -> Result<()> {
+fn write_target(
+    classes: &RegKey,
+    exe_s: &str,
+    t: &Target,
+    paint: bool,
+    family: Family,
+) -> Result<()> {
     let pid = progid(&t.ext);
     let (root, _) = classes
         .create_subkey(&pid)
@@ -324,7 +393,10 @@ fn write_target(classes: &RegKey, exe_s: &str, t: &Target, paint: bool) -> Resul
     let (open, _) = root.create_subkey("shell\\open")?;
     open.set_value("", &"用 MioCompression 打开")?;
     let (icon, _) = root.create_subkey("DefaultIcon")?;
-    icon.set_value("", &icon_path(t.icon).display().to_string())?;
+    icon.set_value(
+        "",
+        &icon_path(&icon_dir(), family, t.icon).display().to_string(),
+    )?;
     // 分卷卷号的默认程序常常是别的解压软件留下的（Bandizip.001 之类），ProgID 上的图标
     // 轮不到我们：分卷扩展名的图标无条件写到 `.ext\DefaultIcon`，否则桌面上一排白纸。
     let paint = paint || t.volume;
@@ -342,7 +414,10 @@ fn write_target(classes: &RegKey, exe_s: &str, t: &Target, paint: bool) -> Resul
     // 图标装饰层
     if paint {
         let (di, _) = classes.create_subkey(format!(".{}\\DefaultIcon", t.ext))?;
-        di.set_value("", &icon_path(t.icon).display().to_string())?;
+        di.set_value(
+            "",
+            &icon_path(&icon_dir(), family, t.icon).display().to_string(),
+        )?;
     }
     adopt_auto_file(classes, &t.ext);
     Ok(())
@@ -450,7 +525,8 @@ pub fn register(paint_icons: bool) -> Result<usize> {
 pub fn register_sel(sel: &[bool], paint_icons: bool) -> Result<usize> {
     // 图标文件先落地：注册表写进去的路径不存在时，资源管理器会显示白纸，
     // 比没注册还难看。
-    crate::icons::write_icons(&icon_dir())?;
+    let family = crate::prefs::Prefs::load().file_icons;
+    crate::icons::write_icons(&icon_dir(), family)?;
 
     let exe = exe_path();
     let exe_s = exe.display().to_string();
@@ -464,7 +540,7 @@ pub fn register_sel(sel: &[bool], paint_icons: bool) -> Result<usize> {
 
     let ts = targets(sel);
     for t in &ts {
-        write_target(&classes, &exe_s, t, paint_icons)?;
+        write_target(&classes, &exe_s, t, paint_icons, family)?;
     }
     // 卷号上已经指向本程序的默认打开方式，改记到主格式名下：记在 `Applications\…`
     // 下时系统给卷号显示的是程序图标，与其它卷的格式图标对不上。由谁打开不变。
@@ -590,6 +666,7 @@ fn kind_index(ext: &str) -> Result<usize> {
 /// 工作线程里执行一个集成面板动作，返回给用户看的一句话。
 pub fn run_op(op: &Op, paint_icons: bool) -> Result<String> {
     match op {
+        Op::FileIcons(family) => change_icons(*family),
         // 按勾选同步：勾上的写入，勾掉又还注册着的撤掉（连同它的默认打开方式）
         Op::Register(sel) => {
             if sel.len() != KINDS.len() {
@@ -679,6 +756,27 @@ pub fn open_default_apps() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn style_switch_only_follows_our_own_icons() {
+        let root = std::path::Path::new(r"C:\User\MioCompression\icons");
+        assert!(managed_icon(
+            root,
+            "zip",
+            r"C:\User\MioCompression\icons\zip.ico"
+        ));
+        for family in Family::ALL {
+            let path = icon_path(root, family, "zip");
+            assert!(managed_icon(root, "zip", &path.display().to_string()));
+            assert!(!managed_icon(root, "7z", &path.display().to_string()));
+        }
+        assert!(!managed_icon(root, "zip", r"C:\Other\zip.ico"));
+        assert!(!managed_icon(
+            root,
+            "zip",
+            r"C:\User\MioCompression\icons\custom\zip.ico"
+        ));
+    }
 
     /// 卷号扩展名必须与引擎认的分卷命名一字不差：写成 `.01` 会让 `.z01` 注册不上
     #[test]

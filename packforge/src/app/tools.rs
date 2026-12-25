@@ -7,6 +7,57 @@ use std::{
     sync::{mpsc, Arc},
 };
 mod hashes;
+#[derive(Default)]
+struct Report {
+    summary: String,
+    output: Option<PathBuf>,
+    rows: Vec<Record>,
+    failed: bool,
+}
+struct Record {
+    path: PathBuf,
+    status: &'static str,
+    issue: bool,
+    hashes: Option<[String; 2]>,
+}
+impl Report {
+    fn message(summary: String, failed: bool) -> Self {
+        Self {
+            summary,
+            failed,
+            ..Self::default()
+        }
+    }
+    fn completed(verb: &str, dst: PathBuf) -> Self {
+        Self {
+            summary: format!("{verb}  {}", dst.display()),
+            output: Some(dst),
+            ..Default::default()
+        }
+    }
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+    fn is_empty(&self) -> bool {
+        self.summary.is_empty() && self.rows.is_empty()
+    }
+    fn copy_text(&self) -> String {
+        let mut s = self.summary.clone();
+        for row in &self.rows {
+            s.push('\n');
+            s.push_str(&row.path.to_string_lossy());
+            if !row.status.is_empty() {
+                s.push_str(" · ");
+                s.push_str(row.status);
+            }
+            if let Some([sha, b3]) = &row.hashes {
+                s.push_str(&format!("\nSHA-256  {sha}\nBLAKE3  {b3}"));
+            }
+        }
+        s
+    }
+}
+
 use crate::engine::{convert, Format};
 #[derive(Default)]
 pub(super) struct Tools {
@@ -16,11 +67,26 @@ pub(super) struct Tools {
     size_rx: Option<mpsc::Receiver<Vec<Option<u64>>>>,
     expected: String,
     password: String,
+    reveal_password: bool,
     format: usize,
-    report: String,
-    running: Option<(Arc<Progress>, mpsc::Receiver<String>)>,
+    report: Report,
+    reveal_result: bool,
+    running: Option<(Arc<Progress>, mpsc::Receiver<Report>)>,
 }
 impl Tools {
+    fn destination_format(&self) -> Format {
+        [Format::Zip, Format::SevenZ, Format::Tar, Format::Csa][self.format]
+    }
+    fn destination(&self) -> Option<PathBuf> {
+        let path = self.paths.first()?;
+        match self.mode {
+            1 => Some(path.with_file_name(hashes::LIST_NAME)),
+            3 => Some(convert::conversion_target(path, self.destination_format())),
+            4 => convert::merge_target(path),
+            _ => None,
+        }
+    }
+
     pub(super) fn accept_selection(
         &mut self,
         mode: usize,
@@ -52,7 +118,9 @@ impl Tools {
     }
 
     fn set_paths(&mut self, paths: Vec<PathBuf>, ctx: egui::Context) {
+        self.reveal_password = false;
         self.paths = paths;
+        self.reveal_result = false;
         self.sizes.clear();
         self.size_rx = None;
         if self.paths.is_empty() {
@@ -72,6 +140,9 @@ impl Tools {
         });
     }
 
+    pub(super) fn mask_password(&mut self) {
+        self.reveal_password = false;
+    }
     pub fn poll(&mut self) {
         if let Some(rx) = &self.size_rx {
             match rx.try_recv() {
@@ -87,9 +158,10 @@ impl Tools {
             self.report = match rx.try_recv() {
                 Ok(s) => s,
                 Err(mpsc::TryRecvError::Empty) => return,
-                Err(_) => "工具任务异常结束".into(),
+                Err(_) => Report::message("工具任务异常结束".into(), true),
             };
             self.running = None;
+            self.reveal_result = true;
         }
     }
     pub fn cancel(&self) {
@@ -100,33 +172,66 @@ impl Tools {
     pub fn busy(&self) -> bool {
         self.running.is_some()
     }
-    fn start(&mut self, ctx: egui::Context) {
+    fn switch(&mut self, next: usize, ctx: &egui::Context) {
+        if next == self.mode || self.busy() {
+            return;
+        }
+        if next > 1 || self.mode > 1 {
+            self.set_paths(Vec::new(), ctx.clone());
+        }
+        self.report.clear();
+        self.password.clear();
+        self.expected.clear();
+        self.mode = next;
+    }
+    fn export_snapshot(&mut self, ctx: egui::Context) {
+        if self.busy() || self.report.rows.is_empty() {
+            return;
+        }
+        let mut snapshot = std::mem::take(&mut self.report);
+        self.launch(ctx, move |p| {
+            snapshot.failed = false;
+            if let Err(e) = hashes::save_manifest(&mut snapshot, p) {
+                snapshot.failed = true;
+                snapshot.summary = format!("{e:#}");
+            }
+            Ok(snapshot)
+        });
+    }
+    fn launch(
+        &mut self,
+        ctx: egui::Context,
+        run: impl FnOnce(&Arc<Progress>) -> Result<Report> + Send + 'static,
+    ) {
         let (tx, rx) = mpsc::channel();
         let p = Progress::new();
         self.running = Some((p.clone(), rx));
+        std::thread::spawn(move || {
+            let result = run(&p);
+            let _ = tx.send(result.unwrap_or_else(|e| Report::message(format!("{e:#}"), true)));
+            ctx.request_repaint();
+        });
+    }
+    fn start(&mut self, ctx: egui::Context) {
         self.report.clear();
         let paths = self.paths.clone();
         let mode = self.mode;
         let expected = self.expected.clone();
+        self.reveal_password = false;
         let pw = self.password.clone();
-        let format = [Format::Zip, Format::SevenZ, Format::Tar, Format::Csa][self.format];
-        std::thread::spawn(move || {
-            let result = match mode {
-                0 => hashes::compute(&paths, &expected, false, &p),
-                1 => hashes::compute(&paths, "", true, &p),
-                2 => hashes::verify_list(&paths[0], &p),
-                3 => convert::convert(&paths[0], format, &pw, &p)
-                    .map(|dst| format!("已转换 {}", dst.display())),
-                _ => convert::merge(&paths[0], &pw, &p)
-                    .map(|dst| format!("已合并 {}", dst.display())),
-            };
-            let _ = tx.send(result.unwrap_or_else(|e| format!("失败 · {e:#}")));
-            ctx.request_repaint();
+        let format = self.destination_format();
+        self.launch(ctx, move |p| match mode {
+            0 => hashes::compute(&paths, &expected, false, p),
+            1 => hashes::compute(&paths, "", true, p),
+            2 => hashes::verify_list(&paths[0], p),
+            3 => convert::convert(&paths[0], format, &pw, p)
+                .map(|dst| Report::completed("已转换", dst)),
+            _ => convert::merge(&paths[0], &pw, p).map(|dst| Report::completed("已合并", dst)),
         });
     }
 }
 mod panel;
-pub(super) use panel::panel;
+pub(super) use panel::{panel, tabs};
 
 #[test]
 fn tool_file_sizes_follow_latest_selection() {
@@ -146,4 +251,22 @@ fn tool_file_sizes_follow_latest_selection() {
     );
     tools.set_paths(Vec::new(), ctx);
     assert!(tools.sizes.is_empty());
+}
+
+#[test]
+fn switching_verification_modes_retains_only_compatible_files() {
+    let ctx = egui::Context::default();
+    let mut tools = Tools {
+        paths: vec!["input.zip".into()],
+        expected: "test".into(),
+        ..Default::default()
+    };
+    tools.switch(1, &ctx);
+    assert_eq!(tools.paths.len(), 1);
+    assert!(tools.expected.is_empty());
+    tools.switch(2, &ctx);
+    assert!(tools.paths.is_empty());
+    tools.paths.push("SHA256SUMS.txt".into());
+    tools.switch(3, &ctx);
+    assert!(tools.paths.is_empty());
 }

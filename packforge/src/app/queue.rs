@@ -1,16 +1,92 @@
 use super::*;
+use engine::{conflicts::Route, ConflictAct};
 use std::collections::VecDeque;
-use view::desk::Record;
+
+#[derive(Clone)]
+pub(crate) struct PendingJob {
+    id: u64,
+    pub opts: engine::JobOptions,
+    pub route: Route,
+    pub policy: Option<ConflictAct>,
+    pub elevated: bool,
+    pub open_after: bool,
+    pub save_note: Option<String>,
+    pub name: String,
+}
+
+pub(crate) struct FailedBatch {
+    pub record: PendingJob,
+    pub items: Vec<(usize, engine::Fail)>,
+}
+
+impl FailedBatch {
+    pub fn retry(&self, only: Option<usize>) -> Option<PendingJob> {
+        let mut opts = self.record.opts.clone();
+        opts.inputs = self
+            .items
+            .iter()
+            .filter(|(i, _)| only.is_none_or(|index| *i == index))
+            .filter_map(|(i, _)| self.record.opts.inputs.get(*i).cloned())
+            .collect();
+        if opts.inputs.is_empty() {
+            return None;
+        }
+        if self.record.route.per_source() {
+            opts.out_dir = opts.inputs[0].parent()?.to_path_buf();
+        }
+        let mut record = PendingJob::new(opts, self.record.route, self.record.policy);
+        record.elevated = self.record.elevated;
+        record.open_after = self.record.open_after;
+        record.save_note = self.record.save_note.clone();
+        Some(record)
+    }
+
+    pub fn resolve(&mut self, inputs: &[PathBuf]) {
+        self.items
+            .retain(|(i, _)| !inputs.contains(&self.record.opts.inputs[*i]));
+    }
+}
+
+impl PendingJob {
+    pub fn new(opts: engine::JobOptions, route: Route, policy: Option<ConflictAct>) -> Self {
+        let name = opts
+            .out_name
+            .clone()
+            .unwrap_or_else(|| match opts.inputs.as_slice() {
+                [src] => src
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                inputs => format!("{} 个归档", inputs.len()),
+            });
+        static IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self {
+            id: IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            opts,
+            route,
+            policy,
+            open_after: false,
+            save_note: None,
+            elevated: false,
+            name,
+        }
+    }
+
+    pub fn with_password(mut self, password: String) -> Self {
+        self.opts.password = Some(password);
+        self
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Queue {
-    pub waiting: VecDeque<Record>,
+    pub waiting: VecDeque<PendingJob>,
     pub hold: bool,
-    pub persist: bool,
 }
 
 impl Queue {
-    fn next(&mut self, busy: bool) -> Option<Record> {
+    fn next(&mut self, busy: bool) -> Option<PendingJob> {
         if busy || self.hold {
             return None;
         }
@@ -19,90 +95,11 @@ impl Queue {
     fn shift(&mut self, index: usize, delta: isize) {
         if let Some(to) = index.checked_add_signed(delta) {
             if index < self.waiting.len() && to < self.waiting.len() {
-                self.waiting.swap(index, to);
+                let job = self.waiting.remove(index).unwrap();
+                self.waiting.insert(to, job);
             }
         }
     }
-}
-
-fn history_path() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|s| PathBuf::from(s).join("MioCompression/tasks.json"))
-}
-
-fn read_history(path: &std::path::Path) -> anyhow::Result<Vec<Record>> {
-    let mut records: Vec<Record> = serde_json::from_slice(&std::fs::read(path)?)?;
-    records.truncate(50);
-    records.retain(|r| {
-        !r.opts.inputs.is_empty()
-            && r.opts.threads > 0
-            && r.opts.threads <= 4096
-            && r.opts.block_mb <= 16
-            && r.opts.block_mb > 0
-            && (1..=1536).contains(&r.opts.dict_mb)
-    });
-    Ok(records)
-}
-
-fn write_history(path: &std::path::Path, records: &[Record]) -> anyhow::Result<()> {
-    engine::fsutil::write_atomic(path, &serde_json::to_vec(records)?)?;
-    Ok(())
-}
-
-impl App {
-    pub(super) fn restore_history(&mut self) {
-        if self.quick || cfg!(feature = "shot") {
-            return;
-        }
-        if let Some(path) = history_path().filter(|p| p.is_file()) {
-            match read_history(&path) {
-                Ok(records) => {
-                    self.desk.history = records;
-                    self.desk.queue.persist = true;
-                }
-                Err(e) => self.toast(format!("读取历史记录失败：{e}"), true),
-            }
-        }
-    }
-
-    pub(super) fn persist_history(&mut self) {
-        if self.quick || !self.desk.queue.persist {
-            return;
-        }
-        let result = history_path()
-            .ok_or_else(|| anyhow::anyhow!("找不到应用数据目录"))
-            .and_then(|path| write_history(&path, &self.desk.history));
-        if let Err(e) = result {
-            self.toast(format!("保存历史记录失败：{e}"), true);
-        }
-    }
-
-    pub(super) fn disable_history(&mut self) {
-        if let Some(path) = history_path() {
-            if let Err(e) = std::fs::remove_file(path) {
-                if e.kind() != std::io::ErrorKind::NotFound {
-                    self.desk.queue.persist = true;
-                    self.toast(format!("清除磁盘历史失败：{e}"), true);
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn history_roundtrip_excludes_credentials_and_elevation() {
-    let file = engine::fsutil::TempFile::new("queue-history");
-    let mut record = super::job::tests::extraction(vec!["a.zip".into()], "dest".into())
-        .with_password("secret".into());
-    record.save_note = Some("private-note".into());
-    record.elevated = true;
-    write_history(file.path(), &[record]).unwrap();
-    let json = std::fs::read_to_string(file.path()).unwrap();
-    assert!(!json.contains("secret") && !json.contains("private-note"));
-    let restored = read_history(file.path()).unwrap();
-    assert_eq!(restored[0].opts.inputs, [PathBuf::from("a.zip")]);
-    assert!(!restored[0].elevated && restored[0].opts.password.is_none());
-    write_history(file.path(), &[]).unwrap();
-    assert!(read_history(file.path()).unwrap().is_empty());
 }
 
 impl App {
@@ -114,7 +111,7 @@ impl App {
         if let Some(mut record) = self.desk.queue.next(busy) {
             self.desk.failed = None;
             record.elevated = !winfx::is_admin() && Self::out_needs_admin(&record);
-            self.launch_record(ctx, record);
+            self.launch_job(ctx, record);
             ctx.request_repaint();
         }
     }
@@ -122,25 +119,54 @@ impl App {
 
 pub(super) fn panel(app: &mut App, ui: &mut egui::Ui) {
     let p = &app.pal();
+
+    if app.desk.current.is_none() && app.desk.queue.waiting.is_empty() {
+        app.desk.queue.hold = false;
+        widgets::description(ui, p, "所有任务已处理完毕。");
+        ui.add_space(12.);
+        if widgets::quiet_action(ui, p, "返回工作区", false).clicked() {
+            app.ui.page = if app.task.run_is_extract {
+                Page::Extract
+            } else {
+                Page::Compress
+            };
+        }
+        return;
+    }
     if let Some(record) = &app.desk.current {
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("正在处理").color(p.accent));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if widgets::inline_link(ui, p, "查看进度").clicked() {
-                    app.taskwin.open = true;
-                }
-                if let Some(prog) = &app.task.prog {
-                    ui.label(format!("{:.0}%", prog.ratio() * 100.));
-                }
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(&record.name).truncate())
-                        .on_hover_text(&record.name);
+        widgets::section(ui, p, |ui| {
+            let paused = app.task.prog.as_ref().is_some_and(|prog| prog.paused());
+            ui.horizontal(|ui| {
+                widgets::section_title(ui, p, if paused { "已暂停" } else { "正在处理" });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if widgets::inline_link(ui, p, "查看进度").clicked() {
+                        app.taskwin.open = true;
+                    }
+                    if let Some(prog) = &app.task.prog {
+                        ui.label(
+                            egui::RichText::new(format!("{:.0}%", prog.ratio() * 100.))
+                                .font(theme::semibold(14.)),
+                        );
+                    }
                 });
             });
+            let (slot, hit) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width(), widgets::SOURCE_H),
+                egui::Sense::hover(),
+            );
+            let compress = record.opts.mode == Mode::Compress;
+            let icon = if compress {
+                widgets::Ic::Zip
+            } else {
+                widgets::Ic::Folder
+            };
+            let location = record.opts.out_dir.to_string_lossy().replace('/', "\\");
+            widgets::source_label(ui, p, slot, icon, &record.name, &location);
+            hit.on_hover_text(&record.name);
+            if let Some(prog) = &app.task.prog {
+                widgets::progress_bar_ex(ui, p, prog.ratio(), 5., !paused);
+            }
         });
-        if let Some(prog) = &app.task.prog {
-            widgets::progress_bar_ex(ui, p, prog.ratio(), 6., !prog.paused());
-        }
     }
     let queue = &mut app.desk.queue;
     if queue.waiting.is_empty() {
@@ -148,11 +174,11 @@ pub(super) fn panel(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     if app.desk.current.is_some() {
-        ui.separator();
+        ui.add_space(theme::GAP_3);
     }
     ui.horizontal(|ui| {
         ui.label(
-            egui::RichText::new(format!("等待队列   {}", queue.waiting.len()))
+            egui::RichText::new(format!("等待处理   {}", queue.waiting.len()))
                 .font(theme::semibold(15.)),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -173,52 +199,152 @@ pub(super) fn panel(app: &mut App, ui: &mut egui::Ui) {
                 egui::RichText::new(if queue.hold {
                     "已暂缓"
                 } else {
-                    "仅本次会话"
+                    "按顺序处理"
                 })
                 .size(12.)
                 .color(if queue.hold { p.warn } else { p.text3 }),
             );
         });
     });
+
     let mut action = None;
+    ui.spacing_mut().item_spacing.y = 0.;
+    let n = queue.waiting.len();
+    let row_h = widgets::SOURCE_H + 6.;
+    let start = ui.next_widget_position().y;
+    let mut guide = None;
     for (i, r) in queue.waiting.iter().enumerate() {
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(format!("{:02}", i + 1))
-                    .font(theme::mono(12.))
-                    .color(p.text3),
-            );
-            let kind = if r.opts.mode == Mode::Compress {
-                r.opts.format.label()
-            } else {
-                "解压"
-            };
-            ui.add_sized(
-                [45., 28.],
-                egui::Label::new(egui::RichText::new(kind).size(13.).color(p.text2)).truncate(),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                for (label, d, enabled) in [
-                    ("移除", 0, true),
-                    ("下移", 1, i + 1 < queue.waiting.len()),
-                    ("上移", -1, i > 0),
-                ] {
-                    if ui
-                        .add_enabled(
-                            enabled,
-                            egui::Button::new(egui::RichText::new(label).size(13.)).frame(false),
-                        )
-                        .clicked()
-                    {
-                        action = Some((i, d));
+        let rect = ui
+            .allocate_exact_size(
+                egui::vec2(ui.available_width(), row_h),
+                egui::Sense::hover(),
+            )
+            .0;
+        let origin = egui::pos2(rect.left(), start);
+        let mut row = widgets::ordered_item(ui, r.id, i, origin, rect);
+        let ui = &mut row;
+        let rect = ui.max_rect();
+        let line = rect.shrink2(egui::vec2(0., 3.));
+        let drag = ui.interact(
+            line.with_max_x(rect.right() - 48.),
+            ui.id().with("sort"),
+            egui::Sense::drag(),
+        );
+        if n > 1 {
+            let grab = drag.dragged();
+            let pos = ui.input(|input| input.pointer.latest_pos());
+            if let Some(y) = pos.filter(|_| grab || drag.drag_stopped()).map(|p| p.y) {
+                let dest =
+                    (((y - start) / row_h).floor() as isize).clamp(0, n as isize - 1) as usize;
+                if dest != i {
+                    if grab {
+                        guide = Some(start + row_h * (dest + usize::from(dest > i)) as f32);
+                    }
+                    if drag.drag_stopped() && ui.ctx().input(|i| i.pointer.any_released()) {
+                        action = Some((i, dest as isize - i as isize));
                     }
                 }
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(&r.name).truncate())
-                        .on_hover_text(format!("{}\n{}", r.name, r.opts.out_dir.display()));
-                });
-            });
-        });
+                if grab {
+                    ui.scroll_to_rect(
+                        egui::Rect::from_center_size(
+                            egui::pos2(rect.center().x, y),
+                            egui::vec2(1., 58.),
+                        ),
+                        None,
+                    );
+                }
+            }
+            drag.on_hover_cursor(egui::CursorIcon::Grab);
+            if grab {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            }
+        }
+        let moving = ui.ctx().is_being_dragged(ui.id().with("sort"));
+        let t = widgets::motion(
+            ui.ctx(),
+            ui.id().with("queue-drag"),
+            moving,
+            widgets::Motion::Press,
+        );
+        let paint = ui.painter();
+        if t > 0. {
+            paint.rect_filled(line, theme::RADIUS, widgets::fade(p.sel, t));
+        }
+        let y = line.center().y;
+        widgets::file_row_bg(ui, p, line);
+        let grip = theme::mix(
+            p.divider,
+            p.text2,
+            if moving || ui.rect_contains_pointer(line) {
+                0.86
+            } else {
+                0.38
+            },
+        );
+        if n > 1 {
+            for dx in [7., 11.] {
+                for dy in [-4., 0., 4.] {
+                    paint.circle_filled(egui::pos2(line.left() + dx, y + dy), 1., grip);
+                }
+            }
+        }
+        let compress = r.opts.mode == Mode::Compress;
+        let operation = if compress {
+            format!("压缩为 {}", r.opts.format.label())
+        } else {
+            "解压".to_owned()
+        };
+        let dir = r.opts.out_dir.to_string_lossy().replace('/', "\\");
+        let slot = line
+            .with_min_x(line.left() + 24.)
+            .with_max_x(line.right() - 98.);
+        let ic = if compress {
+            widgets::Ic::Zip
+        } else {
+            widgets::Ic::Folder
+        };
+        if widgets::source_location(ui, p, slot, ic, &r.name, &operation, &dir) {
+            ui.interact(slot, ui.id().with("queue-name"), egui::Sense::hover())
+                .on_hover_text(format!("{}\n{dir}", r.name));
+        }
+        paint.text(
+            egui::pos2(line.right() - 54., y),
+            egui::Align2::RIGHT_CENTER,
+            format!("{:02}", i + 1),
+            theme::mono(11.5),
+            p.text3,
+        );
+        let mut buttons = widgets::pane(
+            ui,
+            "order",
+            egui::Rect::from_center_size(
+                rect.right_center() - egui::vec2(20., 0.),
+                egui::Vec2::splat(30.),
+            ),
+        );
+        let more = widgets::file_action(&mut buttons, p, None, "排序与移除", 0., false);
+        let items = [
+            ("上移", widgets::Ic::ChevronUp, -1),
+            ("下移", widgets::Ic::ChevronDown, 1),
+            ("移除", widgets::Ic::Close, 0),
+        ];
+        let last = [items[0], items[2]];
+        let valid = if n == 1 {
+            &items[2..]
+        } else if i == 0 {
+            &items[1..]
+        } else if i + 1 == n {
+            &last[..]
+        } else {
+            &items[..]
+        };
+        if let Some(delta) = widgets::row_menu(&mut buttons, p, &more, valid, false) {
+            action = Some((i, delta));
+        }
+    }
+    if let Some(y) = guide {
+        ui.painter()
+            .hline(ui.max_rect().x_range(), y, egui::Stroke::new(2., p.mark));
     }
     if let Some((i, d)) = action {
         if d == 0 {
@@ -239,6 +365,12 @@ fn queue_order_hold_remove_and_snapshot() {
         record.opts.level = level;
         q.waiting.push_back(record);
     }
+    q.shift(0, 2);
+    assert_eq!(
+        q.waiting.iter().map(|r| r.opts.level).collect::<Vec<_>>(),
+        vec![3, 4, 2]
+    );
+    q.shift(2, -2);
     q.shift(2, -1);
     q.waiting.remove(0);
     assert!(q.next(true).is_none());

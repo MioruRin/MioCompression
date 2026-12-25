@@ -1,5 +1,7 @@
 # MioCompression 界面与操作接口
 
+本页是工程索引。所有新增功能与页面以 [R12 长期设计基准](UI-SPEC.md) 为准。尺寸、色值、时序和验收条件集中维护在规范及对应共享实现中。页面只提交目标状态和用户意图，跨窗口的反馈、时序、重排和中断策略由统一接口提供。
+
 从 [widgets.rs](../packforge/src/widgets.rs) 查控件，从 [commands.rs](../packforge/src/app/commands.rs) 查主窗口操作。可执行程序之间共用的基础控件在 [shared](../packforge/shared)，不依赖主程序的引擎或用户配置。
 
 ## 页面结构
@@ -11,9 +13,12 @@
 | 文件清单 | `app/view/desk/files.rs`、`archive.rs` | 添加、选择、移除、内嵌归档浏览和按项解压 |
 | 参数与输出 | `app/view/desk/parameters.rs`、`parameters/advanced.rs`、`output.rs` | 组合格式、保存位置、加密、分卷和启动动作 |
 | 归档管理 | `app/previewwin.rs` | 目录树、文件表格、搜索、预览、暂存和写回 |
-| 任务中心 | `app/view/desk/history.rs`、`app/queue.rs` | 排队、历史、失败筛选、恢复参数 |
+| 任务队列 | `app/queue.rs`、`app/job.rs` | 查看进度、调整等待顺序、暂缓与继续、重试失败项 |
 | 文件工具 | `app/tools.rs`、`app/tools/panel.rs` | 后台任务、选择文件、哈希、清单、转换和分卷合并 |
 | 密码库 | `app/view/vault.rs` | 备注搜索、单项显示、填入、编辑和确认删除 |
+| 设置 | `app/view/desk/navigation.rs`、`app/view/engine_page.rs`、`app/view/about.rs` | 五个横向页签、常规偏好、快捷键、性能与引擎、关于 |
+| 外观 | `app/view/appearance.rs`、`appearance/picker.rs` | 模式和文件图标预览、系统强调色、动效偏好、自定义配色 |
+| 系统集成 | `app/view/integrate.rs`、`app/integrate.rs`、`assoc.rs`、`icons.rs` | 分组网格、注册与默认打开方式、关联任务队列、图标切换与失败处理 |
 | 独立自解压 | `sfx/src/view.rs`、`fields.rs`、`job.rs`、`unpack.rs` | 显示与绑定、状态与取消、解压与冲突处理 |
 
 主程序路径相对 `packforge/src`，独立自解压路径相对 `packforge`。
@@ -26,6 +31,7 @@
 4. `App::start_blocker` 决定启动按钮和快捷键能否执行。输出预览使用 `view/extract.rs::destination` 和任务实际使用的输出目录。多选只影响清单编辑，开始任务会处理本页全部输入。
 5. 归档窗口使用 `previewwin/actions.rs::Action` 分发工具栏、右键菜单和键盘操作。`selection.rs` 统一普通列表与搜索结果的多选。写回前可以撤销暂存，关闭窗口时会确认未应用的改动。
 6. 自解压器的 `Job` 接收进度和明确的结果类型。校验与解压阶段支持取消，开始最终保存后不再发出取消请求。只有解压成功才显示打开输出文件夹的入口。
+7. 外观页的 `preview_card` 复用实际图标帧。选择归档图标由 `queue_assoc` 提交 `Op::FileIcons`，登记、修改、失败恢复与通知由关联层负责。资源见[四套图标](../packforge/res/file-icons/)，偏好见[配置文件](CONFIG.md)。预览绘制不得写入系统关联。
 
 ## 共享控件
 
@@ -35,20 +41,41 @@
 | --- | --- |
 | `buttons` | `primary_action`、`button`、`toolbar_action`、`quiet_action`、`inline_link`、`focus_ring` |
 | `fields`、`slider` | `line_edit`、`password_field`、`search_field`、`integer_field`、`numeric_slider`、`switch_row`、`check` |
-| `navigation` | `nav_item`、`segmented_ex`、`tool_tab`、`archive_tab` |
-| `hierarchy`、`menus` | `tree_item`、`breadcrumbs`、`choice`、`show_dropdown`、`menu_item`、`popup_menu` |
-| `files`、`drop_zone` | `file_head`、`file_cells`、`file_action`、`drop_zone` |
-| `dialogs`、`layout` | `dialog`、`confirm_danger`、`section`、`disclosure`、`collapsible`、`keycap` |
-| `format`、`progress`、`motion`、`icons` | 省略文字、进度、悬停与选中动画、图标映射 |
+| `surface` | `sheet`、`pane`、`DeskLayout`、`paint_sheet`、`rail_margin` |
+| `navigation` | `NavRail`、`RailRole`、`segmented_choice`、`page_tabs`、`archive_tab` |
+| `hierarchy`、`menus` | `tree_item`、`breadcrumbs`、`choice`、`grouped_choice`、`show_dropdown`、`menu_item`、`popup_menu` |
+| `files`、`drop_zone` | `file_head`、`file_cells`、`file_action`、`source_label`、`empty_input`、`empty_action`、`drop_target` |
+| `rows` | `Row`、`form_gutters`、`preference`、`preference_divider`、`row_divider` |
+| `layout` 的页面与表单 | `page_column`、`RightSplitter`、`form_field`、`field_pair`、`field_note`、`action_summary`、`section`、`keycap` |
+| `layout` 的显隐 | `disclosure`、`disclosure_with_note`、`collapsible`、`reveal_area`、`follow_reveal` |
+| `motion`、`flow` | `PageTransition`、`ThemeTransition`、`stage`、`scroll_stage`、`motion`、`flow`、`refresh_content`、`panel_motion`、`slide_rect`、`transition_height` |
+| `toast`、`dialogs` | `Toast::post`、`Toast::show`、`modal_layer`、`dialog`、`confirm_danger` |
+| `format`、`progress` | `ellipsize`、`compact_filename`、`human_bytes`、`human_time`、`progress_bar_ex` |
+| `shared/icons.rs` | `icon`、`animated_icon`，共用 24 格母版 |
+| `shared/objects.rs`、`widgets/paper.rs` | `object`、`object_row`、`Paper`。紧凑对象与空状态插画 |
+
+主程序和自解压共用 [motion.rs](../packforge/shared/motion.rs) 与 [controls.rs](../packforge/shared/controls.rs)。控件从交互状态取得进度，动态表单调用 `reveal_area`，列表只传可见区稳定键与下标。两套入口由 [build_icons.rs](../packforge/build_icons.rs) 编译同一份 [矢量母版](../packforge/res/ui.paths)，运行时不依赖图标字体。
 
 - [shared/palette.rs](../packforge/shared/palette.rs) 提供基础明暗色板。`src/theme.rs` 负责主程序的主题预设、自定义范围、字体与间距。
-- [shared/controls.rs](../packforge/shared/controls.rs) 管理圆角、焦点轮廓、箭头、菜单选中底色、菜单键盘导航、进度条、任务标题栏、底栏和开始按钮。独立解压器跟随系统明暗，使用系统中文字体。
+- [shared/controls.rs](../packforge/shared/controls.rs) 管理圆角、焦点轮廓、箭头、菜单选中底色、菜单键盘导航、进度条、任务标题栏、底栏和开始按钮。主程序与自解压器的常规正文优先使用 Segoe UI 与微软雅黑。独立解压器跟随系统明暗。
 - [shared/address.rs](../packforge/shared/address.rs) 负责完整路径的编辑、粘贴去引号、失焦整理、Esc 还原和浏览动作。缩略路径仅用于绘制，尽量保留盘符、完整末级目录和文件扩展名。
 - `src/layout.rs` 负责绝对定位、裁剪和滚动。`app/previewwin/tree.rs` 决定目录展开状态及键盘移动，绘制由 `TreeNode` 与 `tree_item` 完成。
 
 ## 尺寸与交互
 
-尺寸按逻辑点计算。标准控件圆角 4，外层分组圆角 8，常规输入与下拉框高 32，目录和菜单行高 34。窗口宽度不足 1000 时导航收为图标栏。压缩和解压保留左右两栏，两栏分别滚动，输出结果和开始动作固定在下方。
+新增控件先查[布局规格](UI-SPEC.md#3-排版与布局)、[交互状态](UI-SPEC.md#6-控件与提示)和[运动规则](UI-SPEC.md#8-运动规则)。窗口和内容边界由 `surface.rs` 决定，辅助页统一使用 `CONTENT_WIDTH` 与 `page_column`。行内反馈由 `rows.rs` 计算。列表末尾分隔线与中间分隔线放在同一个间距作用域。
+
+窗口宽度不足 `theme::WIDE_WINDOW` 时导航收为图标栏。压缩和解压保留左右两栏，两栏分别滚动，输出结果和开始动作固定在下方。只允许拖动右侧设置栏分隔线，双击恢复自动宽度。缩小窗口只限制实际显示宽度。
+
+### 新增页签时的接入顺序
+
+1. 在 [view/mod.rs](../packforge/src/app/view/mod.rs) 确认 `begin_page` 的一级导航归属。设置子页共用一个纵向序号。工具模式通过 [tools/panel.rs](../packforge/src/app/tools/panel.rs) 的 `tab_index` 映射到可见索引。
+2. 在固定页头通过 `page_tabs` 返回索引。沿用 [desk.rs](../packforge/src/app/view/desk.rs) 的 `settings_content`，先建立共享的 `scroll_stage`，再以页面和页签区分纵向滚动状态。
+3. 页内模式用 `segmented_choice`，只有内容区域替换时增加局部 `scroll_stage`。开关和命令不触发页签切换。新增界面状态要有可重现的截图用例与中间帧验证。
+
+### 输入和目录
+
+压缩和解压的空清单把添加按钮放在拖放提示下方，悬停显示快捷键。添加后将操作移到清单上方。文件清单与归档管理按字形宽度缩略长文件名，保留两端以区分扩展名和分卷。
 
 目录树的根节点固定在顶部。点击箭头只改变展开状态，点击名称进入目录。收起某个分支后保留子目录的展开状态。路径栏在一行内显示根与末级，省略号可展开隐藏的上级目录。方向键移动选项，回车确认，Esc 关闭弹层。
 
@@ -58,9 +85,21 @@
 
 ```powershell
 cargo test --locked --manifest-path packforge/Cargo.toml --bins
+cargo test --locked --manifest-path packforge/Cargo.toml --bins --features shot
 cargo test --locked --release --manifest-path packforge/sfx/Cargo.toml
-python docs/shots/matrix.py review
+cargo test --locked --manifest-path menu/Cargo.toml
+python docs/shots/matrix.py _scratch/review light dark
 python docs/shots/sfx.py
 ```
 
 重点检查窄窗口、列表多选和撤销、长路径、密码与冲突、展开后滚动、写回确认，以及深浅主题下被禁用和获得焦点的控件。目录层级用例为 `pv-tree`、`pv-deep`、`pv-ancestors`。自解压截图使用回环测试生成的普通包和加密包，进度、冲突、完成和失败画面由测试状态驱动。
+
+| 改动位置 | 可直接复用的场景或测试 |
+| --- | --- |
+| 工作区与导航 | `compress-empty`、`compress-list`、`compress-narrow`、`rail-settings-hover`、`rail-theme-hover`、`open-archive-hover` |
+| 页签与菜单 | `settings`、`tools-empty`、`tools-convert`、`menu-format`、`extract-menu`。横向位移与点击区域见 [motion.rs](../packforge/src/widgets/motion.rs) 的 `horizontal_tabs_share_direction_duration_and_hit_bounds` |
+| 密码库 | `vault-hover`、`vault-storage`、`vault-storage-empty`、`vault-storage-narrow`、`vault-actions`、`vault-edit` |
+| 外观与系统集成 | `appearance`、`appearance-zipper`、`appearance-book`、`appearance-parcel`、`appearance-picker`、`integrate`、`integrate-defaults`、`integrate-narrow` |
+| 任务与提示 | `queue-active`、`queue-paused`、`t-run`、`t-password`、`t-conflict`、`t-done`、`t-fail`、`toast-ok`、`toast-error` |
+
+主矩阵在 `docs/shots/` 下解析输出目录，`ONLY` 为场景名子串过滤器。全量检查前确保未设置过滤器。自解压脚本默认写入 `docs/shots/_scratch/sfx/`。以上静态场景不能代替动效检查。在独立进程分别验证正常动画与 `MIO_NOANIM=1`。复核步骤见[验收清单](UI-SPEC.md#104-新增功能与页面的完成条件)。保留[定稿实图](UI-SPEC.md#22-定稿实图)，禁止用待验收输出直接覆盖。

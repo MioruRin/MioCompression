@@ -87,11 +87,23 @@ pub(super) fn draw_side(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         "pv-dirs",
         reveal.map(|i| i.saturating_sub(1)),
     );
-    for (i, row) in std::iter::once((0, root)).chain(children.into_iter().map(|(i, r)| (i + 1, r)))
-    {
+    let visible = std::iter::once((0, root))
+        .chain(children.into_iter().map(|(i, r)| (i + 1, r)))
+        .collect::<Vec<_>>();
+    let places = widgets::flow(
+        sk.ui,
+        ("tree", &app.pv.path),
+        rows.len(),
+        visible.iter().map(|(i, _)| (*i, rows[*i].0)),
+    );
+    for ((i, row), place) in visible.into_iter().zip(places) {
+        let mut child = sk
+            .ui
+            .new_child(egui::UiBuilder::new().id_salt(rows[i].0).max_rect(row));
         if i > 0 {
-            sk.ui.set_clip_rect(sk.ui.clip_rect().intersect(body));
+            child.shrink_clip_rect(body);
         }
+        let row = place.apply(&mut child, row);
         let (path, depth, children) = rows[i];
         let node = TreeNode {
             path,
@@ -105,7 +117,7 @@ pub(super) fn draw_side(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
             current: i == active,
             focused: i == active && focus.has_focus(),
         };
-        if let Some(action) = widgets::tree_item(sk.ui, p, row, node) {
+        if let Some(action) = widgets::tree_item(&mut child, p, row, node) {
             focus.request_focus();
             chosen = Some((i, action));
         }

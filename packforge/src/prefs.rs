@@ -22,6 +22,8 @@ pub struct Prefs {
     pub colors: crate::theme::Colors,
     /// 浅色/深色跟随系统（`dark` 仍然记住上次手动选的，关掉开关就回到它）
     pub follow_dark: bool,
+    pub animations: bool,
+    pub file_icons: crate::icons::Family,
     /// 左侧导航是否收起成窄图标栏
     pub nav_collapsed: bool,
     /// 主窗口右栏宽度（逻辑像素），0 跟随窗口。
@@ -91,6 +93,8 @@ impl Default for Prefs {
             dark: false,
             colors: Default::default(),
             follow_dark: false,
+            animations: true,
+            file_icons: Default::default(),
             nav_collapsed: false,
             options_width: 0,
             open_after: true,
@@ -192,10 +196,12 @@ impl Prefs {
                     me.last_options.insert(k[5..].to_owned(), v.to_owned());
                 }
                 "dark" => me.dark = on,
-                "palette" => me.colors.preset = crate::theme::Preset::parse(v),
+                "windows_accent" => me.colors.system_accent = on,
                 "custom_colors" => me.colors.enabled = on,
                 _ if k.starts_with("colors_") => me.colors.load(&k[7..], v),
                 "follow_dark" => me.follow_dark = on,
+                "animations" => me.animations = on,
+                "file_icons" => me.file_icons = crate::icons::Family::parse(v),
                 // 只存 6 位；大小写、# 前缀、非法值都在这里洗掉
                 "nav_collapsed" => me.nav_collapsed = on,
                 "options_width" => me.options_width = v.parse().unwrap_or_default(),
@@ -266,6 +272,8 @@ impl Prefs {
             dark,
             colors,
             follow_dark,
+            animations,
+            file_icons,
             nav_collapsed,
             options_width,
             open_after,
@@ -352,7 +360,7 @@ impl Prefs {
              # 删掉本文件即恢复默认\n\
              schema_version={}\n\
              dark={}\n\
-             follow_dark={}\n\
+             animations={}\nfollow_dark={}\nfile_icons={}\n\
              nav_collapsed={}\n\
              options_width={}\n\
              open_after={}\n\
@@ -379,7 +387,9 @@ impl Prefs {
              main_geom={}\n",
             SCHEMA_VERSION,
             self.dark as u8,
+            self.animations as u8,
             self.follow_dark as u8,
+            self.file_icons.key(),
             self.nav_collapsed as u8,
             self.options_width,
             self.open_after as u8,
@@ -418,8 +428,8 @@ impl Prefs {
         // 先写临时文件再改名：中途崩溃也不会留下半截配置
         let mut text = text;
         text.push_str(&format!(
-            "palette={}\ncustom_colors={}\n",
-            self.colors.preset.key(),
+            "windows_accent={}\ncustom_colors={}\n",
+            u8::from(self.colors.system_accent),
             u8::from(self.colors.enabled)
         ));
         for (k, colors) in &self.colors.overrides {
@@ -458,6 +468,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn archive_icons_persist_across_theme_changes() {
+        let base = Prefs::parse_text("file_icons=unknown\n");
+        assert_eq!(base.file_icons, crate::icons::Family::Box);
+        for family in crate::icons::Family::ALL {
+            let mut changed = base.clone();
+            changed.file_icons = family;
+            let disk = Prefs::parse_text(&changed.encode());
+            let mut other = base.clone();
+            other.dark = !base.dark;
+            assert_eq!(other.merge_into(&base, disk).file_icons, family);
+        }
+    }
+    #[test]
     fn settings_survive_separate_processes() {
         // 仅对子进程重定向 APPDATA，避免污染用户配置或并行测试。
         match std::env::var("MIO_PREFS_TEST_PHASE").as_deref() {
@@ -465,6 +488,7 @@ mod tests {
                 let old = Prefs::load();
                 let mut next = old.clone();
                 next.route = Route::Folders;
+                next.file_icons = crate::icons::Family::Parcel;
                 next.save_changes(&old).unwrap();
                 next.advanced = true;
                 next.save_changes(&Prefs::load()).unwrap();
@@ -472,6 +496,7 @@ mod tests {
             Ok("read") => {
                 let p = Prefs::load();
                 assert_eq!(p.route, Route::Folders);
+                assert_eq!(p.file_icons, crate::icons::Family::Parcel);
                 assert!(p.advanced);
             }
             _ => {
@@ -507,22 +532,31 @@ mod tests {
     #[test]
     fn obsolete_accent_does_not_replace_palette() {
         let p = Prefs::parse_text("accent=00FF00\nfollow_accent=1\npalette=pink\nfollow_dark=1\n");
-        assert!(p.colors.preset == crate::theme::Preset::Pink && p.follow_dark);
-        let colors = crate::theme::palette(false, p.colors.preset);
-        assert_eq!(colors.mark, egui::Color32::from_rgb(0xA7, 0x57, 0x72));
+        assert!(p.follow_dark);
+        assert!(!p.colors.system_accent);
+        assert_eq!(
+            p.colors.resolve(false, "global").mark,
+            crate::theme::pal(false).mark
+        );
+        let prefs = Prefs::parse_text("windows_accent=1\nfollow_dark=0\n");
+        let restored = Prefs::parse_text(&prefs.encode());
+        assert!(restored.colors.system_accent && !restored.follow_dark);
     }
 
     #[test]
     fn palette_overrides_follow_page_and_mode() {
-        use crate::theme::{hex, Preset};
+        use crate::theme::hex;
         let src="palette=mint\ncustom_colors=1\ncolors_light_global=FAF9F6,F2F1ED,B3E7D9,398C79\ncolors_light_compress=EFEFEE,FFFFFF,123456,654321\ncolors_dark_extract=not-a-color\n";
         let prefs = Prefs::parse_text(src);
         let c = Prefs::parse_text(&prefs.encode()).colors;
-        assert_eq!(c.preset, Preset::Mint);
+        assert!(!prefs.encode().contains("palette="));
         assert_eq!(c.overrides.len(), 2);
         assert_eq!(hex(c.resolve(false, "compress").primary), "123456");
         assert_eq!(hex(c.resolve(false, "archive").primary), "B3E7D9");
-        assert_eq!(hex(c.resolve(true, "compress").primary), "95D5C3");
+        assert_eq!(
+            c.resolve(true, "compress").primary,
+            crate::theme::pal(true).primary
+        );
         assert_eq!(
             c.resolve(false, "compress").err,
             crate::theme::pal(false).err

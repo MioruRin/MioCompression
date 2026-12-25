@@ -1,5 +1,5 @@
 //! 高级设置中的工作内存预算。仅估算编码器和活动缓冲区，不包含系统文件缓存。
-use super::{widgets, App, Format, Pal};
+use super::{theme, widgets, App, Format, Pal};
 use crate::engine::algo::Algo;
 
 #[derive(Clone, Copy)]
@@ -107,10 +107,17 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     );
     let hint = format!("{summary}\\n按编码器、线程和活动缓冲区估算，不含系统文件缓存。实际峰值受文件大小与内容影响。");
     // 高内存提醒与估算共用一行，拖动滑杆时不改变面板高度。
+    ui.add_space(widgets::controls::NOTE_GAP - ui.spacing().item_spacing.y);
     ui.horizontal(|ui| {
+        ui.spacing_mut().interact_size.y = 18.;
         if !high {
             ui.add(
-                egui::Label::new(egui::RichText::new(&summary).size(13.).color(p.text2)).truncate(),
+                egui::Label::new(
+                    egui::RichText::new(&summary)
+                        .font(theme::ui(12.))
+                        .color(p.text3),
+                )
+                .truncate(),
             )
             .on_hover_text(hint);
             return;

@@ -10,7 +10,7 @@ pub(super) fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
         } else {
             &[(0, "LZMA2"), (1, "LZMA"), (2, "BZip2"), (3, "PPMd")]
         };
-        parameter_row(
+        form_field(
             ui,
             p,
             "压缩算法",
@@ -30,35 +30,44 @@ pub(super) fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
                 }
             },
         );
-        if f == Format::SevenZ || (f == Format::Sfx && app.opt.codec == 2 && app.opt.level > 0) {
-            widgets::switch_row(ui, p, &mut app.opt.solid, "固实压缩");
-        }
-        if app.opt.level > 0
-            && ((f == Format::SevenZ && app.opt.codec != 2)
-                || (f == Format::Sfx && app.opt.codec == 2))
-        {
-            parameter_row(
-                ui,
-                p,
-                "字典大小",
-                "较大的字典能利用间隔更远的重复内容，也需要更多压缩和解压内存。",
-                |ui| {
-                    widgets::choice(
-                        ui,
-                        p,
-                        "dict",
-                        &mut app.opt.dict_mb,
-                        &[
-                            (16, "16 MB"),
-                            (32, "32 MB"),
-                            (64, "64 MB"),
-                            (128, "128 MB"),
-                            (256, "256 MB"),
-                        ],
-                    );
-                },
-            );
-        }
+        widgets::reveal_area(
+            ui,
+            "solid",
+            f == Format::SevenZ || (f == Format::Sfx && app.opt.codec == 2 && app.opt.level > 0),
+            |ui| {
+                widgets::switch_row(ui, p, &mut app.opt.solid, "固实压缩");
+            },
+        );
+        widgets::reveal_area(
+            ui,
+            "dictionary",
+            app.opt.level > 0
+                && ((f == Format::SevenZ && app.opt.codec != 2)
+                    || (f == Format::Sfx && app.opt.codec == 2)),
+            |ui| {
+                form_field(
+                    ui,
+                    p,
+                    "字典大小",
+                    "较大的字典能利用间隔更远的重复内容，也需要更多压缩和解压内存。",
+                    |ui| {
+                        widgets::choice(
+                            ui,
+                            p,
+                            "dict",
+                            &mut app.opt.dict_mb,
+                            &[
+                                (16, "16 MB"),
+                                (32, "32 MB"),
+                                (64, "64 MB"),
+                                (128, "128 MB"),
+                                (256, "256 MB"),
+                            ],
+                        );
+                    },
+                );
+            },
+        );
     } else {
         let mut a = app.opt.algo;
         let all = (if f == Format::Raw {
@@ -70,7 +79,7 @@ pub(super) fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
         .copied()
         .map(|x| (x, x.label()))
         .collect::<Vec<_>>();
-        parameter_row(
+        form_field(
             ui,
             p,
             "压缩算法",
@@ -83,7 +92,7 @@ pub(super) fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
             app.set_algo(a);
         }
         if f == Format::Csa {
-            parameter_row(
+            form_field(
                 ui,
                 p,
                 "分块大小",
@@ -109,26 +118,43 @@ pub(super) fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
     }
 
     let (lo, hi) = f.level_range(app.opt.algo);
-    if f.has_level(app.opt.algo) {
-        let recommended = match f {
-            Format::Sfx | Format::Zip | Format::SevenZ => profile(f, 1).1,
-            _ => app.opt.algo.default_level(),
-        };
+    let workers =
+        f.uses_threads(app.opt.algo) && !fixed_single_thread(f, app.opt.codec, app.opt.level);
+    let level = f.has_level(app.opt.algo);
+    let recommended = match f {
+        Format::Sfx | Format::Zip | Format::SevenZ => profile(f, 1).1,
+        _ => app.opt.algo.default_level(),
+    };
+    let threads = app.sys.hw.logical.max(1);
+    let suggested = app.sys.hw.physical.clamp(1, threads);
+    let quality = |ui: &mut Ui| {
         rail(ui, p, "压缩等级", &mut app.opt.level, lo..=hi, recommended);
-    }
-    if f.uses_threads(app.opt.algo) && !(fixed_single_thread(f, app.opt.codec, app.opt.level)) {
+    };
+    let cores = |ui: &mut Ui| {
         rail(
             ui,
             p,
             "工作线程",
             &mut app.opt.threads,
-            1..=app.sys.hw.logical.max(1),
-            app.sys.hw.physical.clamp(1, app.sys.hw.logical.max(1)),
+            1..=threads,
+            suggested,
         );
+    };
+    if level && workers && ui.available_width() >= 326. {
+        let mut quality = quality;
+        let mut cores = cores;
+        ui.columns(2, |cols| {
+            quality(&mut cols[0]);
+            cores(&mut cols[1]);
+        });
+    } else {
+        widgets::reveal_area(ui, "level", level, quality);
+        widgets::reveal_area(ui, "workers", workers, cores);
     }
     crate::app::view::memory::show(app, ui, p);
-    if f == Format::Sfx {
-        field_label(ui, p, "程序图标");
+    widgets::reveal_area(ui, "sfx", f == Format::Sfx, |ui| {
+        widgets::form_section(ui, p, "自解压设置");
+        widgets::field_caption(ui, p, "程序图标");
         ui.push_id("sfx-icon-address", |ui| {
             if widgets::address(
                 ui,
@@ -142,7 +168,7 @@ pub(super) fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
                 app.pick(PendingPick::SfxIcon);
             }
         });
-        field_label(ui, p, "解压窗口标题");
+        widgets::field_caption(ui, p, "解压窗口标题");
         widgets::line_edit(
             ui,
             p,
@@ -153,7 +179,7 @@ pub(super) fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
                 .desired_width(f32::INFINITY),
         );
         app.opt.sfx_title.retain(|c| !c.is_control());
-        parameter_row(
+        form_field(
             ui,
             p,
             "默认解压位置",
@@ -168,11 +194,16 @@ pub(super) fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
                 );
             },
         );
-    }
-    if !matches!(f, Format::Raw | Format::Sfx) {
-        ui.separator();
-        volume::row(ui, p, f, &mut app.vol_text, &mut app.opt.vol_mb);
-    }
+    });
+    widgets::reveal_area(
+        ui,
+        "volume",
+        !matches!(f, Format::Raw | Format::Sfx),
+        |ui| {
+            widgets::form_divider(ui, p);
+            volume::row(ui, p, f, &mut app.vol_text, &mut app.opt.vol_mb);
+        },
+    );
 }
 
 fn fixed_single_thread(f: Format, codec: u32, level: i32) -> bool {

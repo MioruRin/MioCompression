@@ -2,7 +2,7 @@
 
 use super::*;
 use engine::conflicts::Route;
-use view::desk::Record;
+use queue::PendingJob;
 
 impl App {
     /// 取消当前任务：普通任务置取消标志，提权子进程写 `.cancel` 文件
@@ -109,7 +109,6 @@ impl App {
             entries: None,
         };
         let mut record = self.prepare_job(opts);
-        record.same_dir = self.opt.same_dir;
         if self.desk.queue.waiting.is_empty() && !self.busy() {
             self.desk.queue.hold = false;
         }
@@ -123,7 +122,7 @@ impl App {
         }
         self.desk.failed = None;
         record.elevated = !winfx::is_admin() && Self::out_needs_admin(&record);
-        self.launch_record(ctx, record);
+        self.launch_job(ctx, record);
     }
 
     /// 对单个归档做完整性校验 + 哈希。预览窗口和任务结果页共用。
@@ -166,21 +165,21 @@ impl App {
         self.launch_local(record);
     }
 
-    fn prepare_job(&mut self, opts: JobOptions) -> Record {
+    fn prepare_job(&mut self, opts: JobOptions) -> PendingJob {
         let mut record = if opts.mode == Mode::Extract && opts.entries.is_none() {
             let route = self.desk.route(opts.inputs.len() > 1);
             let policy = self.desk.conflict;
             self.desk.conflict = self.desk.saved_conflict();
-            Record::new(opts, route, policy)
+            PendingJob::new(opts, route, policy)
         } else {
-            Record::new(opts, Route::Smart, None)
+            PendingJob::new(opts, Route::Smart, None)
         };
         record.open_after = self.opt.open_after;
         record.save_note = self.pw.save_pw.then(|| self.pw.save_note.clone());
         record
     }
 
-    pub(super) fn launch_record(&mut self, ctx: &egui::Context, record: Record) {
+    pub(super) fn launch_job(&mut self, ctx: &egui::Context, record: PendingJob) {
         if record.elevated {
             self.request_elevation(ctx, record);
         } else {
@@ -188,14 +187,14 @@ impl App {
         }
     }
 
-    fn launch_local(&mut self, record: Record) {
+    fn launch_local(&mut self, record: PendingJob) {
         self.taskwin.setup = false;
         let opts = &record.opts;
         let mode = opts.mode;
         let src = opts.inputs.first().cloned();
         let threads = opts.threads;
         let algo = opts.algo;
-        self.desk.details = self.quick;
+        self.desk.details = true;
         self.desk.output = opts.out_name.as_ref().map(|n| opts.out_dir.join(n));
         let gate = Conflicts::routed(record.route);
         gate.set_policy(record.policy);
@@ -274,23 +273,11 @@ impl App {
             if let Some(req) = self.task.gate.as_ref().and_then(|g| g.take()) {
                 self.task.conflict = Some(req);
                 self.task.conflict_apply = false;
-                self.ui.dlg_t0 = Instant::now();
                 self.ask_attention();
             }
         }
         if self.busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(80));
-        }
-        let expired = self
-            .ui
-            .toast
-            .as_ref()
-            .map(|(_, t, _)| t.elapsed().as_secs_f32() > 4.0)
-            .unwrap_or(false);
-        if expired {
-            self.ui.toast = None;
-        } else if self.ui.toast.is_some() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
     }
 
@@ -323,9 +310,7 @@ impl App {
             .as_ref()
             .map(|r| r.name.clone())
             .unwrap_or_default();
-        self.desk
-            .finish(format!("已完成   ·   {:.1} 秒", s.seconds));
-        self.persist_history();
+        self.desk.current = None;
         self.task.last = Some(s);
         self.task.last_ok = true;
         let mut vault_error = None;
@@ -387,7 +372,7 @@ impl App {
         }
     }
 
-    pub(super) fn prompt_for_archive(&mut self, record: Record, wrong: bool) {
+    pub(super) fn prompt_for_archive(&mut self, record: PendingJob, wrong: bool) {
         let source = record.opts.inputs.first();
         let suggested = source.and_then(|path| self.pw.vault.matching_archive(path));
         let attempted = record.opts.password.as_deref().unwrap_or_default();
@@ -412,7 +397,7 @@ impl App {
             focus: true,
             pick: false,
         });
-        self.ui.dlg_t0 = Instant::now();
+        self.ui.pw_session += 1;
         self.ask_attention();
     }
 
@@ -424,7 +409,7 @@ impl App {
             let mut items = items.clone();
             items.retain(|(index, _)| *index < total);
             let count = items.len();
-            self.desk.failed = Some(view::desk::FailedBatch {
+            self.desk.failed = Some(queue::FailedBatch {
                 record: current.clone(),
                 items,
             });
@@ -448,15 +433,9 @@ impl App {
         if !self.desk.queue.waiting.is_empty() {
             self.desk.queue.hold = true;
         }
-        let retry = self.desk.current.clone();
+        let retry = self.desk.current.take();
         self.desk.details = true;
-        self.desk.finish(if cancelled {
-            "已取消".into()
-        } else {
-            format!("失败   ·   {msg}")
-        });
-        self.persist_history();
-        // 任务窗口把它顶在列表上方：用户先看到原因，再看清单
+        self.taskwin.only_err = !cancelled;
         self.taskwin.err = Some(if cancelled {
             ("任务已取消，未完成的文件没有写入。".into(), false)
         } else {
@@ -537,7 +516,7 @@ pub(super) mod tests {
     use super::*;
     use std::{fs, io::Write, time::Duration};
 
-    fn run(record: &Record) -> Result<Summary, engine::Fail> {
+    fn run(record: &PendingJob) -> Result<Summary, engine::Fail> {
         let gate = Conflicts::routed(record.route);
         gate.set_policy(record.policy);
         let job = engine::start_with(record.opts.clone(), gate);
@@ -559,7 +538,7 @@ pub(super) mod tests {
         zip.finish().unwrap();
     }
 
-    pub(in crate::app) fn extraction(inputs: Vec<PathBuf>, out_dir: PathBuf) -> Record {
+    pub(in crate::app) fn extraction(inputs: Vec<PathBuf>, out_dir: PathBuf) -> PendingJob {
         let opts = JobOptions {
             mode: Mode::Extract,
             format: Format::Zip,
@@ -582,7 +561,7 @@ pub(super) mod tests {
             password: None,
             entries: None,
         };
-        Record::new(opts, Route::Direct, Some(ConflictAct::Skip))
+        PendingJob::new(opts, Route::Direct, Some(ConflictAct::Skip))
     }
 
     #[test]
@@ -604,7 +583,7 @@ pub(super) mod tests {
         assert!(items
             .iter()
             .all(|(_, e)| matches!(e, engine::Fail::WrongPassword)));
-        let mut batch = view::desk::FailedBatch { record, items };
+        let mut batch = queue::FailedBatch { record, items };
         for (index, pw) in [(2, "three"), (1, "two")] {
             let retry = batch.retry(Some(index)).unwrap().with_password(pw.into());
             assert_eq!(retry.name, format!("{pw}.zip"));
@@ -618,43 +597,6 @@ pub(super) mod tests {
             assert!(!root.join(format!("{name} (2)")).exists());
         }
         fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn history_restores_settings_without_password_or_once_only_overwrite() {
-        let mut record =
-            extraction(vec!["a.zip".into()], "output".into()).with_password("pw".into());
-        record.route = Route::SourceFolders;
-        record.policy = Some(ConflictAct::Overwrite);
-        let mut desk = view::desk::Desk::default();
-        desk.current = Some(record);
-        desk.finish("ok".into());
-        let mut saved = desk.history.remove(0);
-        assert!(saved.opts.password.is_none() && saved.encrypted);
-        saved.restore_extraction(&mut desk);
-        assert_eq!(desk.route(true), Route::SourceFolders);
-        assert_eq!(desk.conflict, None);
-        saved.policy = Some(ConflictAct::Skip);
-        saved.restore_extraction(&mut desk);
-        assert_eq!(desk.conflict, Some(ConflictAct::Skip));
-        saved.opts.mode = Mode::Compress;
-        saved.opts.format = Format::SevenZ;
-        saved.opts.algo = Algo::Xz;
-        saved.opts.level = 7;
-        saved.opts.out_name = Some("backup.7z".into());
-        saved.opts.head_encrypt = true;
-        saved.opts.volume_mb = 123;
-        saved.opts.dict_mb = 64;
-        let restored = saved.restore_compression(true);
-        assert_eq!(restored.format, Format::SevenZ);
-        assert_eq!(restored.algo, Algo::Xz);
-        assert_eq!(
-            (restored.level, restored.vol_mb, restored.dict_mb),
-            (7, 123, 64)
-        );
-        assert!(restored.head_encrypt && restored.open_after);
-        assert_eq!(restored.out_dir, "output");
-        assert_eq!(restored.out_name, "backup.7z");
     }
 
     #[test]
@@ -694,7 +636,7 @@ pub(super) mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].0, 0);
         assert!(out.join("good/selected.txt").is_file());
-        let batch = view::desk::FailedBatch { record, items };
+        let batch = queue::FailedBatch { record, items };
         archive(&bad, "pw");
         let retry = batch.retry(None).unwrap();
         assert_eq!(retry.opts.inputs, [bad]);

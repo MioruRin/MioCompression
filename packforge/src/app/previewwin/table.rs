@@ -1,4 +1,26 @@
 use super::*;
+#[derive(Clone, Copy)]
+struct Columns {
+    name: f32,
+    modified: Option<f32>,
+    kind: f32,
+    size: f32,
+}
+impl Columns {
+    fn at(row: Rect) -> Self {
+        let size = row.right() - 18.;
+        let kind = size - 126.;
+        Self {
+            name: row.left() + 39.,
+            modified: (row.width() >= 550.).then_some(kind - 146.),
+            kind,
+            size,
+        }
+    }
+    fn name_width(self) -> f32 {
+        (self.modified.unwrap_or(self.kind) - self.name - 16.).max(50.)
+    }
+}
 
 pub(super) fn table(
     app: &mut App,
@@ -29,11 +51,33 @@ pub(super) fn table(
     let off = sp.off;
     let first = (off / ROW_H).floor() as usize;
     let last = (((off + r.height()) / ROW_H).ceil() as usize + 1).min(n);
-    let row_at = |i: usize| {
+    let places = widgets::flow(
+        s.ui,
+        ("entries", &app.pv.path, &app.pv.dir),
+        n,
+        (first..last).map(|i| {
+            (
+                i,
+                if i < dirs.len() {
+                    dirs[i].as_str()
+                } else {
+                    files[i - dirs.len()].name.as_str()
+                },
+            )
+        }),
+    );
+    let target = |i: usize| {
         Rect::from_min_size(
             Pos2::new(r.left(), r.top() + i as f32 * ROW_H - off),
             Vec2::new(r.width(), ROW_H),
         )
+    };
+    let row_at = |i: usize| {
+        if (first..last).contains(&i) {
+            places[i - first].rect(target(i))
+        } else {
+            target(i)
+        }
     };
     paint_selection(app, &s, p, first..last, row_at, |i| {
         if i < dirs.len() {
@@ -43,12 +87,21 @@ pub(super) fn table(
         }
     });
     for i in first..last {
-        let row = row_at(i);
         let is_dir = i < dirs.len();
         let file = (!is_dir).then(|| &files[i - dirs.len()]);
         let name = file.map_or_else(|| dirs[i].as_str(), |f| f.name.as_str());
-        let resp =
-            s.ui.interact(row, egui::Id::new(("pv-row", i)), Sense::click_and_drag());
+        let mut child = s.ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt((name, i))
+                .max_rect(target(i)),
+        );
+        let row = places[i - first].apply(&mut child, target(i));
+        let s = Sk::new(&mut child, s.pal, s.o, s.k);
+        let resp = s.ui.interact(
+            row,
+            egui::Id::new(("pv-row", name, i)),
+            Sense::click_and_drag(),
+        );
         paint_entry(
             app,
             &s,
@@ -66,49 +119,50 @@ pub(super) fn table(
 }
 
 pub(super) fn paint_header(sk: &Sk, p: &Pal, header: Rect, r: Rect) {
-    let tall = r.width() >= 550.;
+    let cols = Columns::at(r);
     let cy = header.center().y;
-    sk.fill(header, 0., theme::mix(p.surface, p.bg, 0.3));
+    widgets::table_header(sk.ui, p, header);
     sk.text(
-        r.left() + 40.,
+        cols.name,
         cy,
         Align2::LEFT_CENTER,
         "名称",
-        theme::ui(11.5),
+        theme::ui(12.),
         p.text3,
     );
-    if tall {
+    if let Some(date) = cols.modified {
         sk.text(
-            r.right() - 290.,
+            date,
             cy,
             Align2::LEFT_CENTER,
             "修改时间",
-            theme::ui(11.5),
+            theme::ui(12.),
             p.text3,
         );
     }
     sk.text(
-        r.right() - 146.,
+        cols.kind,
         cy,
         Align2::LEFT_CENTER,
         "类型",
-        theme::ui(11.5),
+        theme::ui(12.),
         p.text3,
     );
     sk.text(
-        r.right() - 24.,
+        cols.size,
         cy,
         Align2::RIGHT_CENTER,
         "大小",
-        theme::ui(11.5),
+        theme::ui(12.),
         p.text3,
     );
 }
 
 fn selected_row(sk: &Sk, p: &Pal, r: Rect) {
-    sk.fill(r, 0., p.sel);
+    let r = r.shrink2(Vec2::new(0., 1.));
+    sk.fill(r, theme::RADIUS as f32, p.sel);
     sk.fill(
-        Rect::from_min_size(r.min + egui::vec2(0., 5.), egui::vec2(3., r.height() - 10.)),
+        Rect::from_min_size(r.min + egui::vec2(1., 8.), egui::vec2(3., r.height() - 16.)),
         0.,
         p.mark,
     );
@@ -156,13 +210,13 @@ pub(super) fn paint_entry(
         preview::base_of(name)
     };
     let cy = row.center().y;
-    let tall = row.width() >= 550.;
+    let cols = Columns::at(row);
     let on = app.pv.sel.iter().any(|n| n == name);
-    let hv = widgets::anim_bool(
+    let hv = widgets::motion(
         s.ui.ctx(),
         resp.id.with("h"),
         s.ui.rect_contains_pointer(row),
-        0.1,
+        widgets::Motion::Hover,
     );
     if on {
         if app.pv.sel.len() > 1 {
@@ -176,73 +230,78 @@ pub(super) fn paint_entry(
         );
     }
 
-    s.icon(
-        egui::pos2(row.left() + 20.0, cy),
-        15.0,
+    widgets::entry_glyph(
+        &s.painter(),
+        p,
+        egui::pos2(s.x(row.left() + 20.), s.y(cy)),
         widgets::file_icon(name, is_dir),
-        if on { p.accent } else { p.text3 },
-        1.7,
-        p.bg,
     );
-    let name_w = (row.width() - if tall { 346. } else { 202. }).max(50.);
-    s.text_clip(
-        row.left() + 40.0,
-        cy,
-        name_w,
-        display,
-        theme::ui(13.0),
-        p.text,
-    );
+    let name_w = cols.name_width();
+    let font = theme::ui(13.);
+    let shown = widgets::compact_filename(s.ui, display, &font, s.w(name_w));
+    if shown != display {
+        resp.clone().on_hover_text(name);
+    }
+    s.text(cols.name, cy, Align2::LEFT_CENTER, &shown, font, p.text);
     // 暂存标记压在最上面：待删除的名字划一道，一眼看得出哪些改动还没落地
     let mark = staged_mark(app, name);
     if mark.is_some() {
-        let tw = s.measure(display, &theme::ui(12.0)).min(name_w);
+        let tw = s.measure(&shown, &theme::ui(13.0));
         s.ui.painter().line_segment(
             [
-                Pos2::new(row.left() + 40.0, cy + 0.5),
-                Pos2::new(row.left() + 40.0 + tw, cy + 0.5),
+                Pos2::new(cols.name, cy + 0.5),
+                Pos2::new(cols.name + tw, cy + 0.5),
             ],
             Stroke::new(1.0, p.warn),
         );
     }
-    if tall && !is_dir {
+    if let Some(date) = cols.modified.filter(|_| !is_dir) {
         s.text(
-            row.right() - 290.,
+            date,
             cy,
             Align2::LEFT_CENTER,
             preview::fmt_time(file.and_then(|(_, time)| time)),
-            theme::mono(11.),
+            theme::ui(12.),
             p.text3,
         );
     }
     let kind = widgets::file_kind(name, is_dir);
     s.text_clip(
-        row.right() - 146.,
+        cols.kind,
         cy,
         48.,
         mark.unwrap_or(&kind),
-        theme::ui(11.5),
+        theme::ui(12.),
         if mark.is_some() { p.warn } else { p.text2 },
     );
     {
         s.text(
-            row.right() - 24.,
+            cols.size,
             cy,
             Align2::RIGHT_CENTER,
-            file.map_or_else(|| "—".into(), |(size, _)| widgets::human_bytes(size)),
+            file.map_or_else(String::new, |(size, _)| widgets::human_bytes(size)),
             theme::mono(11.5),
             p.text2,
         );
     }
     s.fill(
         Rect::from_min_size(
-            row.left_bottom() + Vec2::new(16., -1.),
-            Vec2::new(row.width() - 32., 1.),
+            row.left_bottom() + Vec2::new(39., -1.),
+            Vec2::new(row.width() - 50., 1.),
         ),
         0.,
-        theme::mix(p.bg, p.divider, 0.56),
+        theme::mix(p.bg, p.divider, 0.25),
     );
     if resp.hovered() {
         s.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+}
+
+#[test]
+fn table_columns_keep_file_names_readable() {
+    for width in [380., 406., 549., 550., 900., 1440.] {
+        let c = Columns::at(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, ROW_H)));
+        assert!(c.name_width() >= 176.);
+        assert!((c.size - c.kind - 126.).abs() < 0.01);
     }
 }

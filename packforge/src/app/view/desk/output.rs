@@ -28,37 +28,33 @@ pub(super) fn start_action(app: &App, ui: &mut Ui, p: &Pal, r: Rect, ext: bool) 
 }
 
 pub(super) fn output_status(app: &mut App, ui: &mut Ui, p: &Pal, r: Rect, ext: bool) {
-    if app.list().is_empty() {
-        ui.scope_builder(
+    let empty = app.list().is_empty();
+    let ui = &mut widgets::pane(ui, "result-line", r);
+    widgets::refresh_content(ui, "output-path", (empty, app.opt.format.code(), ext));
+    if empty {
+        let mut tools = ui.new_child(
             egui::UiBuilder::new()
+                .id_salt("input-keys")
                 .max_rect(r)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
-            |ui| {
-                for (i, (key, label)) in [
-                    (
-                        Command::AddFiles.keys(),
-                        if ext {
-                            "添加压缩包"
-                        } else {
-                            "添加文件"
-                        },
-                    ),
-                    (Command::AddFolder.keys(), "添加文件夹"),
-                ]
-                .iter()
-                .enumerate()
-                {
-                    if i > 0 {
-                        if ext || ui.available_width() < 200. {
-                            break;
-                        }
-                        ui.add_space(10.);
-                    }
-                    widgets::keycap(ui, p, key);
-                    caption(ui, p, *label);
-                }
+        );
+        tools.spacing_mut().item_spacing.x = 8.;
+        let mut shortcut = |keys: &str, action: &str| {
+            widgets::keycap(&mut tools, p, keys);
+            tools.label(T::new(action).font(theme::ui(12.)).color(p.text3));
+            tools.add_space(10.);
+        };
+        shortcut(
+            Command::AddFiles.keys(),
+            if ext {
+                "添加压缩包"
+            } else {
+                "添加文件"
             },
         );
+        if !ext && r.width() >= 300. {
+            shortcut(Command::AddFolder.keys(), "添加文件夹");
+        }
         return;
     }
     let blocked = app.start_blocker();
@@ -72,72 +68,110 @@ pub(super) fn output_status(app: &mut App, ui: &mut Ui, p: &Pal, r: Rect, ext: b
         destination
     };
     let mut bounds = r;
-    if !per_source && blocked.is_none() {
+    let compact = r.width() < 532.;
+    if !per_source {
         let mut actions = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(r)
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
-        actions.spacing_mut().item_spacing.x = 4.;
-        if widgets::file_action(&mut actions, p, Some(Ic::Folder), "打开输出目录", 0., false)
-            .clicked()
-        {
-            let folder = app.resolve_out();
-            if folder.is_dir() {
-                crate::sysdlg::reveal_dir(&folder);
-            } else {
-                app.toast("输出目录尚不存在或无法访问", true);
-            }
+        actions.spacing_mut().item_spacing.x = 3.;
+        if widgets::quiet_action(&mut actions, p, "浏览…", false).clicked() {
+            app.pick(PendingPick::BrowseOut);
         }
-        if widgets::quiet_action(&mut actions, p, "复制路径", false)
-            .on_hover_text(&actual_path)
-            .clicked()
-        {
-            ui.ctx().copy_text(actual_path);
-            app.toast("已复制输出路径", false);
+        if blocked.is_none() {
+            let (copy, open) = if compact {
+                let button = widgets::file_action(&mut actions, p, None, "输出操作", 0., false);
+                let selected = widgets::row_menu(
+                    &mut actions,
+                    p,
+                    &button,
+                    &[
+                        ("复制路径", Ic::Copy, (true, false)),
+                        ("打开输出目录", Ic::Folder, (false, true)),
+                    ],
+                    false,
+                );
+                selected.unwrap_or_default()
+            } else {
+                let open = widgets::file_action(
+                    &mut actions,
+                    p,
+                    Some(Ic::Folder),
+                    "打开输出目录",
+                    0.,
+                    false,
+                )
+                .clicked();
+                let copy =
+                    widgets::file_action(&mut actions, p, Some(Ic::Copy), "复制路径", 0., false)
+                        .on_hover_text(&actual_path)
+                        .clicked();
+                (copy, open)
+            };
+            if open {
+                let folder = app.resolve_out();
+                if folder.is_dir() {
+                    crate::sysdlg::reveal_dir(&folder);
+                } else {
+                    app.toast("输出目录尚不存在或无法访问", true);
+                }
+            }
+            if copy {
+                ui.ctx().copy_text(actual_path);
+                app.toast("已复制输出路径", false);
+            }
         }
         bounds.max.x = actions.available_rect_before_wrap().right() - 8.;
     }
-    let (label, line, ink, ic) = if let Some(reason) = blocked {
-        ("请检查设置", reason, p.warn, Ic::Warn)
+    if let Some(reason) = blocked {
+        let x = bounds.left() + 34.;
+        widgets::icon(
+            ui.painter(),
+            bounds.left_center() + vec2(12., 0.),
+            19.,
+            Ic::Warn,
+            p.warn,
+            1.5,
+            p.bg,
+        );
+        let text = widgets::ellipsize(ui, reason, &theme::ui(13.), (bounds.right() - x).max(1.));
+        ui.painter().text(
+            Pos2::new(x, bounds.center().y),
+            Align2::LEFT_CENTER,
+            &text,
+            theme::ui(13.),
+            p.warn,
+        );
+        if text != reason {
+            ui.interact(bounds, ui.id().with("result"), Sense::hover())
+                .on_hover_text(reason);
+        }
+        return;
+    }
+    let (name, location, icon) = if ext {
+        let title = if route.smart() {
+            "解压位置 · 智能整理"
+        } else {
+            "解压位置"
+        };
+        (title.to_string(), display.clone(), Ic::Folder)
     } else {
         (
-            if ext { "解压位置" } else { "输出文件" },
-            display.as_str(),
-            p.text3,
-            Ic::FolderOutput,
+            app.out_file_name(),
+            app.resolve_out().display().to_string().replace('/', "\\"),
+            Ic::Zip,
         )
     };
-    widgets::icon(
-        ui.painter(),
-        bounds.left_center() + vec2(10., 0.),
-        18.,
-        ic,
-        ink,
-        1.6,
-        p.bg,
-    );
-    let x = bounds.left() + 28.;
-    ui.painter().text(
-        Pos2::new(x, bounds.center().y - 11.),
-        Align2::LEFT_CENTER,
-        label,
-        theme::ui(12.),
-        ink,
-    );
-    let fit = if blocked.is_some() {
-        widgets::ellipsize
-    } else {
-        widgets::compact_destination
-    };
-    let text = fit(ui, line, &theme::ui(13.), (bounds.right() - x).max(10.));
-    ui.painter().text(
-        Pos2::new(x, bounds.center().y + 10.),
-        Align2::LEFT_CENTER,
-        text,
-        theme::ui(13.),
-        p.text,
+    widgets::source_location(
+        ui,
+        p,
+        bounds,
+        icon,
+        &name,
+        if ext { "" } else { "输出到" },
+        &location,
     );
     ui.interact(bounds, ui.id().with("result"), Sense::hover())
-        .on_hover_text(line);
+        .on_hover_text(display);
 }

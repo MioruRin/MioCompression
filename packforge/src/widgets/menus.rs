@@ -14,12 +14,12 @@ fn paint_menu_row(
     let row = res.rect.shrink2(egui::vec2(0., 1.));
     let enabled = res.enabled();
     let hot = enabled && (res.hovered() || res.has_focus());
-    let t = motion(ui.ctx(), res.id.with("highlight"), hot, 0.12);
+    let t = motion(ui.ctx(), res.id.with("highlight"), hot, Motion::Hover);
     let press = motion(
         ui.ctx(),
         res.id.with("press"),
         res.is_pointer_button_down_on(),
-        0.07,
+        Motion::Press,
     );
     let painter = ui.painter();
     let y = row.center().y;
@@ -33,14 +33,14 @@ fn paint_menu_row(
     };
     // 有图标的行留出图标槽；没有图标的取值列表文字直接贴左，不再空一列。
     let text_x = if ic.is_some() {
-        row.left() + 36.
+        row.left() + 37.
     } else {
-        row.left() + 11.
+        row.left() + theme::TEXT_INSET
     };
     if let Some(ic) = ic {
-        icon(
+        animated_icon(
             painter,
-            Pos2::new(row.left() + 18., y),
+            Pos2::new(row.left() + 20., y),
             16.,
             ic,
             if !enabled {
@@ -48,13 +48,13 @@ fn paint_menu_row(
             } else if selected {
                 p.accent
             } else {
-                theme::mix(p.text3, p.accent, t)
+                theme::mix(p.text2, p.accent, t)
             },
             1.5,
-            p.card,
+            icon_intent(res),
         );
     }
-    let small = theme::ui(11.);
+    let small = theme::mono(11.);
     let reserve = if hint.is_empty() {
         0.
     } else {
@@ -73,8 +73,8 @@ fn paint_menu_row(
             .width()
             + 12.
     };
-    let right = row.right() - 6. - reserve;
-    value_text(ui, p, label, Pos2::new(text_x, y), right, fg);
+    let right = row.right() - if selected { 32. } else { 12. } - reserve;
+    value_text(ui, label, Pos2::new(text_x, y), right, fg);
     if hot {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -113,27 +113,32 @@ pub fn popup_menu(
     header: &str,
     items: &[(&str, Option<Ic>, &str)],
 ) -> (bool, Option<usize>) {
-    const W: f32 = 196.0;
+    const W: f32 = 216.;
     const ROW: f32 = MENU_ROW;
-    const HEAD: f32 = 27.0;
-    let frame = egui::Frame::popup(&ctx.style());
+    const HEAD: f32 = 33.;
+    let frame = egui::Frame::popup(&ctx.style())
+        .inner_margin(controls::MENU_PAD)
+        .corner_radius(10);
     let pad = frame.inner_margin.leftf();
     let h = HEAD + items.len() as f32 * ROW + pad * 2.0;
     let screen = ctx.screen_rect();
     // 贴边时往回夹：菜单不能被挤出窗口
     let x = at.x.min(screen.right() - W - 8.0).max(screen.left() + 8.0);
     let y = at.y.min(screen.bottom() - h - 8.0).max(screen.top() + 8.0);
-    let mr = Rect::from_min_size(Pos2::new(x, y), Vec2::new(W, h));
+    let phase = arrival(ctx, Id::new(("popup", header)), Motion::Menu);
+    let lift = if y + h / 2. < at.y { 3. } else { -3. };
+    let mr = Rect::from_min_size(Pos2::new(x, y + lift * (1. - phase)), Vec2::new(W, h));
 
-    let ui = crate::layout::overlay_ui(ctx, "popup-menu", mr.expand(40.0));
+    let mut ui = crate::layout::overlay_ui(ctx, "popup-menu", mr.expand(40.0));
+    ui.multiply_opacity(phase);
     let painter = ui.painter().clone();
     painter.add(frame.paint(mr - frame.total_margin()));
     painter.text(
-        Pos2::new(mr.left() + 12.0, mr.top() + HEAD * 0.5),
+        Pos2::new(mr.left() + pad + 12., mr.top() + HEAD * 0.5),
         Align2::LEFT_CENTER,
         // 标题只当提示用：超长文件名必须省略，不能顶出弹窗边界
-        ellipsize(&ui, header, &theme::ui(10.5), W - 24.0),
-        theme::ui(10.5),
+        ellipsize(&ui, header, &theme::ui(11.5), W - 24.0),
+        theme::ui(11.5),
         p.text3,
     );
     painter.rect_filled(
@@ -167,38 +172,16 @@ pub fn popup_menu(
     (!(outside || esc || chosen.is_some()), chosen)
 }
 
-// 触发框与列表共用首列宽度，格式说明不参与主标签的对齐。
-fn value_text(ui: &Ui, p: &Pal, label: &str, at: Pos2, right: f32, fg: Color32) {
-    let width = (right - at.x).max(0.);
-    let pair = label
-        .split_once(" · ")
-        .map(|(name, detail)| (name.trim(), detail.trim()));
-    let title = pair.map_or(label, |(name, _)| name);
-    let font = if pair.is_some() {
-        theme::semibold(13.)
-    } else {
-        theme::ui(13.)
-    };
-    let text = ellipsize(ui, title, &font, width);
+// 短格式名共用首列宽度，长标签保留完整文字与说明之间的间距。
+fn value_text(ui: &Ui, label: &str, at: Pos2, right: f32, fg: Color32) {
+    let font = theme::ui(13.);
+    let text = ellipsize(ui, label, &font, (right - at.x).max(0.));
     ui.painter().text(at, Align2::LEFT_CENTER, text, font, fg);
-    if let Some((_, detail)) = pair {
-        let font = theme::ui(12.);
-        if width >= 100. {
-            let text = ellipsize(ui, detail, &font, width - 68.);
-            ui.painter().text(
-                at + Vec2::new(68., 0.),
-                Align2::LEFT_CENTER,
-                text,
-                font,
-                p.text3,
-            );
-        }
-    }
 }
 
-fn menu_arrow(ui: &Ui, r: Rect, color: Color32, phase: f32) {
-    let c = r.right_center() - Vec2::new(17., 0.5);
-    chevron(ui, c, color, 1. + phase * 2.);
+pub enum MenuBody {
+    Choices(f32),
+    Search(f32),
 }
 
 pub fn show_dropdown(
@@ -207,72 +190,76 @@ pub fn show_dropdown(
     key: &str,
     width: f32,
     title: &str,
-    height: f32,
+    body: MenuBody,
     menu: impl FnOnce(&mut Ui),
 ) -> Response {
+    let (height, search) = match body {
+        MenuBody::Choices(height) => (height, false),
+        MenuBody::Search(height) => (height, true),
+    };
     let id = ui.make_persistent_id(key).with("popup");
     #[cfg(feature = "shot")]
     if std::env::var("MIO_OPEN").is_ok_and(|v| v.split(',').any(|x| x.trim() == key)) {
         ui.memory_mut(|m| m.open_popup(id));
     }
-    let (r, resp) = ui.allocate_exact_size(Vec2::new(width, theme::CONTROL_H), Sense::click());
-    resp.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, ui.is_enabled(), title)
-    });
-    if resp.clicked() {
-        ui.memory_mut(|m| m.toggle_popup(id));
+    controls::Dropdown {
+        id,
+        width,
+        height,
+        title,
+        search,
     }
-    let open = ui.memory(|m| m.is_popup_open(id));
-    let phase = motion(ui.ctx(), id.with("arrow"), open, 0.14);
-    let hover = action_motion(&resp);
-    let text = theme::mix(p.text2, p.accent, hover);
-    let header = |ui: &Ui| {
-        value_text(
-            ui,
-            p,
-            title,
-            r.left_center() + Vec2::new(12., 0.),
-            r.right() - 30.,
-            p.text,
-        );
-        menu_arrow(ui, r, text, phase);
-    };
-    ui.painter().rect_filled(r, theme::RADIUS, p.card);
-    field_line(
+    .show(
         ui,
         p,
-        r,
-        resp.id,
-        resp.has_focus(),
-        theme::mix(p.field, p.accent, 0.32 * hover),
-    );
-    header(ui);
-    controls::Popup {
-        phase,
-        id,
-        height,
-        search: key == "archive-extension",
-        card: p.card,
-        border: p.border,
-    }
-    .show(ui, &resp, header, menu);
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        |ui, r| {
+            value_text(
+                ui,
+                title,
+                r.left_center() + Vec2::new(theme::TEXT_INSET, 0.),
+                r.right() - 32.,
+                p.text,
+            );
+        },
+        menu,
+    )
 }
 
 pub fn choice<V: PartialEq + Copy>(ui: &mut Ui, p: &Pal, key: &str, v: &mut V, all: &[(V, &str)]) {
+    grouped_choice(ui, p, key, v, all, None);
+}
+pub fn grouped_choice<V: PartialEq + Copy>(
+    ui: &mut Ui,
+    p: &Pal,
+    key: &str,
+    v: &mut V,
+    all: &[(V, &str)],
+    split: Option<usize>,
+) {
     let title = all
         .iter()
         .find(|a| a.0 == *v)
         .map(|a| a.1)
         .unwrap_or("自定义");
     let width = ui.available_width();
-    let height = all.len().min(8) as f32 * MENU_ROW;
+    let height = all.len().min(8) as f32 * MENU_ROW + if split.is_some() { 11. } else { 0. };
     let selected = all.iter().position(|(value, _)| v == value).unwrap_or(0);
     let id = ui.make_persistent_id(key).with("popup");
     let (cursor, accept) = controls::menu_keyboard(ui, id, selected, all.len());
-    show_dropdown(ui, p, key, width, title, height, |ui| {
+    show_dropdown(ui, p, key, width, title, MenuBody::Choices(height), |ui| {
         for (i, (value, label)) in all.iter().enumerate() {
+            if split == Some(i) {
+                menu_separator(ui, p);
+            }
             let row = menu_item(ui, p, label, None, *v == *value);
+            row.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::SelectableLabel,
+                    ui.is_enabled(),
+                    *v == *value,
+                    *label,
+                )
+            });
             if cursor == Some(i) {
                 row.scroll_to_me(None);
                 ui.painter().rect_stroke(
@@ -288,4 +275,62 @@ pub fn choice<V: PartialEq + Copy>(ui: &mut Ui, p: &Pal, key: &str, v: &mut V, a
             }
         }
     });
+}
+
+/// Row commands use the same focus, menu spacing and checks as form choices.
+pub fn row_menu<T: Copy>(
+    ui: &mut Ui,
+    p: &Pal,
+    trigger: &Response,
+    items: &[(&str, Ic, T)],
+    requested: bool,
+) -> Option<T> {
+    let id = trigger.id.with("row-commands");
+    #[cfg(feature = "shot")]
+    if !ui.memory(|m| m.any_popup_open())
+        && ui.is_rect_visible(trigger.rect)
+        && std::env::var("MIO_OPEN")
+            .is_ok_and(|name| items.first().is_some_and(|item| item.0 == name))
+    {
+        ui.memory_mut(|m| m.open_popup(id));
+    }
+    let open = ui.memory(|m| m.is_popup_open(id));
+    let (cursor, accept) = controls::menu_keyboard(ui, id, 0, items.len());
+    if requested || (trigger.clicked() && !accept) {
+        ui.memory_mut(|m| m.toggle_popup(id));
+    }
+    let shown = ui.memory(|m| m.is_popup_open(id));
+    let phase = motion(ui.ctx(), id.with("menu"), shown, Motion::Menu);
+    let mut result = None;
+    let width = 186.;
+    let mut anchor = trigger.clone();
+    anchor.rect = anchor
+        .rect
+        .with_min_x((anchor.rect.right() - width).max(4.));
+    controls::MenuPanel {
+        id,
+        width,
+        height: MENU_ROW * items.len() as f32,
+        phase,
+        search: false,
+    }
+    .show(ui, p, &anchor, |ui| {
+        for (i, (name, ic, command)) in items.iter().enumerate() {
+            let row = menu_item(ui, p, name, Some(*ic), false);
+            if cursor == Some(i) {
+                row.scroll_to_me(None);
+                ui.painter().rect_stroke(
+                    row.rect.shrink(1.),
+                    theme::RADIUS,
+                    Stroke::new(1., p.accent),
+                    StrokeKind::Inside,
+                );
+            }
+            if open && (row.clicked() || accept && cursor == Some(i)) {
+                result = Some(*command);
+                ui.memory_mut(|m| m.close_popup());
+            }
+        }
+    });
+    result
 }

@@ -75,86 +75,82 @@ pub(super) fn switch_format(app: &mut App, f: Format) {
     preset(app, 1);
 }
 
-// Reserve a shared trailing column without stretching short controls across the page.
-const CONTROL_COLUMN: f32 = 204.;
-const MAIN_FORM: &str = "desk-main-settings";
-pub(super) fn main_form() -> egui::UiBuilder {
-    egui::UiBuilder::new().ui_stack_info(egui::UiStackInfo::default().with_tag(MAIN_FORM))
-}
-fn main_settings(ui: &Ui) -> bool {
-    ui.stack()
-        .iter()
-        .any(|node| node.tags().contains(MAIN_FORM))
-}
-fn main_column(width: f32) -> f32 {
-    (width * 0.56).clamp(CONTROL_COLUMN, 320.)
-}
-fn align_control(ui: &mut Ui) {
-    let target = if main_settings(ui) {
-        main_column(ui.max_rect().width())
+use widgets::{field_note, form_field};
+
+fn preference_row(ui: &mut Ui, p: &Pal, active: Option<usize>, suggest: bool) -> Option<usize> {
+    let title = if active.is_none() {
+        "压缩偏好 · 自定义"
     } else {
-        (ui.max_rect().width() * 0.52).clamp(204., 320.)
+        "压缩偏好"
     };
-    ui.add_space((ui.available_width() - target).max(0.));
-}
-
-fn preference_row(ui: &mut Ui, p: &Pal, active: Option<usize>) -> Option<usize> {
-    let labels = ["快速", "平衡", "极限"];
-    let width = ui.available_width();
-    let choices = |ui: &mut Ui| {
-        widgets::segmented_ex(
-            ui,
-            p,
-            "level",
-            &labels,
-            active.unwrap_or(usize::MAX),
-            main_settings(ui).then_some(main_column(width) / 3.),
-        )
-    };
-    // 自定义提示与档位共用固定行高，滑杆跨过预设值时不改变布局。
-    if width < 276. {
-        ui.horizontal(|ui| {
-            field_label(ui, p, "压缩偏好");
-            if active.is_none() {
-                caption(ui, p, "自定义参数");
-            }
-        });
-        return choices(ui);
-    }
-    ui.horizontal(|ui| {
-        let title = match active {
-            None if width >= 350. => "压缩偏好  ·  自定义",
-            None => "自定义参数",
-            Some(_) => "压缩偏好",
+    let fast = if suggest && active != Some(0) {
+        let action = if active.is_none() && ui.available_width() < 180. {
+            "快速"
+        } else {
+            "改用快速"
         };
-        field_label(ui, p, title);
-        align_control(ui);
-        choices(ui)
-    })
-    .inner
+        widgets::field_action(ui, p, title, action, "这些文件已经压缩过，点击改用快速模式")
+    } else {
+        widgets::field_caption(ui, p, title);
+        false
+    };
+    let chosen = widgets::segmented_choice(
+        ui,
+        p,
+        "level",
+        &["快速", "平衡", "极限"],
+        active.unwrap_or(usize::MAX),
+        None,
+    );
+    if fast {
+        Some(0)
+    } else {
+        chosen
+    }
 }
-
 fn formats(app: &mut App, ui: &mut Ui, p: &Pal) {
     let mut f = app.opt.format;
-    ui.horizontal(|ui| {
-        field_label(ui, p, "输出格式");
-        align_control(ui);
-        widgets::choice(
-            ui,
-            p,
-            "format",
-            &mut f,
-            &[
-                (Format::Zip, "ZIP   ·   通用兼容"),
-                (Format::SevenZ, "7z   ·   高压缩率"),
-                (Format::Csa, "CSA   ·   高速多核"),
-                (Format::Tar, "TAR   ·   打包归档"),
-                (Format::Sfx, "EXE   ·   自解压程序"),
-                (Format::Raw, "单文件流   ·   仅一个文件"),
-            ],
-        );
+    let fixed = matches!(f, Format::Sfx | Format::Zip | Format::SevenZ);
+    let active = (0..3).find(|&i| {
+        let (algo, level) = profile(f, i);
+        level == app.opt.level && (fixed || algo == app.opt.algo)
     });
-    if f != app.opt.format {
+    let suggest_fast = !app.list().is_empty()
+        && app.list().iter().take(40).all(|v| {
+            v.extension().is_some_and(|e| {
+                matches!(
+                    e.to_string_lossy().to_ascii_lowercase().as_str(),
+                    "mp4" | "jpeg" | "jpg" | "7z" | "zip" | "png" | "webp" | "mkv" | "mp3"
+                )
+            })
+        })
+        && !(f == Format::Tar && app.opt.algo == Algo::Store);
+    let (_, chosen) = widgets::field_pair(
+        ui,
+        widgets::FieldPair::FormatPreset,
+        |ui| {
+            form_field(ui, p, "输出格式", "", |ui| {
+                widgets::grouped_choice(
+                    ui,
+                    p,
+                    "format",
+                    &mut f,
+                    &[
+                        (Format::Zip, "ZIP"),
+                        (Format::SevenZ, "7z"),
+                        (Format::Csa, "CSA"),
+                        (Format::Tar, "TAR"),
+                        (Format::Sfx, "EXE"),
+                        (Format::Raw, "单文件流"),
+                    ],
+                    Some(4),
+                );
+            })
+        },
+        |ui| preference_row(ui, p, active, suggest_fast),
+    );
+    let format_changed = f != app.opt.format;
+    if format_changed {
         if !matches!(f, Format::Sfx | Format::Zip | Format::SevenZ)
             && (app.desk.encrypt || !app.pw.comp_pw.is_empty() || !app.pw.comp_pw2.is_empty())
         {
@@ -170,41 +166,17 @@ fn formats(app: &mut App, ui: &mut Ui, p: &Pal) {
     {
         switch_format(app, Format::Zip);
     }
-    let suggest_fast = !app.list().is_empty()
-        && app.list().iter().take(40).all(|v| {
-            v.extension().is_some_and(|e| {
-                matches!(
-                    e.to_string_lossy().to_ascii_lowercase().as_str(),
-                    "mp4" | "jpeg" | "jpg" | "7z" | "zip" | "png" | "webp" | "mkv" | "mp3"
-                )
-            })
-        })
-        && !(f == Format::Tar && app.opt.algo == Algo::Store);
-    if suggest_fast || matches!(f, Format::Sfx | Format::Csa) {
-        ui.horizontal_wrapped(|ui| {
-            if f == Format::Sfx {
-                widgets::description(ui, p, "仅支持 Windows x64")
-                    .on_hover_text("双击后选择位置，确认后解压。");
-            }
-            if f == Format::Csa {
-                caption(ui, p, "需使用支持 CSA 的工具解压。");
-            }
-            if suggest_fast {
-                widgets::description(ui, p, "文件通常已压缩，建议用");
-                if widgets::inline_link(ui, p, "快速模式").clicked() {
-                    preset(app, 0);
-                }
-            }
-        });
-    }
-    let fixed = matches!(f, Format::Sfx | Format::Zip | Format::SevenZ);
-    let active = (0..3).find(|&i| {
-        let (algo, level) = profile(f, i);
-        level == app.opt.level && (fixed || algo == app.opt.algo)
-    });
-    if let Some(i) = preference_row(ui, p, active) {
+    if let Some(i) = chosen.filter(|_| !format_changed) {
         preset(app, i);
     }
+    let note = match f {
+        Format::Sfx => "EXE 适用于 Windows x64",
+        Format::Csa => "CSA 需用兼容工具解压",
+        _ => "",
+    };
+    widgets::reveal_area(ui, "format-note", !note.is_empty(), |ui| {
+        field_note(ui, p, note)
+    });
 }
 fn encryption(app: &mut App, ui: &mut Ui, p: &Pal) {
     let f = app.opt.format;
@@ -217,7 +189,8 @@ fn encryption(app: &mut App, ui: &mut Ui, p: &Pal) {
             clear_pw(app);
         }
         app.desk.encrypt = en;
-        if en {
+        widgets::reveal_area(ui, "password", en, |ui| {
+            widgets::field_caption(ui, p, "密码");
             widgets::password_field(
                 ui,
                 p,
@@ -225,6 +198,7 @@ fn encryption(app: &mut App, ui: &mut Ui, p: &Pal) {
                 &mut app.pw.comp_show_pw,
                 "输入密码",
             );
+            widgets::field_caption(ui, p, "确认密码");
             widgets::line_edit(
                 ui,
                 p,
@@ -235,24 +209,31 @@ fn encryption(app: &mut App, ui: &mut Ui, p: &Pal) {
                     .desired_width(f32::INFINITY),
             );
 
-            if f == Format::SevenZ || (f == Format::Sfx && app.opt.codec == 2 && app.opt.level > 0)
-            {
-                widgets::check(ui, p, &mut app.opt.head_encrypt, "同时加密文件名");
-            }
-            if app.pw.comp_pw != app.pw.comp_pw2 {
+            widgets::reveal_area(
+                ui,
+                "head-encrypt",
+                f == Format::SevenZ
+                    || (f == Format::Sfx && app.opt.codec == 2 && app.opt.level > 0),
+                |ui| {
+                    widgets::check(ui, p, &mut app.opt.head_encrypt, "同时加密文件名");
+                },
+            );
+            widgets::reveal_area(ui, "mismatch", app.pw.comp_pw != app.pw.comp_pw2, |ui| {
                 ui.add(
-                    egui::Label::new(T::new("两次输入的密码不一致").size(12.5).color(p.err))
+                    egui::Label::new(T::new("两次输入的密码不一致").size(12.).color(p.err))
                         .truncate(),
                 );
-            }
-        }
+            });
+        });
     }
 }
 
 fn advanced_section(app: &mut App, ui: &mut Ui, p: &Pal) {
     let mut open = app.ui.prefs.advanced
         || cfg!(feature = "shot") && std::env::var_os("MIO_ADVANCED").is_some();
-    let title = if matches!(app.opt.format, Format::Raw | Format::Sfx) {
+    let title = if app.opt.format == Format::Sfx {
+        "高级与自解压设置"
+    } else if app.opt.format == Format::Raw {
         "高级设置"
     } else {
         "高级设置与分卷"
@@ -282,19 +263,7 @@ fn rail<N: egui::emath::Numeric>(
     range: std::ops::RangeInclusive<N>,
     recommended: N,
 ) -> Rect {
-    ui.horizontal(|ui| {
-        ui.label(title).on_hover_text(if title == "压缩等级" {
-            "等级越高通常压得越小，耗时和内存占用也可能增加。"
-        } else {
-            "提高并行度可加快处理，也会增加处理器负载和内存占用。"
-        });
-        ui.spacing_mut().interact_size.y = theme::CONTROL_H;
-        if main_settings(ui) {
-            align_control(ui);
-        }
-        widgets::numeric_slider(ui, p, value, range, recommended)
-    })
-    .inner
+    widgets::numeric_slider(ui, p, title, value, range, recommended)
 }
 #[test]
 fn rail_keeps_position_across_presets_and_accepts_keyboard_and_double_click() {
@@ -321,28 +290,14 @@ fn rail_keeps_position_across_presets_and_accepts_keyboard_and_double_click() {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        let builder = if main {
-                            main_form()
-                        } else {
-                            egui::UiBuilder::new()
-                        };
+                        let builder = egui::UiBuilder::new().id_salt(("form", main));
                         let form = Rect::from_min_size(ui.cursor().min, vec2(width, 600.));
                         ui.scope_builder(builder.max_rect(form), |ui| {
-                            let _ = preference_row(ui, &p, (level == 3).then_some(1));
+                            let _ = preference_row(ui, &p, (level == 3).then_some(1), false);
                             let right = ui.max_rect().right();
                             bounds = rail(ui, &p, "压缩等级", &mut level, 1..=22, 3);
-                            let tail = widgets::RAIL_VALUE_WIDTH + ui.spacing().item_spacing.x;
-                            assert!((bounds.right() + tail - right).abs() <= 1.);
-                            if main {
-                                assert!(
-                                    bounds.width() + tail <= main_column(width) + 1.,
-                                    "width={width} actual={} available={}",
-                                    bounds.width() + tail,
-                                    ui.max_rect().width()
-                                );
-                            } else {
-                                assert!(bounds.width() > CONTROL_COLUMN);
-                            }
+                            assert!((bounds.right() - right).abs() <= 1.);
+                            assert!((bounds.width() - width).abs() <= 1.);
                         });
                     });
                 },
@@ -387,24 +342,12 @@ fn rail_keeps_position_across_presets_and_accepts_keyboard_and_double_click() {
     }
 }
 
-fn parameter_row(ui: &mut Ui, p: &Pal, label: &str, hint: &str, control: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.label(T::new(label).size(13.).color(p.text2))
-            .on_hover_text(hint);
-        align_control(ui);
-        control(ui);
-    });
-}
-
 /// 使用一个选择框表达互斥的目标目录策略，输入路径或浏览会切换到自定义目录。
 fn output_folder(app: &mut App, ui: &mut Ui, p: &Pal) {
     let batch = app.ui.page == Page::Extract && app.list().len() > 1;
     if app.quick {
         if batch {
             widgets::switch_row(ui, p, &mut app.desk.per_source, "使用各压缩包所在目录");
-        }
-        if !batch || !app.desk.per_source {
-            field_label(ui, p, "保存到");
         }
     } else {
         let source = if app.list().len() > 1 {
@@ -418,7 +361,7 @@ fn output_folder(app: &mut App, ui: &mut Ui, p: &Pal) {
         } else {
             usize::from(!app.opt.same_dir)
         };
-        parameter_row(
+        form_field(
             ui,
             p,
             "保存位置",
@@ -440,29 +383,33 @@ fn output_folder(app: &mut App, ui: &mut Ui, p: &Pal) {
             app.opt.same_dir = selected == 0;
         }
     }
-    if batch && app.desk.per_source {
-        return;
+    let visible = !(batch && app.desk.per_source) && (app.quick || !app.opt.same_dir);
+    if app.quick && !batch {
+        output_address(app, ui, p);
+    } else {
+        widgets::reveal_area(ui, "custom-output", visible, |ui| {
+            output_address(app, ui, p)
+        });
     }
+}
 
-    let auto = !app.quick && app.opt.same_dir;
-    let waiting = auto && app.list().is_empty();
+fn output_address(app: &mut App, ui: &mut Ui, p: &Pal) {
     let mut value = if app.quick {
         app.taskwin.qout.clone()
-    } else if waiting {
-        String::new()
-    } else if auto {
-        app.resolve_out().display().to_string()
     } else {
         app.opt.out_dir.clone()
     };
     let original = value.clone();
     let origin = ui.id().with("previous-output");
-    let hint = if waiting {
-        "添加文件后自动确定目录".into()
+    let hint = app.resolve_out().display().to_string();
+    let mut address =
+        |ui: &mut Ui| widgets::address(ui, p, &mut value, &hint, false, theme::ui(13.));
+    let state = if app.quick {
+        form_field(ui, p, "保存位置", "", address)
     } else {
-        app.resolve_out().display().to_string()
+        ui.add_space(widgets::controls::LABEL_GAP - ui.spacing().item_spacing.y);
+        address(ui)
     };
-    let state = widgets::address(ui, p, &mut value, &hint, auto, theme::ui(13.));
     if state == widgets::Address::Browse {
         app.pick(PendingPick::BrowseOut);
     }
@@ -505,26 +452,21 @@ fn output_folder(app: &mut App, ui: &mut Ui, p: &Pal) {
 
 pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
     let ext = app.ui.page == Page::Extract;
-    // 表单节奏：标签→控件、控件→说明都 8，分组之间另补 group_gap() 到 16。
-    ui.spacing_mut().item_spacing = egui::vec2(theme::FIELD_GAP.x, theme::GAP_2);
-    ui.spacing_mut().button_padding = vec2(10., 6.);
-    ui.spacing_mut().interact_size.y = theme::CONTROL_H;
-    if !app.quick {
-        heading(ui, if ext { "解压设置" } else { "压缩设置" });
-        ui.add_space(12.);
-    }
+    // 表单共享控件列和说明文字基线。
+    widgets::controls::form_spacing(ui);
+    let gap = widgets::inspector_gap(ui.ctx().screen_rect().height(), app.quick);
+    ui.spacing_mut().item_spacing.y = gap;
     if !ext {
         ui.push_id("compression-settings", |ui| formats(app, ui, p));
-        group_gap(ui);
-        ui.separator();
-        parameter_row(
+        widgets::form_divider(ui, p);
+        form_field(
             ui,
             p,
             "文件名",
             "留空时使用第一项的名称，自动添加当前格式的扩展名。",
             |ui| {
                 let name = app.out_file_name();
-                widgets::line_edit(
+                let field = widgets::line_edit(
                     ui,
                     p,
                     TextEdit::singleline(&mut app.opt.out_name)
@@ -532,112 +474,130 @@ pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
                         .hint_text(&name)
                         .margin(theme::FIELD_PAD)
                         .desired_width(f32::INFINITY),
-                )
-                .on_hover_text(name);
+                );
+                if ui
+                    .painter()
+                    .layout_no_wrap(name.clone(), theme::ui(13.), p.text)
+                    .size()
+                    .x
+                    > field.rect.width()
+                {
+                    field.on_hover_text(name);
+                }
             },
         );
     } else {
-        ui.horizontal(|ui| {
-            field_label(ui, p, "解压方式");
-            align_control(ui);
-            widgets::choice(
-                ui,
-                p,
-                "route",
-                &mut app.desk.extraction,
-                &[
-                    (Route::Direct, "按原目录结构解压"),
-                    (Route::Folders, "创建同名文件夹解压"),
-                    (Route::Smart, "智能解压"),
-                ],
-            );
-        });
-        caption(
+        widgets::field_pair(
             ui,
-            p,
-            if app.desk.extraction.smart() {
-                "单项直接解压，多项新建同名文件夹。"
-            } else if app.desk.extraction.creates_folder() {
-                "每个压缩包单独放入同名文件夹，重名时追加编号。"
-            } else {
-                "保留包内目录结构，不额外创建包名文件夹。"
+            widgets::FieldPair::Equal,
+            |ui| {
+                form_field(ui, p, "解压方式", "", |ui| {
+                    widgets::choice(
+                        ui,
+                        p,
+                        "route",
+                        &mut app.desk.extraction,
+                        &[
+                            (Route::Direct, "保留目录结构"),
+                            (Route::Folders, "同名文件夹"),
+                            (Route::Smart, "智能解压"),
+                        ],
+                    );
+                })
+            },
+            |ui| {
+                form_field(ui, p, "同名文件", "", |ui| {
+                    widgets::choice(
+                        ui,
+                        p,
+                        "conflict",
+                        &mut app.desk.conflict,
+                        &[
+                            (None, "询问我"),
+                            (Some(ConflictAct::Skip), "跳过"),
+                            (Some(ConflictAct::Overwrite), "覆盖已有文件"),
+                        ],
+                    )
+                })
             },
         );
+        let route = if app.desk.extraction.smart() {
+            "智能解压仅在有多项内容时新建文件夹"
+        } else if app.desk.extraction.creates_folder() {
+            "每个归档新建同名文件夹，重名时编号"
+        } else {
+            "保留内部目录，直接解压到保存位置"
+        };
+        field_note(ui, p, route);
+        widgets::form_divider(ui, p);
     }
-    ui.push_id("output", |ui| output_folder(app, ui, p));
-    group_gap(ui);
-    ui.separator();
     if ext {
-        parameter_row(
+        widgets::reveal_area(
             ui,
-            p,
-            "同名文件",
-            "选择解压遇到同名文件时的处理方式。",
+            "overwrite",
+            app.desk.conflict == Some(ConflictAct::Overwrite),
             |ui| {
-                widgets::choice(
+                widgets::check(
                     ui,
                     p,
-                    "conflict",
-                    &mut app.desk.conflict,
-                    &[
-                        (None, "询问我"),
-                        (Some(ConflictAct::Skip), "跳过"),
-                        (Some(ConflictAct::Overwrite), "覆盖已有文件"),
-                    ],
-                )
+                    &mut app.desk.remember_overwrite,
+                    "以后也直接覆盖同名文件",
+                );
+                widgets::warning(
+                    ui,
+                    p,
+                    if app.desk.remember_overwrite {
+                        "后续解压将直接覆盖同名文件，不再询问。"
+                    } else {
+                        "仅本次任务直接覆盖同名文件。"
+                    },
+                );
             },
         );
-        if app.desk.conflict == Some(ConflictAct::Overwrite) {
-            widgets::check(
-                ui,
-                p,
-                &mut app.desk.remember_overwrite,
-                "以后也直接覆盖同名文件",
-            );
-            ui.colored_label(
-                p.warn,
-                if app.desk.remember_overwrite {
-                    "后续解压将直接覆盖同名文件，不再询问。"
-                } else {
-                    "仅本次任务直接覆盖同名文件。"
-                },
-            );
-        } else {
+        if app.desk.conflict != Some(ConflictAct::Overwrite) {
             app.desk.remember_overwrite = false;
         }
-        group_gap(ui);
-        ui.horizontal_wrapped(|ui| {
-            field_label(ui, p, "解压密码");
-            if let [src] = app.list().as_slice() {
-                if let Some(entry) = app.pw.vault.matching_archive(src) {
-                    if widgets::inline_link(ui, p, "填入匹配密码")
-                        .on_hover_text(&entry.note)
-                        .clicked()
-                    {
-                        let pw = entry.password.clone();
-                        let note = entry.note.clone();
-                        match app.pw.vault.touch(&pw) {
-                            Ok(()) => {
-                                app.pw.save_note = note;
-                                app.pw.password = pw;
+    }
+    ui.push_id("output", |ui| output_folder(app, ui, p));
+    if ext {
+        widgets::form_divider(ui, p);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().interact_size.y = 24.;
+            ui.label(T::new("解压密码").font(theme::ui(13.)).color(p.text2));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::inline_link(ui, p, "密码库").clicked() {
+                    app.pw.picker = true;
+                    app.ui.pw_session += 1;
+                }
+                if let [src] = app.list().as_slice() {
+                    if let Some(entry) = app.pw.vault.matching_archive(src) {
+                        if widgets::inline_link(ui, p, "填入匹配密码")
+                            .on_hover_text(&entry.note)
+                            .clicked()
+                        {
+                            let pw = entry.password.clone();
+                            let note = entry.note.clone();
+                            match app.pw.vault.touch(&pw) {
+                                Ok(()) => {
+                                    app.pw.save_note = note;
+                                    app.pw.password = pw;
+                                }
+                                Err(e) => app.toast(e, true),
                             }
-                            Err(e) => app.toast(e, true),
                         }
                     }
                 }
-            }
-            if widgets::inline_link(ui, p, "从密码库选择").clicked() {
-                app.pw.picker = true;
-                app.ui.dlg_t0 = Instant::now();
-            }
+            });
         });
+        ui.add_space(widgets::controls::LABEL_GAP - ui.spacing().item_spacing.y);
         widgets::password_field(
             ui,
             p,
             &mut app.pw.password,
             &mut app.pw.show_pw,
-            "未加密可留空",
+            "未加密时留空",
         );
+        ui.add_space(3. - ui.spacing().item_spacing.y);
         ui.horizontal_wrapped(|ui| {
             if widgets::check(ui, p, &mut app.pw.save_pw, "记住密码").changed()
                 && app.pw.save_pw
@@ -650,7 +610,8 @@ pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
                     .unwrap_or_default();
             }
         });
-        if app.pw.save_pw {
+        widgets::reveal_area(ui, "save-password", app.pw.save_pw, |ui| {
+            widgets::field_caption(ui, p, "密码备注（必填）");
             widgets::line_edit(
                 ui,
                 p,
@@ -660,15 +621,25 @@ pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
                     .desired_width(f32::INFINITY),
             );
             widgets::warning(ui, p, "密码仅做混淆，勿在共用电脑上保存。");
-        }
+        });
     } else {
-        ui.push_id("encrypt", |ui| encryption(app, ui, p));
+        widgets::form_divider(ui, p);
+        ui.add_space(7. - ui.spacing().item_spacing.y);
+        encryption(app, ui, p);
+    }
+    if !ext
+        && matches!(app.opt.format, Format::Zip | Format::SevenZ | Format::Sfx)
+        && !app.desk.encrypt
+    {
+        ui.add_space(4. - ui.spacing().item_spacing.y);
     }
     widgets::switch_row(ui, p, &mut app.opt.open_after, "完成后打开文件夹");
     if !ext {
-        group_gap(ui);
-        ui.separator();
+        widgets::form_divider(ui, p);
+        ui.add_space(7. - ui.spacing().item_spacing.y);
         advanced_section(app, ui, p);
     }
-    ui.add_space(4.);
+    if gap >= 9. {
+        ui.add_space(theme::GAP_2);
+    }
 }

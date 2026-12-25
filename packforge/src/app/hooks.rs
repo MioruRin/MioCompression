@@ -42,7 +42,7 @@ pub(crate) fn page() -> Option<Page> {
     {
         "extract" => Some(Page::Extract),
         "settings" => Some(Page::Settings),
-        "history" => Some(Page::History),
+        "queue" => Some(Page::Queue),
         "tools" => Some(Page::Tools),
         "vault" => Some(Page::Vault),
         "engine" => Some(Page::Engine),
@@ -81,12 +81,18 @@ pub(crate) fn pv_root() -> bool {
 
 /// 启动时把界面摆成环境变量指定的状态。
 pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
-    if let Some(v) = env("MIO_PALETTE") {
-        app.ui.prefs.colors.preset = crate::theme::Preset::parse(&v);
-        app.ui.prefs.colors.enabled = env_os("MIO_CUSTOM");
+    if let Some(style) = env("MIO_FILE_ICONS") {
+        app.ui.prefs.file_icons = crate::icons::Family::parse(&style);
+    }
+    if env_os("MIO_CUSTOM") {
+        app.ui.prefs.colors.enabled = true;
+    }
+    if env_os("MIO_SYSTEM_ACCENT") {
+        app.ui.prefs.colors.system_accent = true;
     }
     // MIO_THEME=light|dark：强制主题
     if let Some(v) = env("MIO_THEME") {
+        app.ui.prefs.follow_dark = false;
         app.ui.dark = !v.eq_ignore_ascii_case("light");
     }
     if let Some(width) = env("MIO_OPTIONS_WIDTH").and_then(|v| v.parse().ok()) {
@@ -127,6 +133,7 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
     }
     // MIO_DEMO_VAULT：往内存里的密码库塞几条示例（只在这一帧的内存里，不落盘）
     if env_os("MIO_DEMO_VAULT") {
+        app.pw.vault.entries.clear();
         for (pw, note, uses) in [
             ("MiO-2026-archive", "季度备份", 12u32),
             ("yellow-river#77", "客户 A", 5),
@@ -168,17 +175,12 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
         }
     }
     #[cfg(feature = "shot")]
-    if env_os("MIO_HISTORY_DEMO") {
-        for (name, result) in [
-            (
-                "设计素材与项目备份_归档版本_完整文件夹_2026_12_15.zip",
-                "已完成   ·   3.2 秒",
-            ),
-            (
-                "照片备份.7z",
-                "失败   ·   输出目录空间不足，请选择其他目录后重试。",
-            ),
-            ("项目资料.zip", "已取消"),
+    if env_os("MIO_PENDING_DEMO") {
+        app.desk.queue.hold = true;
+        for name in [
+            "设计素材与项目备份_归档版本_完整文件夹_2026_12_15.zip",
+            "照片备份.zip",
+            "项目资料.zip",
         ] {
             let opts = engine::JobOptions {
                 mode: engine::Mode::Compress,
@@ -202,14 +204,21 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
                 password: None,
                 entries: None,
             };
-            let mut record = view::desk::Record::new(opts, engine::conflicts::Route::Direct, None);
-            record.result = result.into();
-            if env_os("MIO_PENDING_DEMO") {
-                app.desk.queue.hold = true;
-                app.desk.queue.waiting.push_back(record.clone());
-            }
-            app.desk.history.push(record);
+            app.desk.queue.waiting.push_back(queue::PendingJob::new(
+                opts,
+                engine::conflicts::Route::Direct,
+                None,
+            ));
         }
+    }
+    #[cfg(feature = "shot")]
+    if env_os("MIO_PENDING_DEMO") && env_os("MIO_ACTIVE_DEMO") {
+        app.desk.current = app.desk.queue.waiting.pop_front();
+        let progress = engine::Progress::new();
+        progress.set_total(100);
+        progress.add_done(42);
+        progress.set_paused(env_os("MIO_PAUSED"));
+        app.task.prog = Some(progress);
     }
     #[cfg(feature = "shot")]
     if env_os("MIO_MANUAL_PREVIEW") {
@@ -227,7 +236,6 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
     if env_os("MIO_CONFIRM") {
         app.ui.confirm_close = true;
         app.ui.demo_busy = true;
-        app.ui.dlg_t0 = Instant::now() - std::time::Duration::from_secs(9);
     }
     if env_os("MIO_TASK") || env_os("MIO_TASKSHOT") {
         app.taskwin.open = true;
@@ -244,6 +252,7 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
     // 视觉检查用：直接打开密码编辑弹窗（正常使用只能点「添加密码」触发）
     // 视觉检查用：直接弹「选择常用密码」
     // 视觉检查用：直接显示一条轻提示（错峰到动画中段）
+    #[cfg(feature = "shot")]
     if let Some(kind) = env("MIO_TOAST") {
         let err = kind == "err";
         app.toast(
@@ -254,9 +263,7 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
             },
             err,
         );
-        if let Some(t) = app.ui.toast.as_mut() {
-            t.1 = Instant::now() - std::time::Duration::from_secs(1);
-        }
+        app.ui.toast.settled();
     }
     // 视觉检查用：展开「更多」二级菜单
     if env_os("MIO_MENU") {
@@ -266,7 +273,6 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
     }
     if env_os("MIO_PICKER") {
         app.pw.picker = true;
-        app.ui.dlg_t0 = Instant::now() - std::time::Duration::from_secs(9);
     }
     // 视觉检查用：往队列里塞 n 个假条目，验证「一行 / 上限 6 行 / 滚动」
     if let Some(n) = env("MIO_QUEUE").and_then(|v| v.parse::<usize>().ok()) {
@@ -297,7 +303,6 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
             reveal: true,
             error: None,
         });
-        app.ui.dlg_t0 = Instant::now() - std::time::Duration::from_secs(9);
     }
     // 视觉检查用：伪造一次任务，把独立任务窗口的各种状态摆出来看
     // MIO_TASK=run 进行中 / =fail 失败 / =done 完成
@@ -392,6 +397,10 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
                 ));
             }
         }
+        app.desk.details = state != "verify";
+        app.taskwin.only_err = state == "fail";
+        pr.set_paused(env_os("MIO_PAUSED"));
+        app.task.run_is_extract = env_os("MIO_RUN_EXTRACT");
         app.task.prog = Some(pr);
         app.taskwin.open = true;
     }
@@ -399,9 +408,8 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
     if env("MIO_CONFLICT").is_some() {
         app.task.conflict = Some(engine::ConflictReq {
             path: app.resolve_out().join("项目资料备份.zip"),
-            compress: false,
+            compress: env_os("MIO_COMPRESS_CONFLICT"),
         });
-        app.ui.dlg_t0 = Instant::now() - std::time::Duration::from_secs(9);
     }
     // 视觉检查用：密码追问弹窗。MIO_PWASK=pick 时连密码库列表一起展开。
     if let Some(kind) = env("MIO_PWASK") {
@@ -420,7 +428,6 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
             pick: kind == "pick",
         });
         app.taskwin.open = true;
-        app.ui.dlg_t0 = Instant::now() - std::time::Duration::from_secs(9);
     }
     // 端到端验证：构造完立刻点一次「开始」。用来复现「准备页是什么、
     // 点开始以后跑的是压缩还是解压」这类分流问题，不必用鼠标点。
@@ -431,9 +438,21 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
 
 /// 原生弹层首帧只测量布局，等待定位及淡入结束后再保存。
 #[cfg(feature = "shot")]
-pub(super) fn capture_popup(ctx: &egui::Context) {
+pub(super) fn capture_popup(ctx: &egui::Context) -> bool {
+    let saved = egui::Id::new("shot-image-saved");
+    if ctx.data(|d| d.get_temp::<bool>(saved).unwrap_or(false)) {
+        return false;
+    }
+    if let Some(scale) = env("MIO_TEST_DPI")
+        .and_then(|v| v.parse::<f32>().ok())
+        .filter(|n| (1.0..=2.0).contains(n) && (ctx.pixels_per_point() - n).abs() > 0.001)
+    {
+        ctx.set_pixels_per_point(scale);
+        ctx.request_repaint();
+        return false;
+    }
     let Some(path) = std::env::var_os("MIO_POPUP_SHOT") else {
-        return;
+        return false;
     };
     if let Some(image) = ctx.input(|i| {
         i.events.iter().find_map(|event| match event {
@@ -450,11 +469,14 @@ pub(super) fn capture_popup(ctx: &egui::Context) {
             image::ColorType::Rgba8,
         )
         .unwrap();
+        ctx.data_mut(|d| d.insert_temp(saved, true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        true
     } else {
         if ctx.input(|i| i.time) > 0.45 && ctx.cumulative_pass_nr() >= 6 {
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
         }
         ctx.request_repaint();
+        false
     }
 }

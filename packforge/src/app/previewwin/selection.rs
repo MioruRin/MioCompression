@@ -43,11 +43,10 @@ pub(super) fn shortcuts(app: &mut App, ctx: &egui::Context) {
             .collect();
         app.pv.anchor = app.pv.sel.first().cloned();
         if !app.pv.sel.is_empty() {
-            app.pv.toast = Some((
+            app.pv.toast.post(
                 format!("已选当前列表中的 {} 个文件", app.pv.sel.len()),
-                Instant::now(),
                 false,
-            ));
+            );
         }
     } else if app.pv.sel.len() == 1 {
         if pressed(Modifiers::NONE, Key::Enter) {
@@ -67,7 +66,6 @@ pub(super) fn handle_row(
     dirs: &[String],
 ) {
     let ctx = resp.ctx.clone();
-    resp.clone().on_hover_text(name);
     if resp.clicked() {
         let (ctrl, shift) = ctx.input(|inp| (inp.modifiers.command, inp.modifiers.shift));
         if shift {

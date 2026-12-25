@@ -1,54 +1,106 @@
 use super::*;
 pub(super) fn engine_page(app: &App, ui: &mut egui::Ui, p: &Pal) {
     let hw = &app.sys.hw;
-    ui.label(egui::RichText::new("性能与引擎").font(theme::semibold(21.)));
-    ui.add_space(8.);
-    widgets::section(ui, p, |ui| {
-        ui.label(egui::RichText::new(&hw.model).size(17.));
-        ui.colored_label(
-            p.text2,
-            format!("{}    /    {}", app.sys.os_label, hw.accel_summary()),
-        );
-        ui.separator();
-        ui.columns(4, |cols| {
-            for (col, (label, value)) in cols.iter_mut().zip([
-                ("物理核心", hw.physical.to_string()),
-                ("逻辑处理器", hw.logical.to_string()),
-                (
-                    "内存",
-                    app.sys
-                        .ram_gb
-                        .map(|v| format!("{v:.0} GB"))
-                        .unwrap_or_else(|| "—".into()),
-                ),
-                ("工作线程", app.opt.threads.to_string()),
-            ]) {
-                col.colored_label(p.text2, label);
-                col.label(egui::RichText::new(value).font(theme::semibold(20.)));
-            }
+
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(Vec2::splat(36.), Sense::hover());
+        widgets::symbol(ui, p, r.center(), Ic::Cpu);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 3.;
+            ui.add(
+                egui::Label::new(egui::RichText::new(&hw.model).font(theme::semibold(15.)))
+                    .truncate(),
+            )
+            .on_hover_text(&hw.model);
+            widgets::description(
+                ui,
+                p,
+                format!("{}   ·   {}", app.sys.os_label, hw.accel_summary()),
+            );
         });
     });
-    ui.add_space(20.);
+    ui.add_space(theme::GAP_1);
+    widgets::readings(
+        ui,
+        p,
+        [
+            ("物理核心", hw.physical.to_string()),
+            ("逻辑处理器", hw.logical.to_string()),
+            (
+                "内存",
+                app.sys
+                    .ram_gb
+                    .map(|v| format!("{v:.0} GB"))
+                    .unwrap_or_else(|| "—".into()),
+            ),
+            ("工作线程", app.opt.threads.to_string()),
+        ],
+        72.,
+        None,
+    );
+    ui.add_space(12.);
     widgets::section_title(ui, p, "算法与后端");
     let row = |ui: &mut egui::Ui, items: [&str; 6], header: bool| {
         let (r, _) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), if header { 30. } else { 34. }),
+            egui::vec2(
+                ui.available_width(),
+                if header {
+                    widgets::FILE_HEAD_H
+                } else {
+                    widgets::FILE_ROW_H
+                },
+            ),
             Sense::hover(),
         );
-        if !header {
+        if header {
+            widgets::table_header(ui, p, r);
+        } else {
             ui.painter().hline(
                 r.x_range(),
                 r.top(),
-                Stroke::new(1., theme::mix(p.section(), p.divider, 0.62)),
+                Stroke::new(
+                    widgets::controls::hairline_width(ui),
+                    theme::mix(p.section(), p.divider, 0.72),
+                ),
             );
         }
+        let r = r.shrink2(egui::vec2(12., 0.));
         for (i, (s, x)) in items
             .iter()
-            .zip([0., 0.225, 0.365, 0.66, 0.80, 0.935])
+            .zip([0., 0.20, 0.34, 0.64, 0.79, 0.935])
             .enumerate()
         {
+            if !header && i >= 4 {
+                let at = Pos2::new(r.left() + x * r.width(), r.center().y);
+                let value = s.chars().next().and_then(|n| n.to_digit(10)).unwrap_or(0);
+                let w = (r.width() * 0.018).clamp(9., 12.);
+                for j in 0..5 {
+                    let rect = Rect::from_center_size(
+                        at + Vec2::new((j as f32 - 2.) * w, 0.),
+                        Vec2::new(w - 2., 5.),
+                    );
+                    ui.painter().rect_filled(
+                        rect,
+                        2,
+                        if j < value {
+                            theme::mix(p.text, p.section(), 0.22)
+                        } else {
+                            p.divider
+                        },
+                    );
+                }
+                ui.interact(
+                    Rect::from_center_size(at, Vec2::new(w * 5., 28.)),
+                    ui.id().with((items[0], i)),
+                    Sense::hover(),
+                )
+                .on_hover_text(*s);
+                continue;
+            }
             let font = if header || r.width() < 560. {
                 theme::ui(12.)
+            } else if i == 1 && *s != "—" {
+                theme::mono(12.)
             } else if i == 0 {
                 theme::semibold(13.)
             } else {
@@ -71,8 +123,7 @@ pub(super) fn engine_page(app: &App, ui: &mut egui::Ui, p: &Pal) {
             );
         }
     };
-    ui.add_space(8.);
-    widgets::section(ui, p, |ui| {
+    ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.;
         row(
             ui,

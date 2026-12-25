@@ -16,7 +16,7 @@ use super::error::bail_cancel;
 use super::progress::Progress;
 use anyhow::Result;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ConflictAct {
     Overwrite,
     Skip,
@@ -43,7 +43,7 @@ struct ConflictInner {
 /// 返回 `None` 表示转交失败，按取消处理。
 pub type ConflictHook = Arc<dyn Fn(ConflictReq) -> Option<(ConflictAct, bool)> + Send + Sync>;
 
-#[derive(Default, Debug, Copy, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Default, Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Route {
     /// 单个顶层项直接解压，其余自动建目录。
     Smart,

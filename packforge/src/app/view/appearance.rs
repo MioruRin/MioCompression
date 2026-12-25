@@ -1,247 +1,402 @@
 use super::*;
 mod picker;
-pub(super) fn appearance(app: &mut App, sk: &mut Sk) -> f32 {
-    use theme::Preset;
-    let p = *sk.pal;
-    sk.head("外观", "选择预设，或为不同页面单独配色。");
-    let current = app.ui.prefs.colors.preset;
-    let mut marker = None;
-    for (i, (preset, name, en)) in [
-        (Preset::Warm, "暖灰", "WARM GREY"),
-        (Preset::Pink, "樱粉", "BLOSSOM"),
-        (Preset::Mint, "薄荷", "MINT"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let sw = theme::palette(app.ui.dark, preset);
-        let x = i as f32 * 338.;
-        let r = sk.rect(x, 68., 324., 80.);
-        let hit = sk
-            .ui
-            .interact(r, egui::Id::new(("palette", i)), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        let selected = current == preset;
-        sk.fill(r, 0., sw.surface);
-        sk.stroke(
-            r,
-            0.,
-            theme::mix(
-                sw.divider,
-                sw.accent,
-                if selected {
-                    0.
-                } else {
-                    widgets::action_motion(&hit)
-                },
-            ),
-            1.,
-        );
-        sk.text(
-            x + 16.,
-            92.,
-            Align2::LEFT_CENTER,
-            name,
-            theme::semibold(17.),
-            sw.text,
-        );
-        let caption = if r.width() < 235. {
-            en.to_owned()
-        } else {
-            format!("MIO  /  {en}")
+
+/// 缩略图与工作区共用色板。跟随系统的图标同时显示两种明暗。
+fn thumbnail(paint: &egui::Painter, area: Rect, mode: usize) {
+    let unit = area.width() / 136.;
+    let box_at = |x, y, w, h| {
+        Rect::from_min_size(area.min + egui::vec2(x, y) * unit, Vec2::new(w, h) * unit)
+    };
+    for dark in [false, true] {
+        if mode != 2 && dark != (mode == 1) {
+            continue;
+        }
+        let p = theme::pal(dark);
+        let clip = match (mode, dark) {
+            (2, false) => area.with_max_x(area.center().x),
+            (2, true) => area.with_min_x(area.center().x),
+            _ => area,
         };
-        sk.text(
-            x + 16.,
-            121.,
-            Align2::LEFT_CENTER,
-            caption,
-            theme::mono(11.),
-            sw.text2,
+        let paint = paint.with_clip_rect(clip.intersect(paint.clip_rect()));
+        let draw = |x, y, w, h, c| {
+            paint.rect_filled(box_at(x, y, w, h), 2, c);
+        };
+        paint.rect_filled(area, 6, p.sidebar);
+        draw(6., 5., 6., 6., egui::Color32::from_rgb(244, 169, 163));
+        draw(15., 7., 16., 2., p.text2);
+        draw(102., 5., 15., 5., p.card);
+        for i in 0..3 {
+            draw(120. + i as f32 * 4., 7., 2., 2., p.text3);
+        }
+        draw(28., 15., 105., 64., p.bg);
+        draw(4., 18., 20., 8., p.card);
+        for (i, y) in [21., 31., 44., 54.].into_iter().enumerate() {
+            draw(7., y, 3., 3., p.text2);
+            draw(12., y + 0.5, 9., 2., if i == 0 { p.text } else { p.text3 });
+        }
+        draw(34., 21., 19., 3., p.text);
+        draw(92., 16., 40., 51., p.surface);
+        draw(96., 21., 16., 3., p.text2);
+        draw(96., 29., 11., 6., p.card);
+        draw(109., 29., 19., 6., p.border);
+        draw(116., 30., 5., 4., p.card);
+        draw(96., 39., 32., 6., p.card);
+        draw(99., 41., 12., 1.5, p.text3);
+        draw(96., 48., 32., 6., p.card);
+        draw(121., 58., 7., 4., p.primary);
+        draw(96., 70., 32., 6., p.primary);
+        draw(34., 72., 19., 2., p.border);
+        widgets::object(
+            &paint,
+            &p,
+            box_at(51., 34., 17., 17.).center(),
+            18. * unit,
+            Ic::Folder,
         );
-        for (j, c) in [sw.card, sw.field, sw.primary, sw.mark]
-            .into_iter()
-            .enumerate()
-        {
-            sk.fill(sk.rect(x + 151. + j as f32 * 31., 94., 30., 28.), 0., c);
-        }
-        if selected {
-            marker = Some((
-                widgets::slide_rect(sk.ui.ctx(), sk.ui.id().with("palette-frame"), i, sk.o, r),
-                sw.accent,
-            ));
-            sk.icon(
-                egui::pos2(x + 298., 108.),
-                16.,
-                Ic::Check,
-                sw.accent,
-                1.6,
-                sw.surface,
-            );
-        }
-        if hit.clicked() {
-            app.ui.prefs.colors.preset = preset;
-            app.ui.prefs.colors.enabled = false;
-            app.retarget(sk.ui.ctx(), p, 0.20);
-        }
+        draw(49., 55., 21., 2., p.text2);
+        draw(45., 60., 14., 5., p.primary);
+        draw(61., 60., 14., 5., p.card_alt);
+        paint.rect_stroke(area, 6, Stroke::new(1., p.border), egui::StrokeKind::Inside);
     }
-    if let Some((r, c)) = marker {
-        sk.stroke(r, 0., c, 1.5);
+}
+
+fn preview_card(
+    sk: &mut Sk,
+    r: Rect,
+    name: &str,
+    active: bool,
+    enabled: bool,
+    draw: impl FnOnce(&egui::Painter, Rect),
+) -> bool {
+    let p = *sk.pal;
+    let response = sk
+        .ui
+        .interact(
+            r,
+            sk.ui.id().with(("preview-card", name)),
+            if enabled {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
+        )
+        .on_hover_cursor(if enabled {
+            egui::CursorIcon::PointingHand
+        } else {
+            egui::CursorIcon::Default
+        });
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::RadioButton,
+            response.enabled(),
+            active,
+            name,
+        )
+    });
+    let hover = widgets::action_motion(&response);
+    let selected = widgets::motion(
+        sk.ui.ctx(),
+        response.id.with("mode"),
+        active,
+        widgets::Motion::Menu,
+    );
+    let paint = sk.painter();
+    let face = r.with_max_y(r.bottom() - 34.);
+    let tone = theme::mix(p.panel(), p.text, 0.028 * hover + 0.016 * selected);
+    paint.rect_filled(face, theme::PANEL_RADIUS, tone);
+    if selected > 0. {
+        paint.rect_stroke(
+            face,
+            theme::PANEL_RADIUS,
+            Stroke::new(1.4, widgets::fade(p.mark, selected * 0.84)),
+            egui::StrokeKind::Inside,
+        );
     }
-    let cy = 20.;
-    let mode = if app.ui.prefs.follow_dark {
+    draw(&paint, face);
+    paint.text(
+        face.center_bottom() + egui::vec2(0., 19.),
+        Align2::CENTER_CENTER,
+        name,
+        if active {
+            theme::semibold(13.)
+        } else {
+            theme::ui(13.)
+        },
+        if active { p.text } else { p.text2 },
+    );
+    widgets::focus_ring(sk.ui, &p, &response);
+    enabled && response.clicked()
+}
+
+fn mode_cards(app: &mut App, sk: &mut Sk) {
+    let p = *sk.pal;
+    let current = if app.ui.prefs.follow_dark {
         2
     } else {
         usize::from(app.ui.dark)
     };
-    let width = (sk.w(DW) - 275.).clamp(228., 294.);
-    let group = Rect::from_min_size(
-        Pos2::new(sk.x(DW) - width, sk.y(cy) - 17.),
-        Vec2::new(width, 34.),
-    );
-    sk.fill(group, 0., p.card);
-    let unit = (width - 28.) / 3.;
-    widgets::segment_indicator(sk.ui, &p, "appearance", group, unit, 3, mode);
-    for (i, (icon, label)) in [
-        (Ic::Sun, "浅色"),
-        (Ic::Moon, "深色"),
-        (Ic::Desktop, "跟随系统"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let cell = Rect::from_min_size(
-            group.min + Vec2::new(i as f32 * unit, 0.),
-            Vec2::new(if i == 2 { unit + 28. } else { unit }, 34.),
-        );
-        let resp = sk
-            .ui
-            .interact(cell, egui::Id::new(("appearance-thm", i)), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        let on = mode == i;
-        let hover = widgets::anim_bool(sk.ui.ctx(), resp.id.with("hot"), resp.hovered(), 0.12);
-        widgets::segment_surface(sk.ui, &p, &resp, on, hover);
-        let fg = if on { p.accent } else { p.text2 };
-        let font = if on {
-            theme::semibold(13.)
-        } else {
-            theme::ui(13.)
-        };
-        let center = cell.center();
-        let x = center.x - (sk.measure(label, &font) + 21.) / 2.;
-        widgets::icon(
-            sk.ui.painter(),
-            Pos2::new(x + 7., center.y),
-            14.,
-            icon,
-            fg,
-            1.5,
-            p.card,
-        );
-        sk.painter().text(
-            Pos2::new(x + 21., center.y),
-            Align2::LEFT_CENTER,
-            label,
-            font,
-            fg,
-        );
-        if resp.clicked() && !on {
-            app.ui.prefs.follow_dark = i == 2;
-            if i == 2 {
-                if let Some(dark) = app.ui.sys_dark {
-                    app.fade_to(dark, sk.ui.ctx());
+    for (i, name) in ["浅色", "深色", "跟随系统"].into_iter().enumerate() {
+        let r = sk.rect(i as f32 * 338., 46., 324., 134.);
+        let active = i == current;
+        let clicked = preview_card(sk, r, name, active, true, |paint, face| {
+            let width = (r.width() * 0.68).clamp(90., 126.);
+            let thumb = Rect::from_center_size(face.center(), Vec2::new(width, width * 82. / 136.));
+            paint.add(
+                egui::epaint::Shadow {
+                    offset: [0, 3],
+                    blur: 8,
+                    spread: 0,
+                    color: theme::alpha(p.shadow, if p.dark { 65 } else { 24 }),
                 }
+                .as_shape(thumb, 6),
+            );
+            thumbnail(paint, thumb, i);
+        });
+        if clicked && !active {
+            app.ui.prefs.follow_dark = i == 2;
+            let dark = if i == 2 {
+                app.ui.sys_dark = crate::syscolor::dark().or(app.ui.sys_dark);
+                app.ui.sys_dark.unwrap_or(app.ui.dark)
             } else {
                 app.ui.prefs.dark = i == 1;
-                app.fade_to(i == 1, sk.ui.ctx());
-            }
+                i == 1
+            };
+            app.fade_to(dark, sk.ui.ctx());
         }
     }
-    let top = 166.;
-    let enabled = app.ui.prefs.colors.enabled;
-    let short = sk.w(DW) < 800.;
-    let h = if !enabled {
-        64.
-    } else if short {
-        570.
-    } else {
-        400.
-    };
-    sk.fill(sk.rect(0., top, DW, h), theme::RADIUS as f32, p.section());
+}
+
+fn archive_cards(app: &mut App, sk: &mut Sk, top: f32) {
+    use crate::icons::Family;
+    let busy = app.ui.assoc_job.is_some() || !app.ui.assoc_queue.is_empty();
+    let active = app.ui.pending_icons.unwrap_or(app.ui.prefs.file_icons);
+    let p = *sk.pal;
     sk.text(
-        PAD_X,
-        top + 32.,
+        0.,
+        top + 16.,
         Align2::LEFT_CENTER,
-        "自定义配色",
+        "归档文件图标",
         theme::semibold(16.),
         p.text,
     );
-    let switch = sk.rect(DW - PAD_X - 110., top + 12., 110., 40.);
-    let resp = sk
-        .ui
-        .interact(switch, egui::Id::new("colors-toggle"), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    widgets::paint_switch(
-        &sk.painter(),
-        switch.right_center() - egui::vec2(16., 0.),
-        &p,
-        widgets::motion(sk.ui.ctx(), resp.id.with("switch"), enabled, 0.16),
+    sk.text(
+        DW,
+        top + 16.,
+        Align2::RIGHT_CENTER,
+        if app.ui.pending_icons.is_some() {
+            "正在更新图标…"
+        } else {
+            "用于 Windows 中已关联的文件"
+        },
+        theme::ui(12.),
+        p.text3,
     );
-    if resp.clicked() {
-        app.ui.prefs.colors.enabled = !enabled;
-        app.retarget(sk.ui.ctx(), p, 0.16);
+    let width = (DW - 3. * 14.) / 4.;
+    for (i, family) in Family::ALL.into_iter().enumerate() {
+        let r = sk.rect(i as f32 * (width + 14.), top + 44., width, 116.);
+        let ctx = sk.ui.ctx().clone();
+        let clicked = preview_card(
+            sk,
+            r,
+            family.label(),
+            active == family,
+            !busy,
+            |paint, face| {
+                let size = ((face.width() - 28.) / 3.).clamp(34., 50.);
+                for (index, ext) in ["zip", "7z", "rar"].into_iter().enumerate() {
+                    let key = egui::Id::new(("archive-icon", family, ext));
+                    let texture = ctx
+                        .data(|d| d.get_temp::<egui::TextureHandle>(key))
+                        .or_else(|| {
+                            let png = family.png(ext, 96)?;
+                            let data = image::load_from_memory(png).ok()?.into_rgba8();
+                            let img = egui::ColorImage::from_rgba_unmultiplied([96, 96], &data);
+                            let tex = ctx.load_texture(
+                                format!("{}-{ext}", family.key()),
+                                img,
+                                egui::TextureOptions::LINEAR,
+                            );
+                            ctx.data_mut(|d| d.insert_temp(key, tex.clone()));
+                            Some(tex)
+                        });
+                    if let Some(tex) = texture {
+                        let center =
+                            face.center() + egui::vec2((index as f32 - 1.) * (size + 3.), 0.);
+                        paint.image(
+                            tex.id(),
+                            Rect::from_center_size(center, Vec2::splat(size)),
+                            Rect::from_min_max(Pos2::ZERO, egui::pos2(1., 1.)),
+                            egui::Color32::WHITE,
+                        );
+                    }
+                }
+            },
+        );
+        if clicked {
+            app.queue_assoc(crate::assoc::Op::FileIcons(family));
+            ctx.request_repaint();
+        }
     }
-    if enabled {
-        custom(app, sk, top, short);
-    }
-    top + h + TAIL_DY
 }
 
+fn toggle_row(
+    sk: &mut Sk,
+    top: f32,
+    label: &str,
+    note: &str,
+    on: bool,
+    swatch: Option<egui::Color32>,
+) -> bool {
+    let p = sk.pal;
+    let r = sk.rect(0., top, DW, 64.);
+    let ic = match label {
+        "界面动效" => Ic::Bolt,
+        "自定义配色" => Ic::Palette,
+        _ => Ic::Desktop,
+    };
+    widgets::preference(
+        sk.ui,
+        p,
+        r,
+        widgets::Preference {
+            icon: ic,
+            label,
+            note: Some((note, p.text3)),
+            on,
+            swatch,
+        },
+    )
+}
+
+pub(super) fn appearance(app: &mut App, sk: &mut Sk) -> f32 {
+    let p = *sk.pal;
+    sk.text(
+        0.,
+        16.,
+        Align2::LEFT_CENTER,
+        "主题模式",
+        theme::semibold(16.),
+        p.text,
+    );
+    mode_cards(app, sk);
+    let accent = app.ui.prefs.colors.system_accent;
+    let enabled = app.ui.prefs.colors.enabled;
+    let short = sk.w(DW) < 808.;
+    let phase = widgets::motion(
+        sk.ui.ctx(),
+        sk.ui.id().with("custom-colors"),
+        enabled,
+        widgets::Motion::Expand,
+    );
+    let h = 64. + phase * if short { 516. } else { 346. };
+    archive_cards(app, sk, 194.);
+    let start = 372.;
+    let top = start + 128.;
+    let group = sk.rect(0., start, DW, 128. + h);
+    widgets::rule(sk.ui, &p, group.left(), group.right(), group.top());
+    for y in [start + 64., top] {
+        widgets::preference_divider(sk.ui, &p, sk.rect(0., y, DW, 64.));
+    }
+    let enabled_motion = app.ui.prefs.animations;
+    if toggle_row(
+        sk,
+        start + 64.,
+        "界面动效",
+        "遵循 Windows 动画设置",
+        enabled_motion,
+        None,
+    ) {
+        app.ui.prefs.animations = !enabled_motion;
+        sk.ui.ctx().request_repaint();
+    }
+    let hint = if app.ui.sys_accent.is_none() {
+        "暂时无法读取系统颜色，使用当前配色"
+    } else if enabled {
+        "开启后，系统强调色优先用于主按钮、开关与选中标记"
+    } else {
+        "主按钮、开关和选中标记跟随系统颜色"
+    };
+    if toggle_row(
+        sk,
+        start,
+        "使用 Windows 强调色",
+        hint,
+        accent,
+        app.ui.sys_accent,
+    ) {
+        app.begin_theme_change(sk.ui.ctx());
+        app.ui.sys_accent = crate::syscolor::accent().or(app.ui.sys_accent);
+        app.ui.prefs.colors.system_accent = !accent;
+    }
+    let changed = toggle_row(
+        sk,
+        top,
+        "自定义配色",
+        "按页面调整颜色，浅色与深色分别保存",
+        enabled,
+        None,
+    );
+    if changed {
+        app.begin_theme_change(sk.ui.ctx());
+        app.ui.prefs.colors.enabled = !enabled;
+    }
+    if phase > 0. {
+        let r = sk.rect(0., top + 64., DW, h - 64.);
+        sk.fill(r, theme::PANEL_RADIUS as f32, p.section());
+        let mut child = sk
+            .ui
+            .new_child(egui::UiBuilder::new().id_salt("palette-editor").max_rect(r));
+        child.shrink_clip_rect(r);
+        child.multiply_opacity(phase);
+        if !enabled {
+            child.disable();
+        }
+        custom(
+            app,
+            &mut Sk::new(&mut child, sk.pal, sk.o, sk.k),
+            top + 8.,
+            short,
+        );
+    }
+    let target = sk.rect(
+        0.,
+        top,
+        DW,
+        (h + 10.).min(sk.ui.clip_rect().height().max(1.) - 1.),
+    );
+    widgets::follow_reveal(
+        sk.ui,
+        sk.ui.id().with("custom-colors"),
+        changed && !enabled,
+        app.ui.prefs.colors.enabled,
+        phase,
+        target,
+    );
+    top + h + TAIL_DY
+}
 fn custom(app: &mut App, sk: &mut Sk, top: f32, short: bool) {
     let p = *sk.pal;
     let dark = app.ui.dark;
     let id = egui::Id::new("palette-scope");
     let mut index = sk.ui.data(|d| d.get_temp::<usize>(id)).unwrap_or(0);
-    sk.hair(PAD_X, top + 60., DW - PAD_X * 2.);
-    let w = (DW - 2. * PAD_X) / theme::SCOPES.len() as f32;
-    let active = index;
-    for (i, (_, name)) in theme::SCOPES.iter().enumerate() {
-        let r = sk.rect(PAD_X + i as f32 * w, top + 70., w, 34.);
-        let hit = sk
-            .ui
-            .interact(r, id.with(i), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        if hit.clicked() {
-            index = i;
-            sk.ui.data_mut(|d| d.insert_temp(id, i));
-        }
-        let on = i == active;
-        let c = theme::mix(
-            p.text2,
-            p.accent,
-            if on { 1. } else { widgets::action_motion(&hit) },
-        );
-        let text = sk.painter().text(
-            r.center(),
-            Align2::CENTER_CENTER,
-            *name,
-            if on {
-                theme::semibold(13.)
-            } else {
-                theme::ui(13.)
-            },
-            c,
-        );
-        if on {
-            let line = Rect::from_min_size(
-                Pos2::new(text.left(), r.bottom() - 1.),
-                Vec2::new(text.width(), 2.),
-            );
-            widgets::sliding_line(sk.ui, id, i, sk.o, line, p.mark);
-        } else if hit.has_focus() {
-            sk.painter()
-                .hline(text.x_range(), r.bottom(), Stroke::new(2., c));
+    let strip = sk.rect(PAD_X, top + 70., DW - PAD_X * 2., 34.);
+    let mut tabs = widgets::pane(sk.ui, "palette-scopes", strip);
+    if strip.width() < 626. {
+        let mut next = index;
+        let scopes: Vec<_> = theme::SCOPES
+            .iter()
+            .enumerate()
+            .map(|(i, (_, label))| (i, *label))
+            .collect();
+        widgets::choice(&mut tabs, &p, "scope", &mut next, &scopes);
+        index = next;
+    } else {
+        let labels: Vec<_> = theme::SCOPES.iter().map(|(_, label)| *label).collect();
+        if let Some(next) = widgets::page_tabs(&mut tabs, &p, "scope-tabs", &labels, index, None) {
+            index = next;
         }
     }
+    sk.ui.data_mut(|d| d.insert_temp(id, index));
     let scope = theme::SCOPES[index].0;
     let key = theme::scope_key(dark, scope);
     let colors = &mut app.ui.prefs.colors;
@@ -259,7 +414,7 @@ fn custom(app: &mut App, sk: &mut Sk, top: f32, short: bool) {
         top + 130.,
         Align2::LEFT_CENTER,
         format!("{mode}  ·  {note}"),
-        theme::ui(12.5),
+        theme::ui(12.),
         p.text2,
     );
     if sk
@@ -342,12 +497,20 @@ fn custom(app: &mut App, sk: &mut Sk, top: f32, short: bool) {
     } else {
         sk.rect(500., top + 157., DW - 500. - PAD_X, 183.)
     };
-    sample(sk, preview, &colors.resolve(dark, scope));
+    sample(
+        sk,
+        preview,
+        &colors.effective(dark, scope, app.ui.sys_accent),
+    );
     sk.text(
         PAD_X,
         top + if short { 537. } else { 369. },
         Align2::LEFT_CENTER,
-        "文字与底线自动匹配，成功、警告和错误色保持独立。",
+        if colors.system_accent {
+            "当前使用系统强调色。关闭后恢复自定义按钮和标记颜色。"
+        } else {
+            "文字颜色自动适配背景，状态色保持独立。"
+        },
         theme::ui(12.),
         p.text3,
     );
@@ -382,7 +545,7 @@ fn sample(sk: &Sk, r: Rect, p: &Pal) {
             Align2::LEFT_CENTER,
             s,
             if i == 0 {
-                theme::semibold(14.)
+                theme::semibold(13.)
             } else {
                 theme::ui(13.)
             },

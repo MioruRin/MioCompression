@@ -13,24 +13,17 @@ pub(super) fn draw_panel(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         .cloned()
     else {
         let cy = r.center().y - 20.0;
-        sk.icon(
-            egui::pos2(r.center().x, cy),
-            40.0,
-            Ic::Image,
-            theme::alpha(p.text3, 120),
-            1.6,
-            p.bg,
-        );
+        widgets::preview_paper(sk.ui, p, r);
         sk.text(
             r.center().x,
-            cy + 42.0,
+            cy + 56.0,
             Align2::CENTER_CENTER,
             if app.pv.sel.is_empty() {
                 "选择一个文件查看预览"
             } else {
                 "多选时不显示预览"
             },
-            theme::ui(11.5),
+            theme::ui(12.),
             p.text3,
         );
         return;
@@ -47,20 +40,53 @@ pub(super) fn draw_panel(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
     };
 
     let pad = theme::PAGE_INSET;
+    let width = r.width() - pad * 2.;
+    let limit = (r.height() - 212.).clamp(82., 540.);
+    let picture = pv_tex(app, &name);
+    let height = if is_dir {
+        106.
+    } else if let Some(t) = picture.as_ref() {
+        let sz = t.size_vec2();
+        sz.y * (width / sz.x.max(1.)).min(1.)
+    } else if let Some(Peek::Text { text, truncated }) = app.pv.peek.as_ref() {
+        // Long items already need scrolling; shape short samples at their actual wrap width.
+        if text.len() > 1600 {
+            limit
+        } else {
+            sk.ui
+                .painter()
+                .layout(
+                    text.to_owned(),
+                    theme::ui(13.),
+                    p.text,
+                    (width - 34.).max(10.),
+                )
+                .size()
+                .y
+                + if *truncated { 46. } else { 28. }
+        }
+    } else {
+        132.
+    };
     let stage = Rect::from_min_size(
         Pos2::new(r.left() + pad, r.top() + pad),
-        Vec2::new(r.width() - pad * 2.0, (r.height() - 214.).clamp(82., 540.)),
+        Vec2::new(r.width() - pad * 2.0, height.clamp(82., limit)),
     );
     // 不再铺一块灰底：图片自己就是内容，图标也只有字形，
     // 大面积 card_alt 只会让右侧看起来像一块没画完的占位板。
     if is_dir {
-        sk.icon(stage.center(), 40.0, Ic::Folder, p.text3, 1.6, p.bg);
-    } else if let Some(t) = pv_tex(app, &name) {
-        fit_image(sk, stage, &t);
+        widgets::object(&sk.painter(), p, stage.center(), 64., Ic::Folder);
+    } else if let Some(t) = picture {
+        fit_image_cap(sk, stage, &t, 1.);
     } else if let Some(Peek::Text { text, truncated }) = app.pv.peek.as_ref() {
         // 文本单独给一张卡片底：它需要边界，图片不需要
         sk.fill(stage, theme::RADIUS as f32, p.card);
-        sk.stroke(stage, theme::RADIUS as f32, p.border, 1.0);
+        sk.stroke(
+            stage,
+            theme::RADIUS as f32,
+            p.divider,
+            widgets::controls::hairline_width(sk.ui),
+        );
         draw_text_peek(sk, p, stage, &name, text, *truncated);
     } else {
         let kind = preview::kind_of(&name, false);
@@ -69,13 +95,12 @@ pub(super) fn draw_panel(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
             // 系统图标的原始尺寸只有 32 px，最多放到 2 倍；再大就是马赛克
             fit_image_cap(sk, stage, &t, 2.0);
         } else {
-            sk.icon(
-                stage.center(),
-                40.0,
+            widgets::object(
+                &sk.painter(),
+                p,
+                stage.center() - Vec2::new(0., 7.),
+                50.,
                 kind_icon(kind),
-                theme::alpha(p.text3, 200),
-                1.6,
-                p.bg,
             );
         }
         {
@@ -86,17 +111,17 @@ pub(super) fn draw_panel(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
                 if app.pv.peek.is_none() {
                     "正在读取…"
                 } else {
-                    "暂无内容预览 · 双击可用系统程序打开"
+                    "双击可用系统程序打开"
                 },
-                theme::ui(10.5),
+                theme::ui(12.),
                 p.text3,
             );
         }
     }
 
     // 名称 / 元信息
-    let mut y = stage.bottom() + 18.0;
-    let f = theme::semibold(12.5);
+    let mut y = stage.bottom() + 28.0;
+    let f = theme::semibold(15.);
     for line in wrap_lines(sk.ui, preview::base_of(&name), &f, r.width() - pad * 2.0)
         .into_iter()
         .take(2)
@@ -125,7 +150,9 @@ pub(super) fn draw_panel(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         );
         y += 18.0;
     }
-    let meta_font = theme::ui(11.0);
+    widgets::rule(sk.ui, p, r.left() + pad, r.right() - pad, y - 3.);
+    y += 17.;
+    let meta_font = theme::ui(12.);
     let rows = [
         ("类型", preview::type_label(&name, is_dir)),
         (
@@ -147,26 +174,46 @@ pub(super) fn draw_panel(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
             meta_font.clone(),
             p.text3,
         );
+        let value = widgets::ellipsize(sk.ui, &v, &meta_font, (width - 56.).max(1.));
         sk.text(
-            r.left() + pad + 56.0,
+            r.right() - pad,
             y,
-            Align2::LEFT_CENTER,
-            widgets::ellipsize(sk.ui, &v, &meta_font, r.width() - pad * 2.0 - 56.0),
+            Align2::RIGHT_CENTER,
+            &value,
             meta_font.clone(),
             p.text2,
         );
-        y += 22.0;
+        if value != v {
+            let area = Rect::from_min_size(
+                Pos2::new(r.left() + pad + 52., y - 12.),
+                egui::vec2(width - 52., 24.),
+            );
+            sk.ui
+                .interact(area, egui::Id::new(("preview-value", k)), Sense::hover())
+                .on_hover_text(v);
+        }
+        y += 25.0;
     }
-    if y + 16. > r.bottom() {
+    if !name.contains('/') || y + 16. > r.bottom() {
         return;
     }
-    let pf = theme::mono(10.0);
-    for line in wrap_lines(sk.ui, &name, &pf, r.width() - pad * 2.0)
+    let pf = theme::ui(12.);
+    y += 6.;
+    let folder = name.rsplit_once('/').map_or("", |(dir, _)| dir);
+    sk.icon(
+        egui::pos2(r.left() + pad + 7., y),
+        14.,
+        Ic::Folder,
+        p.text3,
+        1.3,
+        p.bg,
+    );
+    for line in wrap_lines(sk.ui, folder, &pf, width - 22.)
         .into_iter()
         .take(2)
     {
         sk.text(
-            r.left() + pad,
+            r.left() + pad + 22.,
             y,
             Align2::LEFT_CENTER,
             line,

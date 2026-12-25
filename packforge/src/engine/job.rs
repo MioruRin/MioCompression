@@ -18,7 +18,7 @@ use super::error::{check, Fail};
 use super::fsutil::{tree_size, TempFile};
 use super::progress::{Progress, RowState};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
     Compress,
     Extract,
@@ -26,7 +26,7 @@ pub enum Mode {
     Verify,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Format {
     Csa,
     Zip,
@@ -117,7 +117,7 @@ impl Format {
     }
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone)]
 pub struct JobOptions {
     pub mode: Mode,
     pub format: Format,
@@ -125,11 +125,8 @@ pub struct JobOptions {
     pub level: i32,
     pub block_mb: u32,
     /// 自解压程序图标路径，空值使用默认图标
-    #[serde(default)]
     pub sfx_icon: String,
-    #[serde(default)]
     pub sfx_title: String,
-    #[serde(default)]
     pub sfx_desktop: bool,
     pub codec: u32,
     pub volume_mb: u32,
@@ -146,7 +143,6 @@ pub struct JobOptions {
     /// 前端算好的输出文件名（已带扩展名）。`None` = 按输入推导，
     /// 命令行与自检走这条路；界面永远给出完整名字，两边才不会各算一套。
     pub out_name: Option<String>,
-    #[serde(skip)]
     pub password: Option<String>,
     /// 只解这些条目（预览窗口里选中的文件）；`None` = 整包解压。
     /// 条目名是归档内的完整路径，解压时保留目录结构。

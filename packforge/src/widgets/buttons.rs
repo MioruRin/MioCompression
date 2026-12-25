@@ -11,17 +11,29 @@ pub enum BtnKind {
     Secondary,
     /// 无底无框，悬停才浮底色：工具栏、行内动作
     Ghost,
-    /// 危险确认：错误色实底，只用于确认后不可撤销的弹窗主键
+    /// 不可撤销操作：以文字和轻量悬停作为提示，保留安全返回操作的主次关系
     Danger,
 }
 
 pub struct ButtonState {
     pub hover: f32,
-    pub press: bool,
+    pub press: f32,
+    pub intent: f32,
     pub enabled: bool,
 }
 
 /// 按钮绘制内核。只画视觉，不处理交互与命中区。
+fn button_shadow(painter: &egui::Painter, p: &Pal, r: Rect, press: f32) {
+    painter.add(
+        egui::epaint::Shadow {
+            offset: [0, 1],
+            blur: 3,
+            spread: 0,
+            color: theme::alpha(p.shadow, (14. * (1. - press)) as u8),
+        }
+        .as_shape(r, theme::RADIUS),
+    );
+}
 pub fn paint_button(
     painter: &egui::Painter,
     r: Rect,
@@ -34,6 +46,7 @@ pub fn paint_button(
     let ButtonState {
         hover,
         press,
+        intent,
         enabled,
     } = state;
     let radius = theme::RADIUS;
@@ -55,16 +68,16 @@ pub fn paint_button(
     } else {
         match kind {
             BtnKind::Primary => {
-                let fill = if press {
-                    p.accent_pressed()
-                } else {
-                    theme::mix(p.primary, p.primary_ink, hover * 0.055)
-                };
+                let fill = theme::mix(
+                    theme::mix(p.primary, p.primary_ink, hover * 0.055),
+                    p.accent_pressed(),
+                    press,
+                );
                 (fill, fill, p.primary_ink)
             }
             BtnKind::Secondary => {
-                let fill = theme::mix(p.card_alt, p.hover_strong, hover);
-                (fill, Color32::TRANSPARENT, p.text)
+                let fill = theme::mix(p.card, p.hover_strong, press.max(hover * 0.6));
+                (fill, theme::mix(p.border, p.text3, hover * 0.4), p.text)
             }
             BtnKind::Ghost => (
                 Color32::TRANSPARENT,
@@ -73,38 +86,47 @@ pub fn paint_button(
             ),
             BtnKind::Danger => {
                 let fill = p.danger_fill(press, hover);
-                (fill, fill, p.on_status())
+                (fill, Color32::TRANSPARENT, p.err)
             }
         }
     };
     if bg != Color32::TRANSPARENT {
+        if enabled && matches!(kind, BtnKind::Primary | BtnKind::Secondary) {
+            button_shadow(painter, p, r, press);
+        }
         painter.rect_filled(r, radius, bg);
     }
     if bd != Color32::TRANSPARENT {
-        painter.rect_stroke(r, radius, Stroke::new(1.0, bd), StrokeKind::Inside);
+        painter.rect_stroke(
+            r,
+            radius,
+            Stroke::new(1. / painter.pixels_per_point().max(1.), bd),
+            StrokeKind::Inside,
+        );
     }
     let font = match kind {
-        BtnKind::Primary | BtnKind::Danger => theme::semibold(14.),
+        BtnKind::Primary => theme::semibold(14.),
         _ => theme::ui(13.),
     };
     let galley = painter.layout_no_wrap(label.to_owned(), font, fg);
     let tw = galley.size().x;
-    let iw = if ic.is_some() { 20.0 } else { 0.0 };
+    let iw = if ic.is_some() { 23.0 } else { 0.0 };
     let left = r.center().x - (tw + iw) / 2.0;
     if let Some(i) = ic {
         let tint = match kind {
             BtnKind::Primary | BtnKind::Danger => fg,
+            BtnKind::Secondary if enabled => p.text2,
             _ if enabled => p.accent,
             _ => theme::alpha(p.text3, 160),
         };
-        icon(
+        animated_icon(
             painter,
-            Pos2::new(left + 7.5, r.center().y),
-            15.0,
+            Pos2::new(left + 8., r.center().y),
+            16.,
             i,
             tint,
-            1.8,
-            bg,
+            1.4,
+            intent,
         );
     }
     if kind == BtnKind::Ghost && enabled {
@@ -152,23 +174,29 @@ pub fn ghost_action_at(
     } else {
         theme::mix(p.text2, p.accent, h)
     };
-    icon(
+    let hot = if danger { p.err } else { p.accent };
+    ui.painter().rect_filled(
+        r,
+        theme::RADIUS,
+        theme::alpha(hot, (h * if p.dark { 24. } else { 16. }) as u8),
+    );
+    focus_ring(ui, p, &resp);
+    animated_icon(
         ui.painter(),
         r.left_center() + Vec2::new(18., 0.),
         16.,
         ic,
         color,
         1.5,
-        p.bg,
+        icon_intent(&resp),
     );
-    let text = ui.painter().text(
+    ui.painter().text(
         r.left_center() + Vec2::new(32., 0.),
         Align2::LEFT_CENTER,
         label,
         theme::ui(13.),
         color,
     );
-    underline(ui.painter(), text, color, h);
     if enabled {
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
@@ -233,25 +261,46 @@ pub fn primary_action(
             0.055 * action_motion(&hit) + 0.075 * press_motion(&hit),
         )
     } else {
-        theme::mix(p.panel(), p.text, 0.11)
+        theme::mix(p.panel(), p.text, 0.042)
     };
     let ink = if active { p.primary_ink } else { p.text3 };
+    if active {
+        button_shadow(ui.painter(), p, r, press_motion(&hit));
+    }
     ui.painter().rect_filled(r, theme::RADIUS, bg);
+    animated_icon(
+        ui.painter(),
+        r.left_center() + Vec2::new(22., 0.),
+        16.,
+        Ic::Play,
+        ink,
+        1.5,
+        if active { icon_intent(&hit) } else { 0. },
+    );
     let painted = ui.painter().text(
-        r.left_center() + egui::vec2(16., 0.),
+        r.left_center() + egui::vec2(40., 0.),
         Align2::LEFT_CENTER,
         title,
-        theme::semibold(15.),
+        theme::semibold(14.),
         ink,
     );
-    if active && r.right() - painted.right() > 108. {
-        ui.painter().text(
-            r.right_center() - egui::vec2(16., 0.),
-            Align2::RIGHT_CENTER,
-            hotkey,
-            theme::mono(11.),
-            theme::mix(ink, bg, 0.2),
+    let hint_font = theme::ui(11.5);
+    let key = ui
+        .painter()
+        .layout_no_wrap(hotkey.to_owned(), hint_font, theme::mix(ink, bg, 0.14));
+    let w = key.size().x + 16.;
+    if r.right() - painted.right() > w + 24. {
+        let cap = Rect::from_center_size(
+            r.right_center() - Vec2::new(12. + w / 2., 0.),
+            Vec2::new(w, 21.),
         );
+        ui.painter().rect_filled(
+            cap,
+            5,
+            theme::mix(bg, ink, if active { 0.115 } else { 0.055 }),
+        );
+        ui.painter()
+            .galley(cap.center() - key.size() * 0.5, key, ink);
     }
     if let Some(why) = reason {
         hit.on_hover_text(why);
@@ -309,14 +358,14 @@ pub fn button_ex(
 ) -> Response {
     let primary = kind == BtnKind::Primary;
     let font = match kind {
-        BtnKind::Primary | BtnKind::Danger => theme::semibold(14.),
+        BtnKind::Primary => theme::semibold(14.),
         _ => theme::ui(13.),
     };
     let galley_w = ui
         .fonts(|f| f.layout_no_wrap(label.to_owned(), font, Color32::WHITE))
         .size()
         .x;
-    let icon_w = if ic.is_some() { 20.0 } else { 0.0 };
+    let icon_w = if ic.is_some() { 23.0 } else { 0.0 };
     let min_w = if primary {
         112.0
     } else if kind == BtnKind::Secondary {
@@ -333,22 +382,8 @@ pub fn button_ex(
             Sense::hover()
         },
     );
-    let resp = if enabled {
-        resp
-    } else {
-        resp.on_hover_text("当前不可用")
-    };
-    let t = if kind == BtnKind::Ghost && enabled {
-        action_motion(&resp)
-    } else {
-        anim_bool(
-            ui.ctx(),
-            resp.id.with("h"),
-            (resp.hovered() || resp.has_focus()) && enabled,
-            0.14,
-        )
-    };
-    let press = enabled && resp.is_pointer_button_down_on();
+    let t = action_motion(&resp);
+    let press = if enabled { press_motion(&resp) } else { 0. };
     paint_button(
         ui.painter(),
         slot,
@@ -358,6 +393,11 @@ pub fn button_ex(
         kind,
         ButtonState {
             hover: t,
+            intent: if enabled && ic.is_some() {
+                icon_intent(&resp)
+            } else {
+                0.
+            },
             press,
             enabled,
         },
@@ -385,7 +425,7 @@ pub fn chip_button(ui: &mut Ui, p: &Pal, text: &str, color: Color32, on: bool) -
         .size()
         .x;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(tw + 20.0, 22.0), Sense::click());
-    let h = anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+    let h = motion(ui.ctx(), resp.id.with("h"), resp.hovered(), Motion::Hover);
     let painter = ui.painter().clone();
     if on || resp.has_focus() {
         painter.hline(
@@ -432,7 +472,15 @@ pub fn toolbar_action(ui: &mut Ui, p: &Pal, ic: Ic, label: &str, compact: bool) 
         };
         ui.painter()
             .rect_filled(rect, theme::RADIUS, fade(bg, hover));
-        icon(ui.painter(), rect.center(), 16., ic, color, 1.5, p.bg);
+        animated_icon(
+            ui.painter(),
+            rect.center(),
+            16.,
+            ic,
+            color,
+            1.4,
+            icon_intent(&slot),
+        );
         return slot
             .on_hover_text(label)
             .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -472,40 +520,33 @@ pub fn quiet_sized(ui: &mut Ui, p: &Pal, label: &str, danger: bool, height: f32)
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// 列表行尾的文字入口（重新载入 / 载入重试）：比状态文字亮一档，
-/// 悬停染主题色，让「可点」和「只读状态」一眼分得开。
-pub fn link_action(ui: &mut Ui, p: &Pal, label: &str, enabled: bool) -> Response {
-    let font = theme::ui(13.);
-    let w = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font.clone(), p.text)
-        .size()
-        .x
-        + 18.;
-    let (r, resp) = ui.allocate_exact_size(
-        Vec2::new(w, 28.),
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    let h = if enabled { action_motion(&resp) } else { 0. };
-    let text = ui.painter().text(
-        r.center(),
-        Align2::CENTER_CENTER,
+pub fn archive_action_bounds(bar: Rect, system_width: f32) -> Rect {
+    let size = egui::vec2(112., 30.);
+    Rect::from_center_size(
+        bar.right_center() - egui::vec2(system_width + 18. + size.x * 0.5, 0.),
+        size,
+    )
+}
+
+pub fn archive_action(ui: &mut Ui, p: &Pal, bounds: Rect) -> bool {
+    let label = "打开归档";
+    let res = ui.interact(bounds, ui.id().with("open-archive"), Sense::click());
+    res.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
+    paint_button(
+        ui.painter(),
+        bounds,
+        p,
         label,
-        font,
-        if enabled {
-            theme::mix(p.text2, p.accent, h)
-        } else {
-            fade(p.text3, 120.0 / 255.0)
+        Some(Ic::OpenArchive),
+        BtnKind::Secondary,
+        ButtonState {
+            enabled: ui.is_enabled(),
+            hover: action_motion(&res),
+            press: press_motion(&res),
+            intent: icon_intent(&res),
         },
     );
-    underline(ui.painter(), text, p.accent, h);
-    if enabled {
-        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        resp
-    }
+    focus_ring(ui, p, &res);
+    res.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }

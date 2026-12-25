@@ -84,13 +84,13 @@ pub(super) fn grid(
         };
         let resp =
             s.ui.interact(cell, egui::Id::new(("pv-cell", i)), Sense::click_and_drag());
-        s.fill(cell, theme::RADIUS as f32, p.card);
+
         let on = app.pv.sel.contains(&name);
         let hv = widgets::motion(
             s.ui.ctx(),
             resp.id.with("h"),
             s.ui.rect_contains_pointer(cell),
-            0.1,
+            widgets::Motion::Hover,
         );
         if on && marker.is_none() {
             s.fill(cell, theme::RADIUS as f32, p.accent_dim);
@@ -120,21 +120,7 @@ pub(super) fn grid(
         // 不再铺一块灰底：缩略图 / 图标自己就是内容，大面积灰块只会让网格
         // 看起来像一排没画完的占位板。
         if is_dir {
-            let center = thumb.center();
-            let dark = theme::mix(p.border, p.accent, 0.44);
-            let tray = Rect::from_center_size(center, Vec2::new(56., 38.));
-            s.fill(
-                Rect::from_min_size(tray.min - Vec2::new(0., 5.), Vec2::new(23., 9.)),
-                theme::RADIUS as f32,
-                dark,
-            );
-            s.fill(tray, theme::RADIUS as f32, dark);
-            s.fill(tray.shrink(4.), theme::RADIUS as f32, p.card);
-            s.fill(
-                Rect::from_min_max(tray.min + Vec2::new(0., 9.), tray.max),
-                theme::RADIUS as f32,
-                theme::mix(p.border, p.accent, 0.16),
-            );
+            widgets::object(&s.painter(), p, thumb.center(), 60., Ic::Folder);
         } else if let Some(t) = pv_tex(app, &name) {
             fit_image(&s, thumb, &t);
         } else {
@@ -143,7 +129,7 @@ pub(super) fn grid(
                 enqueue(app, &name);
             }
             let icon = thumb.center() - Vec2::new(0., 7.);
-            s.icon(icon, 31., kind_icon(kind), p.text2, 1.6, p.card);
+            widgets::object(&s.painter(), p, icon, 42., kind_icon(kind));
             let ext = preview::ext_of(&name).to_uppercase();
             let ext = widgets::ellipsize(s.ui, &ext, &theme::mono(10.), thumb.width() - 12.);
             s.text(
@@ -156,12 +142,18 @@ pub(super) fn grid(
             );
         }
         let mark = staged_mark(app, &name);
-        s.text_clip(
-            cell.left() + 7.0,
-            cell.bottom() - 15.0,
-            card_width - 14.0,
-            preview::base_of(&name),
-            theme::ui(12.),
+        let font = theme::ui(12.5);
+        let shown =
+            widgets::compact_filename(s.ui, preview::base_of(&name), &font, s.w(card_width - 14.));
+        if shown != preview::base_of(&name) {
+            resp.clone().on_hover_text(&name);
+        }
+        s.text(
+            cell.center().x,
+            cell.bottom() - 16.,
+            Align2::CENTER_CENTER,
+            shown,
+            font,
             if mark.is_some() {
                 p.warn
             } else if on {

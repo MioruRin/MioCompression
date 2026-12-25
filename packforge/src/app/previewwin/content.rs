@@ -2,62 +2,44 @@ use super::*;
 
 pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_width: f32) {
     // 头加密 7z：给一个原地解锁卡，输入密码后立即重试目录读取
+    widgets::work_area(sk.ui.ctx(), r);
     let locked = match &app.pv.data {
         preview::Preview::Locked { wrong } => Some(*wrong),
         _ => None,
     };
     if let Some(wrong) = locked {
-        let card = Rect::from_center_size(r.center(), Vec2::new(r.width().min(460.0), 250.0));
-        sk.fill(card, theme::RADIUS as f32, p.card);
-        sk.stroke(card, theme::RADIUS as f32, p.border, 1.0);
-        let cx = card.center().x;
-        sk.text(
-            cx,
-            card.top() + 40.0,
-            Align2::CENTER_CENTER,
-            "目录已加密",
-            theme::ui(15.0),
-            p.text,
-        );
-        sk.text(
-            cx,
-            card.top() + 66.0,
-            Align2::CENTER_CENTER,
-            widgets::ellipsize(
-                sk.ui,
-                if wrong {
-                    "密码不对，再试一次"
-                } else {
-                    "这个 7z 开启了头加密，输入密码后查看目录"
-                },
-                &theme::ui(12.0),
-                card.width() - 44.0,
-            ),
-            theme::ui(12.0),
-            if wrong { p.warn } else { p.text3 },
-        );
-        let acts: &[&str] = if app.pw.show_pw {
-            &["隐藏"]
-        } else {
-            &["显示"]
-        };
-        // 输入框跟着卡片收：内容区在窄窗口下只有两百来像素，固定 300 会捅出卡片
-        let fw = (card.width() - 48.0).clamp(120.0, 300.0);
-        if let Some(0) = sk.edit_field(
-            egui::Rect::from_min_size(
-                egui::pos2(cx - fw / 2.0, card.top() + 88.0),
-                egui::vec2(fw, 34.0),
-            ),
-            &mut app.pw.password,
-            "解压密码",
-            app.pw.show_pw,
-            acts,
-        ) {
-            app.pw.show_pw = !app.pw.show_pw;
+        let width = (r.width() - 48.).clamp(200., 348.);
+        let area = Rect::from_center_size(r.center(), Vec2::new(width, 186.));
+        let mut form = widgets::pane(sk.ui, "unlock-archive", area);
+        let ui = &mut form;
+        widgets::controls::form_spacing(ui);
+        ui.horizontal(|ui| {
+            let (slot, _) = ui.allocate_exact_size(Vec2::splat(22.), egui::Sense::hover());
+            widgets::symbol(ui, p, slot.center(), Ic::Lock);
+            ui.label(egui::RichText::new("目录已加密").font(theme::semibold(16.)));
+        });
+        let field = widgets::form_field(ui, p, "解压密码", "", |ui| {
+            widgets::password_field(
+                ui,
+                p,
+                &mut app.pw.password,
+                &mut app.pw.show_pw,
+                "输入密码以查看目录",
+            )
+        });
+        if wrong {
+            widgets::warning(ui, p, "密码不正确，请重新输入。");
         }
-        let btn = Rect::from_center_size(Pos2::new(cx, card.top() + 152.0), Vec2::new(110.0, 32.0));
-        if sk.button(btn, "解锁", None, Btn::Primary).clicked() {
-            // 交给正常目录流程：request_dir 会带上刚输入的密码
+        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let ready = !app.pw.password.is_empty();
+        let clicked = ui
+            .allocate_ui_with_layout(
+                Vec2::new(width, 34.),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| widgets::button(ui, p, "解锁", Some(Ic::Unlock), true, ready, 34.).clicked(),
+            )
+            .inner;
+        if ready && (clicked || enter) {
             app.pv.data = preview::Preview::List {
                 items: Vec::new(),
                 files: 0,
@@ -156,25 +138,19 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
             return;
         }
     } else {
-        sk.icon(
-            egui::pos2(up.center().x, cy),
-            18.,
-            Ic::Zip,
-            p.accent,
-            1.7,
-            p.bg,
-        );
+        widgets::object(&sk.painter(), p, up.center(), 20., Ic::Zip);
     }
     let switch = Rect::from_center_size(Pos2::new(crumb.right() - 50., cy), Vec2::new(64., 30.));
     let first = Rect::from_min_size(switch.min, Vec2::new(32., 30.));
-    let slide = widgets::motion(sk.ui.ctx(), sk.ui.id().with("view-mode"), app.pv.grid, 0.16);
-    sk.fill(
-        Rect::from_center_size(
-            Pos2::new(first.center().x + 32. * slide, first.bottom() - 2.),
-            Vec2::new(14., 2.),
-        ),
-        0.,
-        p.accent,
+    sk.fill(switch, theme::RADIUS as f32, p.panel());
+    widgets::segment_indicator(
+        sk.ui,
+        p,
+        "archive-view",
+        switch,
+        32.,
+        2,
+        usize::from(app.pv.grid),
     );
     if seg_cell(sk, first, Ic::List, !app.pv.grid, "列表视图") {
         app.pv.grid = false;
@@ -192,20 +168,30 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
         crumb.min + Vec2::new(40., 0.),
         crumb.max - Vec2::new(84., 0.),
     );
-    if let Some(dir) = widgets::breadcrumbs(sk.ui, p, path_area, &app.pv.name, &app.pv.dir) {
+    if app.pv.dir.is_empty() {
+        let count = dirs.len() + files.len();
+        let text = format!("归档根目录   ·   {count} 项");
+        sk.painter().text(
+            path_area.left_center() + Vec2::new(4., 0.),
+            Align2::LEFT_CENTER,
+            widgets::ellipsize(sk.ui, &text, &theme::ui(13.), path_area.width() - 6.),
+            theme::ui(13.),
+            p.text2,
+        );
+    } else if let Some(dir) = widgets::breadcrumbs(sk.ui, p, path_area, &app.pv.name, &app.pv.dir) {
         enter_dir(app, dir);
         return;
     }
-    sk.fill(
-        Rect::from_min_size(
-            crumb.left_bottom() - Vec2::new(0., 1.),
-            Vec2::new(crumb.width(), 1.),
-        ),
-        0.,
-        p.divider,
-    );
-
     let list = Rect::from_min_max(Pos2::new(r.left(), r.top() + CRUMB_H), r.max);
+    let mut box_ui = sk.ui.new_child(egui::UiBuilder::new().max_rect(list));
+    let mut stage = widgets::stage(
+        &mut box_ui,
+        "archive-content",
+        (&app.pv.path, &app.pv.dir, app.pv.grid),
+        widgets::Route::Directory(app.pv.dir.split('/').filter(|s| !s.is_empty()).count()),
+    );
+    let list = stage.max_rect();
+    let sk = &mut Sk::new(&mut stage, sk.pal, sk.o, sk.k);
     if dirs.is_empty() && files.is_empty() {
         sk.text(
             list.center().x,
@@ -298,6 +284,15 @@ fn search_results(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         return;
     }
     let list = Rect::from_min_max(Pos2::new(r.left(), r.top() + CRUMB_H), r.max);
+    let mut box_ui = sk.ui.new_child(egui::UiBuilder::new().max_rect(list));
+    let mut stage = widgets::stage(
+        &mut box_ui,
+        "archive-content",
+        (&app.pv.path, &app.pv.dir, app.pv.grid),
+        widgets::Route::Directory(app.pv.dir.split('/').filter(|s| !s.is_empty()).count()),
+    );
+    let list = stage.max_rect();
+    let sk = &mut Sk::new(&mut stage, sk.pal, sk.o, sk.k);
     if count == 0 {
         sk.text(
             list.center().x,

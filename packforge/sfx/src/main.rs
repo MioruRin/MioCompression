@@ -1,7 +1,8 @@
 #![windows_subsystem = "windows"]
 use eframe::egui;
-use std::{fs, path::PathBuf};
+use std::path::PathBuf;
 #[path = "../../shared/controls.rs"]
+#[allow(dead_code)]
 mod controls;
 mod fields;
 mod job;
@@ -50,7 +51,7 @@ fn main() -> eframe::Result<()> {
         pkg.title.clone()
     };
     let title = caption.clone();
-    let height = if pkg.encrypted { 414. } else { 346. };
+    let height = if pkg.encrypted { 430. } else { 366. };
     eframe::run_native(
         &title,
         eframe::NativeOptions {
@@ -69,17 +70,8 @@ fn main() -> eframe::Result<()> {
             let ctx = &cc.egui_ctx;
 
             let mut fonts = egui::FontDefinitions::default();
-            if let Ok(data) = fs::read(r"C:\Windows\Fonts\msyh.ttc") {
-                fonts
-                    .font_data
-                    .insert("zh".into(), egui::FontData::from_owned(data).into());
-                fonts
-                    .families
-                    .get_mut(&egui::FontFamily::Proportional)
-                    .unwrap()
-                    .insert(0, "zh".into());
-                ctx.set_fonts(fonts);
-            }
+            controls::system_body(&mut fonts);
+            ctx.set_fonts(fonts);
             let logo = ctx.load_texture(
                 "task-logo",
                 egui::ColorImage::from_rgba_unmultiplied([64, 64], &pkg.icon),

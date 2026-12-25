@@ -6,29 +6,57 @@ pub(super) fn titlebar(app: &mut App, ctx: &egui::Context, p: &Pal) {
     egui::TopBottomPanel::top("title")
         .show_separator_line(false)
         .exact_height(TITLE_H)
-        .frame(egui::Frame::new().fill(p.bg))
+        .frame(egui::Frame::new().fill(p.sidebar))
         .show(ctx, |ui| {
             let bar =
                 Rect::from_min_size(ui.min_rect().min, Vec2::new(ui.available_width(), TITLE_H));
-            ui.painter().hline(
-                bar.x_range(),
-                bar.bottom() - 0.5,
-                Stroke::new(1., p.divider),
+            let p = &p.sidebar_palette();
+            let slot = Rect::from_center_size(
+                bar.left_center() + egui::vec2(theme::NAV_WIDTH + 17., 0.),
+                Vec2::splat(theme::CONTROL_H),
             );
-            if super::super::window_controls(ui, p, bar) {
+            let open = widgets::archive_action_bounds(bar, super::super::WINDOW_BUTTONS);
+            let targets = [slot, open];
+            let active = if bar.width() >= theme::WIDE_WINDOW {
+                &targets[..]
+            } else {
+                &targets[1..]
+            };
+            if super::super::window_controls(ui, p, bar, active) {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            let end = bar.right() - super::super::WINDOW_BUTTONS - 9.;
+            ui.painter().vline(
+                end,
+                bar.center().y - 8. ..=bar.center().y + 8.,
+                Stroke::new(1., theme::mix(p.sidebar, p.text, 0.12)),
+            );
+            if widgets::archive_action(ui, p, open) {
+                app.dispatch(ctx, crate::app::Command::OpenArchive);
             }
             paint_logo(
                 ui.painter(),
                 &app.sys.logo,
-                Rect::from_center_size(bar.left_center() + egui::vec2(24., 0.), Vec2::splat(24.)),
+                Rect::from_center_size(bar.left_center() + egui::vec2(24., 0.), Vec2::splat(22.)),
             );
             ui.painter().text(
-                bar.left_center() + egui::vec2(44., 0.),
+                bar.left_center() + egui::vec2(43., 0.),
                 Align2::LEFT_CENTER,
                 "MioCompression",
-                theme::semibold(13.),
+                theme::semibold(14.),
                 p.text,
             );
+            if bar.width() >= theme::WIDE_WINDOW {
+                let label = if app.ui.nav_collapsed {
+                    "展开侧栏"
+                } else {
+                    "收起侧栏"
+                };
+                let mut tools = ui.new_child(egui::UiBuilder::new().max_rect(slot));
+                if widgets::toolbar_action(&mut tools, p, Ic::PanelLeft, label, true).clicked() {
+                    app.ui.nav_collapsed = !app.ui.nav_collapsed;
+                    ctx.request_repaint();
+                }
+            }
         });
 }
