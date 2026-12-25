@@ -82,15 +82,27 @@ impl Package {
         })
     }
 }
+pub enum Report {
+    Progress(String, f32),
+    Finished(Outcome),
+}
+#[derive(Default, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    #[default]
+    Ready,
+    Completed(usize),
+    Cancelled,
+    Failed(String),
+}
 pub struct Work {
     pub stop: Arc<AtomicBool>,
-    pub tx: mpsc::Sender<(String, f32)>,
+    pub tx: mpsc::Sender<Report>,
     pub root: PathBuf,
 }
 impl Work {
     fn progress(&self, i: usize, total: usize) {
         if i == 1 || i == total || i.is_multiple_of((total / 500).max(1)) {
-            let _ = self.tx.send((
+            let _ = self.tx.send(Report::Progress(
                 format!("正在解压  {i} / {total}"),
                 (i - 1) as f32 / total as f32 * 0.96,
             ));
@@ -244,7 +256,7 @@ impl Work {
             moves.push((src, dst, replace));
         }
         self.check()?;
-        let _ = self.tx.send(("正在保存文件…".into(), 0.98));
+        let _ = self.tx.send(Report::Progress("正在保存文件…".into(), 0.98));
         for (src, dst, replace) in moves {
             check_parents(&dst)?;
             if replace {

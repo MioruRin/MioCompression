@@ -1,5 +1,4 @@
-//! 主界面：WinUI 3 风格布局
-//! 左导航栏 · 顶部命令栏 · 卡片内容区 · 底部状态栏
+//! 应用状态与窗口生命周期。操作分发、文件选择、输入清单各自独立。
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -23,10 +22,14 @@ use crate::theme::{self, Pal};
 use crate::vault::Vault;
 use crate::widgets::{self, Ic};
 
+mod commands;
 pub(crate) mod dragout;
 mod elevate;
 pub(crate) mod hooks;
 mod inputs;
+mod picker;
+use commands::Command;
+pub(crate) use picker::PendingPick;
 mod integrate;
 mod job;
 mod paint;
@@ -48,6 +51,7 @@ pub(crate) enum Page {
     Extract,
     Vault,
     History,
+    Tools,
     Settings,
     Engine,
     /// 主题、主题色（在「更多」里）
@@ -85,25 +89,6 @@ pub(crate) struct PwAsk {
     pick: bool,
 }
 
-/// 应用内选择器这次是为什么打开的：结果回来后按这个分发。
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PendingPick {
-    /// 只改输出目录（「压缩到…」/「解压到…」/「更改」）
-    BrowseOut,
-    SfxIcon,
-    /// 往输入列表里加文件
-    AddInputs,
-    /// 往输入列表里加文件夹
-    AddFolders,
-    /// 预览窗口的「解压到…」：选完目录后解出选中的条目
-    PreviewExtract,
-    SingleExtract,
-    /// 预览窗口的「添加」：选完文件后加入当前归档的暂存区
-    PreviewAdd,
-    PreviewOpen,
-    ToolFiles(usize),
-}
-
 /// 压缩 / 解压参数（会随偏好落盘）
 pub(crate) struct Opt {
     pub format: Format,
@@ -139,12 +124,16 @@ pub(crate) struct Files {
     pub comp_inputs: Vec<PathBuf>,
     /// 解压页的归档队列
     pub ext_inputs: Vec<PathBuf>,
+    comp_edit: inputs::InputEdit,
+    ext_edit: inputs::InputEdit,
     /// 每个输入的大小缓存：递归统计目录很贵，绝不能每帧重算
     pub sizes: std::collections::HashMap<PathBuf, u64>,
+    volumes: std::collections::HashMap<PathBuf, inputs::VolumeInfo>,
+    size_ctx: egui::Context,
     /// 后台统计线程的结果通道：目录大时统计要几秒，不能卡住界面
-    pub size_rx: std::sync::mpsc::Receiver<(PathBuf, u64)>,
+    size_rx: std::sync::mpsc::Receiver<inputs::InputSize>,
     /// 与 `size_rx` 配对的发送端：每批输入起一个线程，各拿一份克隆
-    pub size_tx: std::sync::mpsc::Sender<(PathBuf, u64)>,
+    size_tx: std::sync::mpsc::Sender<inputs::InputSize>,
     /// 归档内容预览（解压页）：按来源路径缓存，避免每帧读盘
     pub preview: Option<(PathBuf, preview::Preview)>,
     /// 归档摘要的后台读取通道：大归档也不能卡住主线程
@@ -467,7 +456,11 @@ impl App {
             files: Files {
                 comp_inputs: Vec::new(),
                 ext_inputs: Vec::new(),
+                comp_edit: Default::default(),
+                ext_edit: Default::default(),
                 sizes: std::collections::HashMap::new(),
+                volumes: Default::default(),
+                size_ctx: cc.egui_ctx.clone(),
                 size_rx,
                 size_tx,
                 preview: None,
@@ -629,6 +622,7 @@ impl App {
             Page::Extract => 1,
             Page::Vault => 2,
             Page::History => 7,
+            Page::Tools => 9,
             Page::Settings => 8,
             Page::Engine => 3,
             Page::Appearance => 6,
@@ -699,6 +693,9 @@ impl App {
                 "等待添加文件"
             });
         }
+        if !self.resolve_out().is_absolute() {
+            return Some("请输入完整的输出路径，或浏览选择文件夹");
+        }
         if self.ui.page == Page::Compress && self.invalid_volume() {
             return Some(match self.opt.format {
                 Format::Zip => "分卷大小需为 0–4095 MB 的整数",
@@ -765,6 +762,7 @@ impl App {
             colors: self.ui.prefs.colors.clone(),
             follow_dark: self.ui.prefs.follow_dark,
             nav_collapsed: self.ui.nav_collapsed,
+            options_width: self.ui.prefs.options_width,
             route: self.desk.route(true),
             conflict: self.desk.saved_conflict(),
             encrypt: self.desk.encrypt,
@@ -888,63 +886,6 @@ impl App {
             }
         }
         self.resolve_out()
-    }
-
-    /// 全局快捷键：只在没有输入焦点、没有弹层时生效，避免抢走密码框的按键。
-    /// 例外是 Esc：有弹窗时优先关弹窗。
-    pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
-        let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        if esc {
-            // Esc 关弹窗（由外到内只关最上面一层）。
-            // 同名冲突弹窗不响应 Esc：它和点遮罩一样按「忽略」处理，必须明确选择。
-            if self.ui.confirm_close {
-                self.ui.confirm_close = false;
-                return;
-            }
-            if self.pw.pw_ask.is_some() {
-                self.pw.pw_ask = None;
-                return;
-            }
-            if self.pw.pw_edit.is_some() {
-                self.pw.pw_edit = None;
-                return;
-            }
-            if self.pw.picker {
-                self.pw.picker = false;
-                return;
-            }
-        }
-        if ctx.wants_keyboard_input() || ctx.memory(|m| m.any_popup_open()) {
-            return;
-        }
-        let modal = self.pw.picker
-            || self.task.conflict.is_some()
-            || self.pw.pw_edit.is_some()
-            || self.pw.pw_ask.is_some()
-            || self.ui.pickq.is_some()
-            || self.ui.pick_job.is_some()
-            || self.ui.confirm_close;
-        let (esc, ctrl_o, ctrl_shift_o) = ctx.input(|i| {
-            (
-                i.key_pressed(egui::Key::Escape),
-                i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::O),
-                i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::O),
-            )
-        });
-
-        if esc && !modal && self.busy() {
-            self.cancel_job();
-            self.toast_job("正在取消…", false);
-        }
-        if ctrl_o && !modal && (!self.quick || !self.running()) {
-            self.pick(PendingPick::AddInputs);
-        }
-        if ctrl_shift_o && !modal && (!self.quick || !self.running()) {
-            if self.ui.page != Page::Compress {
-                self.ui.page = Page::Compress;
-            }
-            self.pick(PendingPick::AddFolders);
-        }
     }
 
     /// 任务进行中点主窗口的关闭：拦下来弹确认框，避免一关了之丢掉正在跑的任务。
@@ -1193,7 +1134,7 @@ impl eframe::App for App {
         self.poll_elev_start(ctx);
         self.poll_elev(ctx);
         self.advance_queue(ctx);
-        self.poll_sizes(ctx);
+        self.poll_sizes();
         self.poll_menu(ctx);
         self.poll_assoc_job(ctx);
         self.poll_update(ctx);
@@ -1212,7 +1153,7 @@ impl eframe::App for App {
             // 视觉检查：操作窗口画在根窗口上，eframe 截图才截得到
             previewwin::render_root(self, ctx, &p);
         } else {
-            // 标题栏 → 标签导航 → 单列内容 → 弹窗 / 轻提示 / 拖拽
+            // 标题栏、侧栏、工作区与覆盖层
             view::shell(self, ctx);
 
             // 独立任务窗口：压缩/解压时自己开一个系统窗口，跑完停成结果页
@@ -1229,6 +1170,7 @@ impl eframe::App for App {
             self.desk.quit = false;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        commands::remember_focus(ctx);
         edge_resize(ctx);
 
         // 状态持久化：主题、参数、输出目录等，下次启动原样恢复

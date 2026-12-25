@@ -1,324 +1,260 @@
-//! 密码库页
-
+//! 密码库只按备注搜索。查看、填入、删除必须分别明确触发。
 use super::*;
+use crate::vault::Entry;
+use egui::{RichText as T, Ui};
 
-pub(super) fn vault(app: &mut App, sk: &mut Sk) -> f32 {
-    let p = *sk.pal;
+pub(super) enum Delete {
+    One(Entry),
+    All,
+}
+
+enum Action {
+    Fill,
+    Reveal,
+    Edit,
+    Delete,
+}
+
+fn editor(app: &mut App, original: Option<Entry>) {
+    app.pw.vault_reveal = None;
+    app.pw.pw_edit = Some(PwEdit {
+        pw: original
+            .as_ref()
+            .map(|e| e.password.clone())
+            .unwrap_or_default(),
+        note: original
+            .as_ref()
+            .map(|e| e.note.clone())
+            .unwrap_or_default(),
+        original,
+        reveal: false,
+        error: None,
+    });
+    app.ui.dlg_t0 = Instant::now();
+}
+
+fn confirm_delete(app: &mut App, ui: &Ui, p: &Pal) {
+    let Some(request) = &app.desk.vault_delete else {
+        return;
+    };
+    let (title, detail, action) = match request {
+        Delete::One(e) => (
+            "删除这条密码？",
+            format!("将永久删除「{}」的密码和备注。", e.note),
+            "删除密码",
+        ),
+        Delete::All => (
+            "清空密码库？",
+            format!(
+                "将永久删除全部 {} 条密码及备注，此操作无法撤销。",
+                app.pw.vault.entries.len()
+            ),
+            "全部清空",
+        ),
+    };
+    if let Some(yes) = widgets::confirm_danger(ui.ctx(), p, "vault-delete", title, &detail, action)
+    {
+        if yes {
+            let outcome = match request {
+                Delete::One(e) => app.pw.vault.remove(&e.password),
+                Delete::All => app.pw.vault.clear(),
+            };
+            match outcome {
+                Ok(()) => {
+                    app.pw.vault_reveal = None;
+                    if app.pw.vault.entries.is_empty() {
+                        app.desk.vault_query.clear();
+                    }
+                    app.toast("已更新密码库", false);
+                }
+                Err(error) => app.toast(error, true),
+            }
+        }
+        app.desk.vault_delete = None;
+    }
+}
+
+fn row(ui: &mut Ui, p: &Pal, entry: &Entry, revealed: bool) -> Option<Action> {
+    let mut action = None;
+    let note = if entry.note.is_empty() {
+        "未备注"
+    } else {
+        &entry.note
+    };
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.;
+        let width = ui.available_width();
+        let (r, _) = ui.allocate_exact_size(egui::vec2(28., 46.), Sense::hover());
+        widgets::icon(
+            ui.painter(),
+            r.center(),
+            17.,
+            Ic::Key,
+            p.accent,
+            1.6,
+            p.card,
+        );
+        ui.allocate_ui_with_layout(
+            egui::vec2(width - 338., 46.),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_width(width - 338.);
+                ui.spacing_mut().item_spacing.y = 3.;
+                ui.add(egui::Label::new(T::new(note).font(theme::semibold(14.))).truncate())
+                    .on_hover_text(note);
+                let password = if revealed {
+                    entry.password.as_str()
+                } else {
+                    "••••••••"
+                };
+                let field = ui.add(
+                    egui::Label::new(T::new(password).font(theme::mono(12.)).color(p.text3))
+                        .truncate(),
+                );
+                if revealed {
+                    field.on_hover_text(password);
+                }
+            },
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if widgets::toolbar_action(ui, p, Ic::Trash, "删除密码", true).clicked() {
+                action = Some(Action::Delete);
+            }
+            if widgets::quiet_action(ui, p, "编辑", false).clicked() {
+                action = Some(Action::Edit);
+            }
+            if widgets::quiet_action(ui, p, if revealed { "隐藏" } else { "显示" }, false).clicked()
+            {
+                action = Some(Action::Reveal);
+            }
+            if widgets::inline_link(ui, p, "填入解压页").clicked() {
+                action = Some(Action::Fill);
+            }
+            ui.add_space(8.);
+            widgets::description(
+                ui,
+                p,
+                if entry.uses == 0 {
+                    "未使用".into()
+                } else {
+                    format!("{} 次", entry.uses)
+                },
+            );
+        });
+    });
+    action
+}
+
+pub(super) fn vault(app: &mut App, ui: &mut Ui, p: &Pal) {
     if let Some(error) = app.pw.vault.error.take() {
         app.toast(error, true);
     }
-    sk.head("密码库", "管理已保存的解压密码和备注。");
-
-    let bw = sk.measure("添加密码", &theme::semibold(14.)) + 23.;
-    let br = sk.rect(DW - bw, -4., bw, 34.);
-    let hit = sk
-        .ui
-        .interact(br, egui::Id::new("vault-add"), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    widgets::add_action(sk.ui, &p, &hit, "添加密码");
-    if hit.clicked() {
-        app.pw.pw_edit = Some(super::PwEdit {
-            original: None,
-            pw: String::new(),
-            note: String::new(),
-            reveal: true,
-            error: None,
+    ui.horizontal(|ui| {
+        ui.label(T::new("密码库").font(theme::semibold(21.)));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if widgets::button(
+                ui,
+                p,
+                "添加密码",
+                Some(Ic::Plus),
+                true,
+                true,
+                theme::CONTROL_H,
+            )
+            .clicked()
+            {
+                editor(app, None);
+            }
         });
-        app.ui.dlg_t0 = Instant::now();
-    }
-
-    // 段标题中心线到卡片顶统一 24（与下方两段同一节奏）：段线落在 74，卡片从 98 起。
-    const TOP: f32 = 98.0;
+    });
+    ui.add_space(theme::GAP_2);
     let n = app.pw.vault.entries.len();
-    let tail = format!("{} 条 · 最多 40 条", n);
-    sk.sec(74.0, "常用密码", Some((&tail, p.text3)));
-    let ch = list_h(n);
-    sk.card(0.0, TOP, DW, ch);
-
-    let mut act: Option<(usize, u8)> = None;
-    if n == 0 {
-        // 空态就是一行，和「只有一条密码」时等高：图标 + 提示，整条可点
-        let r = sk.rect(0.0, TOP, DW, ch);
-        let cy = TOP + ch / 2.0;
-        let label = "还没有保存的密码";
-        let lf = theme::ui(12.5);
-        let lw = sk.measure(label, &lf);
-        let tip = "· 解压一次并勾选「记住密码」就会出现在这里";
-        let tf = theme::ui(11.5);
-        let tw = sk.measure(tip, &tf);
-        let total = 26.0 + 8.0 + lw + 8.0 + tw;
-        let x0 = (DW - total) / 2.0;
-        sk.icon(
-            egui::pos2(x0 + 11.0, cy),
-            18.0,
-            Ic::Key,
-            p.text3,
-            1.7,
-            p.card,
-        );
-        sk.text(x0 + 30.0, cy, Align2::LEFT_CENTER, label, lf, p.text2);
-        sk.text(
-            x0 + 30.0 + lw + 8.0,
-            cy,
-            Align2::LEFT_CENTER,
-            tip,
-            tf,
-            p.text3,
-        );
-        let hit = sk
-            .ui
-            .interact(r, egui::Id::new("vault-empty"), Sense::click());
-        if hit.hovered() {
-            sk.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if hit.clicked() {
-            app.pw.pw_edit = Some(super::PwEdit {
-                original: None,
-                pw: String::new(),
-                note: String::new(),
-                reveal: true,
-                error: None,
-            });
-            app.ui.dlg_t0 = Instant::now();
-        }
-    } else {
-        let list = sk.rect(0.0, TOP + LIST_PAD, DW, ch - LIST_PAD * 2.0);
-        for (i, r) in sk.scroll_rows(list, n, ROW_H, "v-rows") {
-            let e = &app.pw.vault.entries[i];
-            // scroll_rows 返回屏幕坐标；sk.text/sk.rect 还会加一次页原点 o.y，
-            // 不换回设计坐标的话文字和图标会落到卡片外面。
-            let ry = r.top() - sk.o.y;
-            let resp = sk
-                .ui
-                .interact(r, egui::Id::new(("vrow", i)), Sense::click());
-            let ir = Rect::from_center_size(
-                Pos2::new(sk.x(18.0 + 14.0), sk.y(ry + ROW_H / 2.0)),
-                Vec2::splat(28.0),
-            );
-            sk.fill(ir, theme::RADIUS as f32, p.card_alt);
-            widgets::icon(
-                &sk.painter(),
-                ir.center(),
-                15.0,
-                Ic::Key,
-                p.text3,
-                1.7,
-                p.card_alt,
-            );
-
-            let reveal = app.pw.vault_reveal.as_deref() == Some(e.password.as_str());
-            let shown = if reveal {
-                e.password.clone()
-            } else {
-                "•".repeat(e.password.chars().count().min(14))
-            };
-            sk.text_clip(
-                64.0,
-                ry + ROW_H / 2.0,
-                174.0,
-                &shown,
-                theme::mono(12.5),
-                if reveal { p.accent } else { p.text2 },
-            );
-
-            let note = if e.note.trim().is_empty() {
-                "未备注".to_string()
-            } else {
-                e.note.clone()
-            };
-            sk.text_clip(
-                250.0,
-                ry + ROW_H / 2.0,
-                350.0,
-                &note,
-                theme::ui(11.5),
-                p.text3,
-            );
-            let used = if e.uses == 0 {
-                "从未".to_string()
-            } else {
-                format!("{} 次", e.uses)
-            };
-            sk.text(
-                700.0,
-                ry + ROW_H / 2.0,
-                Align2::RIGHT_CENTER,
-                used,
-                theme::ui(11.5),
-                p.text3,
-            );
-
-            // 四个动作：填入 / 显示 / 编辑 / 删除。
-            // 统一走设计规范里的行内动作，别再内联一套 hover 逻辑
-            let mut rx = 976.0;
-            for (k, label) in [(3u8, "删除"), (2, "编辑"), (1, "显示"), (0, "填入")] {
-                let (w, txt) = if k == 3 { (36.0, "") } else { (55.0, label) };
-                let tr = sk.rect(rx - w, ry + 10.0, w, 24.0);
-                let resp = if k == 3 {
-                    sk.icon_action(tr, egui::Id::new(("vact", i, k)), Ic::Trash, p.err)
-                } else {
-                    sk.text_action(tr, egui::Id::new(("vact", i, k)), txt, true)
-                };
-                if resp.clicked() {
-                    act = Some((i, k));
-                }
-                rx -= w + 8.0;
-            }
-            if resp.clicked() && act.is_none() {
-                act = Some((i, 1));
-            }
-            // 两条密码之间的分割线：与文件清单同一种发丝线，左右各缩 18
-            if i + 1 < n {
-                sk.sub(list).hair(18.0, ry + ROW_H, DW - 36.0);
-            }
-        }
-    }
-
-    // 保存位置说明
-    let mut y = TOP + ch + 24.0;
-    sk.sec(y, "保存与保护", Some(("清空密码库", p.err)));
-    let wipe = {
-        let f = theme::ui(11.5);
-        let w = sk.measure("清空密码库", &f);
-        let r = sk.rect(DW - w - 4.0, y - 10.0, w + 8.0, 20.0);
-        let resp = sk
-            .ui
-            .interact(r, egui::Id::new("vault-wipe"), Sense::click());
-        widgets::underline(
-            &sk.painter(),
-            r.shrink2(egui::vec2(4., 3.)),
-            p.err,
-            widgets::action_motion(&resp),
-        );
-        if resp.hovered() {
-            sk.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        resp.clicked()
-    };
-
-    y += theme::GAP_6;
-    let info_last = y + TAIL_DY + 2.0 * 30.0;
-    sk.card_auto(0.0, y, DW, info_last + 36.);
-    let loc = {
-        let mut s = crate::vault::Vault::path().display().to_string();
-        if let Ok(ad) = std::env::var("APPDATA") {
-            s = s.replace(&ad, "%APPDATA%");
-        }
-        s
-    };
-    let row0 = y + TAIL_DY;
-    for (i, (k, v)) in [
-        ("保存位置", loc.as_str()),
-        ("保护方式", "仅做字节混淆，未加密。"),
-        ("适用场景", "仅用于归档解压。"),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let yy = row0 + i as f32 * 30.0;
-        sk.text(18.0, yy, Align2::LEFT_CENTER, *k, theme::ui(11.5), p.text3);
-        if i == 0 {
-            // 等宽字体的字面中心比 MiSans 低约 1px，手动补回来
-            sk.text_clip(118.0, yy - 1.0, 860., v, theme::mono(11.5), p.text2);
-        } else {
-            sk.text(118.0, yy, Align2::LEFT_CENTER, *v, theme::ui(11.5), p.text2);
-        }
-    }
-
-    sk.hair(18., info_last + 17., DW - 36.);
-    sk.text(
-        18.,
-        info_last + 36.,
-        Align2::LEFT_CENTER,
-        "共用电脑请勿保存敏感密码。",
-        theme::ui(12.),
-        p.warn,
-    );
-    y = info_last + 36. + TAIL_DY + theme::GAP_6;
-    sk.sec(y, "自动收集规则", None);
-    y += theme::GAP_6;
-    let rule0 = y + TAIL_DY;
-    let rule_last = rule0 + 60.0;
-    sk.card_auto(0.0, y, DW, rule_last);
-
-    for (i, (title, body)) in [
-        ("保存条件", "勾选记住密码且解压成功后保存。"),
-        ("去重", "同一密码只保留一条，重复使用会刷新最近使用时间。"),
-        ("上限", "最多 40 条，超出后淘汰最久未使用的那条。"),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let line = rule0 + i as f32 * 30.0;
-        sk.text(
-            18.,
-            line,
-            Align2::LEFT_CENTER,
-            *title,
-            theme::ui(12.0),
-            p.text2,
-        );
-        sk.text(
-            172.,
-            line,
-            Align2::LEFT_CENTER,
-            *body,
-            theme::ui(11.5),
-            p.text3,
-        );
-    }
-
-    if wipe {
-        match app.pw.vault.clear() {
-            Ok(()) => {
+    if n > 0 {
+        ui.horizontal(|ui| {
+            let width = (ui.available_width() - 152.).min(400.);
+            if widgets::search_field(ui, p, &mut app.desk.vault_query, "搜索密码备注", width)
+                .changed()
+            {
                 app.pw.vault_reveal = None;
-                app.toast("密码库已清空", false);
             }
-            Err(e) => app.toast(e, true),
-        }
+            widgets::description(ui, p, format!("{n} 条  ·  最多 40 条"));
+        });
     }
-    if let Some((i, k)) = act {
-        if let Some(e) = app.pw.vault.entries.get(i).cloned() {
-            match k {
-                0 => {
-                    if let Err(err) = app.pw.vault.touch(&e.password) {
-                        app.toast(err, true);
-                        return rule_last + TAIL_DY;
-                    }
-                    app.pw.password = e.password.clone();
+    let query = app.desk.vault_query.trim().to_lowercase();
+    let mut selected = None;
+    widgets::section(ui, p, |ui| {
+        let mut found = false;
+        for (i, entry) in app.pw.vault.entries.iter().enumerate() {
+            if !entry.note.to_lowercase().contains(&query) {
+                continue;
+            }
+            if found {
+                ui.separator();
+            }
+            found = true;
+            let visible = app.pw.vault_reveal.as_deref() == Some(entry.password.as_str());
+            if let Some(action) = ui.push_id(i, |ui| row(ui, p, entry, visible)).inner {
+                selected = Some((entry.clone(), action, visible));
+            }
+        }
+        if !found {
+            ui.vertical_centered(|ui| {
+                ui.add_space(theme::GAP_4);
+                widgets::description(
+                    ui,
+                    p,
+                    if n == 0 {
+                        "还没有密码。可直接添加，或在解压时勾选「记住密码」。"
+                    } else {
+                        "没有匹配的备注"
+                    },
+                );
+                ui.add_space(theme::GAP_4);
+            });
+        }
+    });
+    if let Some((entry, action, visible)) = selected {
+        app.pw.vault_reveal = None;
+        match action {
+            Action::Fill => match app.pw.vault.touch(&entry.password) {
+                Ok(()) => {
+                    app.pw.password = entry.password;
+                    app.pw.save_note = entry.note;
+                    app.pw.show_pw = false;
                     app.ui.page = Page::Extract;
-                    app.toast("已填入解压页的密码框", false);
+                    app.toast("已填入解压密码", false);
                 }
-                1 => {
-                    app.pw.vault_reveal =
-                        if app.pw.vault_reveal.as_deref() == Some(e.password.as_str()) {
-                            None
-                        } else {
-                            Some(e.password.clone())
-                        };
-                }
-                2 => {
-                    app.pw.pw_edit = Some(super::PwEdit {
-                        original: Some(e.clone()),
-                        pw: e.password.clone(),
-                        note: e.note.clone(),
-                        reveal: true,
-                        error: None,
-                    });
-                    app.ui.dlg_t0 = Instant::now();
-                }
-                _ => {
-                    if let Err(err) = app.pw.vault.remove(&e.password) {
-                        app.toast(err, true);
-                        return rule_last + TAIL_DY;
-                    }
-                    if app.pw.vault_reveal.as_deref() == Some(e.password.as_str()) {
-                        app.pw.vault_reveal = None;
-                    }
-                    app.toast("已删除 1 条密码", false);
-                }
-            }
+                Err(e) => app.toast(e, true),
+            },
+            Action::Reveal => app.pw.vault_reveal = (!visible).then_some(entry.password),
+            Action::Edit => editor(app, Some(entry)),
+            Action::Delete => app.desk.vault_delete = Some(Delete::One(entry)),
         }
     }
-    rule_last + TAIL_DY
+    ui.add_space(theme::GAP_4);
+    ui.horizontal(|ui| {
+        widgets::section_title(ui, p, "本地存储");
+        if n > 0 {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::quiet_action(ui, p, "清空密码库", true).clicked() {
+                    app.pw.vault_reveal = None;
+                    app.desk.vault_delete = Some(Delete::All);
+                }
+            });
+        }
+    });
+    widgets::section(ui, p, |ui| {
+        widgets::warning(ui, p, "密码仅做混淆，未加密。共用电脑请勿保存敏感密码。");
+        widgets::description(
+            ui,
+            p,
+            "勾选记住密码并解压成功后保存。同一密码只保留一条，超过 40 条时移除最久未使用的记录。",
+        );
+        let mut path = crate::vault::Vault::path().display().to_string();
+        if let Ok(dir) = std::env::var("APPDATA") {
+            path = path.replace(&dir, "%APPDATA%");
+        }
+        ui.label(T::new(path).font(theme::mono(12.)).color(p.text2));
+    });
+    confirm_delete(app, ui, p);
 }

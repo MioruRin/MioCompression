@@ -13,11 +13,12 @@ pub(super) fn titlebar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 Rect::from_min_size(ui.min_rect().min, Vec2::new(ui.available_width(), TITLE_H));
             let painter = ui.painter().clone();
 
-            let drag = ui.interact(bar, egui::Id::new("pv-title-drag"), Sense::click_and_drag());
-            if drag.drag_started_by(egui::PointerButton::Primary) {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            if super::super::window_controls(ui, p, bar) {
+                close(app);
+                if !app.pv.open {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
             }
-
             let logo = Rect::from_center_size(
                 Pos2::new(bar.left() + 22.0, bar.center().y),
                 Vec2::splat(18.0),
@@ -34,29 +35,20 @@ pub(super) fn titlebar(app: &mut App, ctx: &egui::Context, p: &Pal) {
             // 标签页和窗口共用标题栏，右侧留出拖动区。
             if !app.pv.editable {
                 painter.text(
-                    bar.right_center() - Vec2::new(84., 0.),
+                    bar.right_center() - Vec2::new(173., 0.),
                     Align2::CENTER_CENTER,
                     "只读",
                     theme::ui(12.),
                     p.text3,
                 );
             }
-            let area =
-                Rect::from_min_max(bar.min + Vec2::new(226., 6.), bar.max - Vec2::new(148., 6.));
+            let area = Rect::from_min_max(
+                bar.min + Vec2::new(226., 6.),
+                bar.max - Vec2::new(if app.pv.editable { 158. } else { 206. }, 6.),
+            );
             let mut tabs_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
             tabs_ui.set_clip_rect(area);
             tabs::bar(app, &mut tabs_ui);
-
-            let r = Rect::from_min_size(
-                Pos2::new(bar.right() - 46.0, bar.top()),
-                Vec2::new(46.0, TITLE_H),
-            );
-            if super::super::window_button(ui, p, r, Ic::Close, true, "pv-close") {
-                close(app);
-                if !app.pv.open {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            }
 
             painter.line_segment(
                 [
@@ -131,16 +123,19 @@ pub(super) fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 ctx.request_repaint();
             }
             let mut edge = right - 46.;
-            let files_only =
-                !app.pv.sel.is_empty() && !app.pv.sel.iter().any(|n| app.pv.subdirs.contains(n));
+            let files_only = !app.pv.sel.is_empty() && !app.pv.has_selected_dir();
             let one_folder = app.pv.sel.len() == 1 && !files_only;
             let mut hit = None;
             for (id, label, icon, width) in [
-                (0, "校验", Ic::Check, 74.),
-                (1, "添加", Ic::Plus, 74.),
-                (2, "暂存删除", Ic::Trash, 96.),
+                (Action::Verify, "校验", Ic::Check, 74.),
+                (Action::Add, "添加", Ic::Plus, 74.),
+                (Action::Delete, "暂存删除", Ic::Trash, 96.),
                 (
-                    3,
+                    if one_folder {
+                        Action::Open
+                    } else {
+                        Action::Extract
+                    },
                     if one_folder {
                         "进入目录"
                     } else {
@@ -150,38 +145,27 @@ pub(super) fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                     106.,
                 ),
             ] {
-                if (id == 1 || id == 2) && !app.pv.editable
-                    || id == 2 && !files_only
-                    || id == 3 && !one_folder && !files_only
+                if (id == Action::Add || id == Action::Delete) && !app.pv.editable
+                    || id == Action::Delete && !files_only
+                    || matches!(id, Action::Open | Action::Extract) && !one_folder && !files_only
                 {
                     continue;
                 }
                 edge -= width;
                 let btn = at(edge, width);
-                let clicked = if id == 3 {
+                let clicked = if matches!(id, Action::Open | Action::Extract) {
                     sk.button(btn, label, Some(icon), Btn::Primary).clicked()
                 } else {
-                    widgets::ghost_action_at(sk.ui, btn, p, icon, label, id == 2, true).clicked()
+                    widgets::ghost_action_at(sk.ui, btn, p, icon, label, id == Action::Delete, true)
+                        .clicked()
                 };
                 if clicked {
                     hit = Some(id);
                 }
                 edge -= 4.;
             }
-            match hit {
-                Some(0) => {
-                    if let Some(src) = app.pv.path.clone() {
-                        app.start_verify(src)
-                    }
-                }
-                Some(1) => app.pick(PendingPick::PreviewAdd),
-                Some(2) => stage_selected_delete(app),
-                Some(3) if one_folder => {
-                    let dir = app.pv.sel[0].clone();
-                    enter_dir(app, dir);
-                }
-                Some(3) => app.pick(PendingPick::PreviewExtract),
-                _ => {}
+            if let Some(action) = hit {
+                action.run(app, ctx);
             }
             let before = app.pv.query.clone();
             let start = 62.;
@@ -192,28 +176,29 @@ pub(super) fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
             } else if f.active() {
                 "已筛选"
             } else {
-                "筛选排序"
+                "筛选"
             };
             if sk
-                .button(
-                    at(sr.right() + 8., 98.),
-                    label,
-                    Some(Ic::ChevronDown),
-                    Btn::Ghost,
-                )
+                .button(at(sr.right() + 8., 98.), label, None, Btn::Ghost)
                 .clicked()
             {
                 f.expanded = !f.expanded;
             }
-            sk.edit_field(
-                egui::Rect::from_min_size(
-                    egui::pos2(sr.left(), sr.top()),
-                    egui::vec2(sr.width(), sr.height()),
-                ),
+            let mut search = sk.ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(sr)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            widgets::search_field(
+                &mut search,
+                p,
                 &mut app.pv.query,
-                "搜索整个归档",
-                true,
-                &[],
+                if sr.width() > 196. {
+                    "搜索整个归档   Ctrl + F"
+                } else {
+                    "搜索归档"
+                },
+                sr.width(),
             );
             if app.pv.query != before {
                 start_search(app, ctx);
@@ -244,13 +229,16 @@ pub(super) fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 Stroke::new(1.0, theme::mix(p.bg, p.divider, 0.7)),
             );
 
-            let sel: u64 = app
-                .pv
-                .sel
-                .iter()
-                .filter_map(|n| app.pv.visible_items().iter().find(|it| &it.name == n))
-                .map(|it| it.size)
-                .sum();
+            let chosen: HashSet<_> = app.pv.sel.iter().map(String::as_str).collect();
+            let sel: u64 = if chosen.is_empty() {
+                0
+            } else {
+                app.pv
+                    .visible_items()
+                    .iter()
+                    .filter(|item| chosen.contains(item.name.as_str()))
+                    .fold(0u64, |total, v| total.saturating_add(v.size))
+            };
             let left = if app.pv.sel.is_empty() {
                 match &app.pv.data {
                     preview::Preview::Failed(_) => "打开失败",

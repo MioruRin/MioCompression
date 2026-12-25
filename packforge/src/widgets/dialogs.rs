@@ -1,0 +1,174 @@
+//! 弹窗、遮罩和确认操作。
+use super::*;
+
+pub fn dialog_frame(ctx: &Context, p: &Pal) -> egui::Frame {
+    egui::Frame::new()
+        .inner_margin(20)
+        .corner_radius(theme::RADIUS)
+        .fill(p.form_surface())
+        .stroke(Stroke::new(1., p.border))
+        .shadow(ctx.style().visuals.window_shadow)
+}
+
+/// 只有明确点击危险按钮才提交。Esc、取消和点到遮罩均放弃。
+pub fn confirm_danger(
+    ctx: &Context,
+    p: &Pal,
+    id: &str,
+    title: &str,
+    detail: &str,
+    action: &str,
+) -> Option<bool> {
+    let mut answer = None;
+    let modal = dialog(ctx, p, id, title, |ui| {
+        ui.label(detail);
+        dialog_actions(ui, |ui| {
+            if button_ex(ui, p, action, None, BtnKind::Danger, true, theme::CONTROL_H).clicked() {
+                answer = Some(true);
+            }
+            if button_ex(
+                ui,
+                p,
+                "取消",
+                None,
+                BtnKind::Secondary,
+                true,
+                theme::CONTROL_H,
+            )
+            .clicked()
+            {
+                answer = Some(false);
+            }
+        });
+    });
+    if modal.should_close() {
+        Some(false)
+    } else {
+        answer
+    }
+}
+
+pub fn dialog_backdrop(p: &Pal) -> Color32 {
+    p.modal_scrim()
+}
+
+// Retain only timing, never the contents of a password dialog.
+fn scrim_id(ctx: &Context) -> Id {
+    Id::new(("dialog-scrim", ctx.viewport_id()))
+}
+fn mark_dialog(ctx: &Context) {
+    if !noanim() {
+        let id = scrim_id(ctx);
+        let stamp = (ctx.cumulative_pass_nr(), ctx.input(|i| i.time));
+        ctx.data_mut(|d| d.insert_temp(id, stamp));
+    }
+}
+pub fn fade_scrim(ctx: &Context, p: &Pal) {
+    let id = scrim_id(ctx);
+    let Some((frame, time)) = ctx.data(|d| d.get_temp::<(u64, f64)>(id)) else {
+        return;
+    };
+    if frame == ctx.cumulative_pass_nr() {
+        return;
+    }
+    let remaining = (1. - (ctx.input(|i| i.time) - time) / 0.11).clamp(0., 1.) as f32;
+    if remaining <= 0. {
+        ctx.data_mut(|d| d.remove::<(u64, f64)>(id));
+        return;
+    }
+    ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id))
+        .rect_filled(
+            ctx.screen_rect(),
+            0,
+            dialog_backdrop(p).gamma_multiply(remaining * remaining),
+        );
+    ctx.request_repaint();
+}
+pub fn paint_dialog(ui: &Ui, p: &Pal, card: Rect) {
+    mark_dialog(ui.ctx());
+    let frame = dialog_frame(ui.ctx(), p);
+    ui.painter()
+        .rect_filled(ui.ctx().screen_rect(), 0, dialog_backdrop(p));
+    ui.painter().add(frame.paint(card - frame.total_margin()));
+}
+
+pub fn dialog(
+    ctx: &Context,
+    p: &Pal,
+    id: &str,
+    title: &str,
+    body: impl FnOnce(&mut Ui),
+) -> egui::ModalResponse<()> {
+    mark_dialog(ctx);
+    egui::Modal::new(Id::new(id))
+        .frame(dialog_frame(ctx, p))
+        .backdrop_color(dialog_backdrop(p))
+        .show(ctx, |ui| {
+            ui.set_width((ctx.screen_rect().width() - 72.).clamp(220., 360.));
+            ui.spacing_mut().item_spacing = egui::vec2(8., 10.);
+            ui.label(
+                egui::RichText::new(title)
+                    .font(theme::semibold(18.))
+                    .color(p.text),
+            );
+            ui.visuals_mut().override_text_color = Some(p.text2);
+            body(ui);
+        })
+}
+
+/// 主操作先传入，固定在对话框右下方。
+pub fn dialog_actions(ui: &mut Ui, actions: impl FnOnce(&mut Ui)) {
+    ui.add_space(theme::GAP_2);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = theme::GAP_2;
+        actions(ui);
+    });
+}
+
+pub fn dialog_option(ui: &mut Ui, p: &Pal, ic: Ic, label: &str, detail: &str) -> Response {
+    let (r, res) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 56.), Sense::click());
+    let t = motion(
+        ui.ctx(),
+        res.id.with("hover"),
+        res.hovered() || res.has_focus(),
+        0.12,
+    );
+    let painter = ui.painter();
+    let bg = theme::mix(p.card_alt, p.sel, t);
+    painter.rect_filled(r, theme::RADIUS, bg);
+    let y = r.center().y;
+    icon(
+        painter,
+        Pos2::new(r.left() + 23., y),
+        20.,
+        ic,
+        p.accent,
+        1.5,
+        bg,
+    );
+    let x = r.left() + 46.;
+    painter.text(
+        Pos2::new(x, y - 10.),
+        Align2::LEFT_CENTER,
+        label,
+        theme::semibold(14.),
+        p.text,
+    );
+    painter.text(
+        Pos2::new(x, y + 10.),
+        Align2::LEFT_CENTER,
+        detail,
+        theme::ui(12.),
+        p.text2,
+    );
+    icon(
+        painter,
+        Pos2::new(r.right() - 18., y),
+        15.,
+        Ic::ChevronRight,
+        p.text3,
+        1.5,
+        bg,
+    );
+    res.on_hover_cursor(egui::CursorIcon::PointingHand)
+}

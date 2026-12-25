@@ -131,7 +131,8 @@ impl Extensions {
         let title = label(selected);
         let room =
             (ui.ctx().screen_rect().bottom() - ui.next_widget_position().y - 60.).clamp(150., 360.);
-        let popup = widgets::show_dropdown(ui, p, "archive-extension", 152., &title, room, |ui| {
+        let width = (ui.available_width() - 602.).clamp(120., 152.);
+        let popup = widgets::show_dropdown(ui, p, "archive-extension", width, &title, room, |ui| {
             ui.spacing_mut().item_spacing.y = theme::GAP_2;
             widgets::line_edit(
                 ui,
@@ -185,19 +186,25 @@ impl Extensions {
 }
 
 pub(super) fn bar(app: &mut App, ctx: &egui::Context, p: &Pal) {
-    if !app.pv.filters.expanded {
+    let phase = widgets::panel_motion(ctx, "archive-filter-height", app.pv.filters.expanded);
+    if phase <= 0. {
         return;
     }
-    let wide = ctx.screen_rect().width() >= 1080.;
     egui::TopBottomPanel::top("archive-tools")
         .resizable(false)
-        .exact_height(if wide { 48. } else { 88. })
+        .exact_height(48. * phase)
         .frame(
             egui::Frame::new()
                 .fill(p.surface)
-                .inner_margin(egui::Margin::symmetric(theme::PAGE_INSET as i8, 8)),
+                .inner_margin(egui::Margin::symmetric(theme::PAGE_INSET as i8, 0)),
         )
         .show(ctx, |ui| {
+            // 控件保持原高，随面板下沿滑入，裁剪区外不接收点击。
+            let mut row = ui.max_rect();
+            row.max.y -= 8.;
+            row.min.y = row.max.y - 32.;
+            let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(row));
+            ui.set_opacity(phase);
             if let Some(path) = app.pv.path.clone() {
                 app.pv.extensions.update(
                     path,
@@ -208,8 +215,8 @@ pub(super) fn bar(app: &mut App, ctx: &egui::Context, p: &Pal) {
             let f = &mut app.pv.filters;
             let before = f.clone();
             ui.spacing_mut().item_spacing = egui::vec2(8., 6.);
-            let fields = |ui: &mut egui::Ui, f: &mut Filters, ext: &mut Extensions| {
-                ext.show(ui, p, &mut f.ext);
+            ui.horizontal(|ui| {
+                app.pv.extensions.show(ui, p, &mut f.ext);
                 ui.add_space(6.);
                 ui.label("大小 (MiB)");
                 widgets::integer_field(ui, p, &mut f.min, 0..=100000000, 70., "最小");
@@ -219,45 +226,18 @@ pub(super) fn bar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 ui.label("最近");
                 widgets::integer_field(ui, p, &mut f.days, 0..=36500, 62., "不限");
                 ui.label("天");
-            };
-            if !wide {
-                ui.horizontal(|ui| fields(ui, f, &mut app.pv.extensions));
-            }
-            ui.horizontal(|ui| {
-                if wide {
-                    fields(ui, f, &mut app.pv.extensions);
-                    ui.add_space(16.);
-                }
-
-                ui.label(egui::RichText::new("排序").size(12.).color(p.text3));
-                ui.allocate_ui(egui::vec2(152., theme::CONTROL_H), |ui| {
-                    widgets::choice(
-                        ui,
-                        p,
-                        "sort",
-                        &mut f.order,
-                        &[
-                            (0, "文件路径"),
-                            (1, "文件大小"),
-                            (2, "修改时间"),
-                            (3, "扩展名"),
-                        ],
-                    );
-                });
-                let order = if f.reverse {
-                    "↓ 降序"
-                } else {
-                    "↑ 升序"
-                };
-                if widgets::inline_link(ui, p, order)
-                    .on_hover_text("切换排序方向")
-                    .clicked()
+                ui.add_space(6.);
+                for (column, descending, ascending) in
+                    [(1, "大文件优先", "小文件优先"), (2, "最近修改", "最早修改")]
                 {
-                    f.reverse = !f.reverse;
-                }
-                if widgets::inline_link(ui, p, "大文件优先").clicked() {
-                    f.order = 1;
-                    f.reverse = true;
+                    let label = if f.order == column && f.reverse {
+                        ascending
+                    } else {
+                        descending
+                    };
+                    if widgets::inline_link(ui, p, label).clicked() {
+                        f.sort_column(column);
+                    }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if widgets::quiet_action(ui, p, "重置", false).clicked() {

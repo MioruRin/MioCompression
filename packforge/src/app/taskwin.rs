@@ -373,7 +373,7 @@ fn failed_archives(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
 }
 
 /// 底栏左侧的文字与颜色（准备页）：不能开始的原因直接写在这里，
-/// 输出路径已在表单中显示。
+/// 底栏显示实际输出路径或阻止开始的原因。
 fn setup_foot(app: &App) -> (String, Color32) {
     let p = if app.quick {
         app.pal()
@@ -383,7 +383,10 @@ fn setup_foot(app: &App) -> (String, Color32) {
     if let Some(why) = app.start_blocker() {
         return (why.to_string(), p.warn);
     }
-    (String::new(), p.text3)
+    (
+        super::view::extract::destination(app).replace('/', "\\"),
+        p.text3,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -692,47 +695,18 @@ fn head(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     );
     ui.add_space(10.0);
 
-    // 主进度条：9px，圆头。完成后整条变绿，比停在全蓝更像「结束了」
-    let h = 9.0;
-    let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
-    let painter = ui.painter().clone();
-    let shown = widgets::anim_f32(
-        ui.ctx(),
-        egui::Id::new("task-ratio"),
-        ratio.clamp(0.0, 1.0),
-        0.16,
-    );
-    let radius = CornerRadius::same(theme::RADIUS);
-    painter.rect_filled(rect, radius, p.divider);
-    if shown > 0.001 {
-        let fw = (rect.width() * shown).max(h);
-        let bar = Rect::from_min_size(rect.min, Vec2::new(fw, h));
-        let fill = if failed {
-            p.err
-        } else if cancelled {
-            p.warn
-        } else if running {
-            p.accent
-        } else {
-            p.ok
-        };
-        painter.rect_filled(bar, radius, fill);
-        if running && shown < 0.999 {
-            // 高光扫过：告诉用户「还在动」，而不是卡住了。
-            // 进度线程 80ms 才刷一次，这里自己按 33ms 催，扫过才顺
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(33));
-            let phase = (ui.input(|i| i.time) as f32 * 0.6).fract();
-            let band = fw * 0.26;
-            let x = bar.left() - band + (fw + band) * phase;
-            painter.with_clip_rect(bar).rect_filled(
-                Rect::from_min_max(Pos2::new(x, bar.top()), Pos2::new(x + band, bar.bottom())),
-                radius,
-                p.progress_highlight(),
-            );
-        }
-    }
+    let mut colors = *p;
+    colors.accent = if failed {
+        p.err
+    } else if cancelled {
+        p.warn
+    } else if running {
+        p.accent
+    } else {
+        p.ok
+    };
+    colors.ok = colors.accent;
+    widgets::progress_bar_ex(ui, &colors, ratio, 9., running);
     ui.add_space(14.0);
 
     // 元信息一行：左「已处理 / 总量 · 文件数」，右「速度 · 剩余时间」或收尾时的
@@ -1001,12 +975,14 @@ fn list(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
                 Vec2::new(ui.available_width(), widgets::FILE_HEAD_H),
                 Sense::hover(),
             );
-            let view = ui.available_rect_before_wrap();
+            let area = ui.available_rect_before_wrap();
+            let lines = (area.height() / ROW_H).floor().max(1.);
+            let view = area.with_max_y((area.top() + lines * ROW_H).min(area.bottom()));
             let vis: Vec<&Row> = rows
                 .iter()
                 .filter(|r| !only || r.state == RowState::Failed)
                 .collect();
-            let content = (vis.len() as f32 * ROW_H + 10.0).max(view.height());
+            let content = (vis.len() as f32 * ROW_H).max(view.height());
             let sp = crate::layout::scroll_begin(
                 ui,
                 view,
@@ -1016,8 +992,13 @@ fn list(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
             );
             // 运行中默认跟到末尾（用户关心的是「现在到哪了」）；
             // 一旦自己拖过条，就不再抢他的位置
-            if sp.acted {
-                ui.data_mut(|d| d.insert_temp(ui.id().with("task-rows-follow"), false));
+            let wheel = ui.input(|i| {
+                i.pointer.hover_pos().is_some_and(|pt| view.contains(pt))
+                    && i.smooth_scroll_delta.y.abs() > 0.
+            });
+            if sp.acted || wheel {
+                let at_end = sp.off >= sp.max - 1. && ui.input(|i| i.smooth_scroll_delta.y <= 0.);
+                ui.data_mut(|d| d.insert_temp(ui.id().with("task-rows-follow"), at_end));
             }
             let mut follow = ui.data(|d| {
                 d.get_temp::<bool>(ui.id().with("task-rows-follow"))
@@ -1212,7 +1193,7 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                     let b = widgets::quick_start(ui, p, en);
                     btn_left = btn_left.min(b.rect.left());
                     if b.clicked() && en {
-                        app.start(ui.ctx());
+                        app.dispatch(ui.ctx(), super::Command::Start);
                     }
                     if let Some(why) = app.start_blocker() {
                         b.on_hover_text(why);
@@ -1269,23 +1250,13 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                     } else {
                         None
                     };
-                    // 顺序按视觉从左到右排：关闭 · 校验 · 打开文件夹 · 打开归档（主键贴右）。
-                    // 这一段是 right_to_left 布局，所以先摆最右的主键。
-                    // 任务做完直接进操作窗口：不用回主界面再从右键里找
-                    if let Some(arc) = open_arc {
-                        let b = widgets::button_ex(
-                            ui,
-                            p,
-                            "打开归档",
-                            Some(Ic::Archive),
-                            widgets::BtnKind::Primary,
-                            true,
-                            32.0,
-                        );
-                        btn_left = btn_left.min(b.rect.left());
-                        if b.clicked() {
-                            super::previewwin::open(app, arc);
-                        }
+                    let ok = app.task.last_ok;
+                    let label = if ok { "完成" } else { "关闭" };
+                    let b = widgets::button(ui, p, label, None, ok, true, 32.0);
+                    btn_left = btn_left.min(b.rect.left());
+                    if b.clicked() {
+                        close_window(app);
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                     // 只在本次任务正常结束时才有「它解出来的那个目录」可开；
                     // 失败或取消后 last 留的是上一次的结果，不能指过去
@@ -1322,11 +1293,20 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                             }
                         }
                     }
-                    let b = widgets::button(ui, p, "关闭", None, false, true, 32.0);
-                    btn_left = btn_left.min(b.rect.left());
-                    if b.clicked() {
-                        close_window(app);
-                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    if let Some(arc) = open_arc {
+                        let b = widgets::button_ex(
+                            ui,
+                            p,
+                            "打开归档",
+                            Some(Ic::Archive),
+                            widgets::BtnKind::Ghost,
+                            true,
+                            32.0,
+                        );
+                        btn_left = btn_left.min(b.rect.left());
+                        if b.clicked() {
+                            super::previewwin::open(app, arc);
+                        }
                     }
                 }
             });
@@ -1347,7 +1327,11 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 } else if let Some(s) = short.filter(|s| fits(s)) {
                     Some(s)
                 } else {
-                    Some(widgets::ellipsize(ui, &full, &f, room))
+                    Some(if setup {
+                        widgets::compact_destination(ui, &full, &f, room)
+                    } else {
+                        widgets::ellipsize(ui, &full, &f, room)
+                    })
                 };
                 if let Some(t) = text {
                     ui.painter().text(

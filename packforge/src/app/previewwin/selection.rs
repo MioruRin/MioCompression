@@ -1,5 +1,63 @@
 use super::*;
 
+/// 目录栏自行处理方向键。编辑器、选择器和确认框打开时，文件区不抢按键。
+pub(super) fn shortcuts(app: &mut App, ctx: &egui::Context) {
+    use egui::{Key, Modifiers};
+    if super::super::commands::editing(ctx)
+        || ctx.memory(|m| m.any_popup_open())
+        || app.pv.menu.is_some()
+        || app.pv.rename.is_some()
+        || app.desk.close_prompt
+        || app.pv.applying.is_some()
+        || app.ui.pick_job.is_some()
+        || app.ui.pickq.is_some()
+    {
+        return;
+    }
+    let pressed = |m: Modifiers, k: Key| super::super::commands::take_key(ctx, m, k);
+    if app.pv.staged.is_empty() && pressed(Modifiers::CTRL, Key::O) {
+        app.pick(PendingPick::PreviewOpen);
+    } else if pressed(Modifiers::NONE, Key::Escape) {
+        app.pv.sel.clear();
+        app.pv.anchor = None;
+    } else if !app.pv.dir.is_empty()
+        && app.pv.hits.is_none()
+        && pressed(Modifiers::NONE, Key::Backspace)
+    {
+        enter_dir(
+            app,
+            app.pv
+                .dir
+                .rsplit_once('/')
+                .map(|v| v.0)
+                .unwrap_or("")
+                .to_owned(),
+        );
+    } else if pressed(Modifiers::CTRL, Key::A) {
+        app.pv.sel = app
+            .pv
+            .visible_items()
+            .iter()
+            .filter(|it| !it.is_dir)
+            .map(|it| it.name.clone())
+            .collect();
+        app.pv.anchor = app.pv.sel.first().cloned();
+        if !app.pv.sel.is_empty() {
+            app.pv.toast = Some((
+                format!("已选当前列表中的 {} 个文件", app.pv.sel.len()),
+                Instant::now(),
+                false,
+            ));
+        }
+    } else if app.pv.sel.len() == 1 {
+        if pressed(Modifiers::NONE, Key::Enter) {
+            Action::Open.run(app, ctx);
+        } else if pressed(Modifiers::NONE, Key::F2) {
+            Action::Rename.run(app, ctx);
+        }
+    }
+}
+
 pub(super) fn handle_row(
     app: &mut App,
     name: &str,
@@ -64,20 +122,26 @@ pub(super) fn handle_row(
 }
 
 fn order_index(app: &App, name: &str) -> Option<usize> {
-    let (dirs_v, files) = rows_of(app, &app.pv.dir);
-    if let Some(i) = dirs_v.iter().position(|d| d == name) {
-        return Some(i);
-    }
-    files
-        .iter()
-        .position(|f| f.name == name)
-        .map(|i| i + dirs_v.len())
+    let dirs = if app.pv.hits.is_some() {
+        &[][..]
+    } else {
+        app.pv.subdirs.as_slice()
+    };
+    dirs.iter().position(|d| d == name).or_else(|| {
+        app.pv
+            .visible_items()
+            .iter()
+            .position(|f| f.name == name)
+            .map(|i| i + dirs.len())
+    })
 }
 
 fn name_at(app: &App, i: usize, dirs: &[String]) -> Option<String> {
     if i < dirs.len() {
         return Some(dirs[i].clone());
     }
-    let (_, files) = rows_of(app, &app.pv.dir);
-    files.get(i - dirs.len()).map(|f| f.name.clone())
+    app.pv
+        .visible_items()
+        .get(i - dirs.len())
+        .map(|f| f.name.clone())
 }

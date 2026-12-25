@@ -34,11 +34,6 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, p: &Pal) {
         });
         ui.add_space(theme::GAP_3);
     }
-    crate::app::tools::panel(app, ui, p);
-    if app.tools.expanded {
-        return;
-    }
-    ui.add_space(theme::GROUP_GAP);
     ui.horizontal(|ui| {
         ui.label(T::new("最近任务").font(theme::semibold(16.)));
         if n > 0 {
@@ -57,34 +52,64 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, p: &Pal) {
             if previous != *keep {
                 if *keep {
                     app.persist_history()
+                } else if n > 0 {
+                    *keep = true;
+                    app.desk.confirm_disable_history = true;
                 } else {
                     app.disable_history()
                 }
             }
         });
     });
+    if app.desk.confirm_disable_history {
+        if let Some(yes) = widgets::confirm_danger(
+            ui.ctx(),
+            p,
+            "forget-history",
+            "关闭历史记录保存？",
+            "将删除磁盘上保存的任务记录。本次会话的记录仍可查看。",
+            "关闭并删除",
+        ) {
+            app.desk.confirm_disable_history = false;
+            if yes {
+                app.desk.queue.persist = false;
+                app.disable_history();
+            }
+        }
+    }
     if app.desk.confirm_clear {
-        let modal = widgets::dialog(ui.ctx(), p, "clear-records", "清空任务记录？", |ui| {
-            ui.label("将清空当前和已保存的历史记录，文件和等待中的任务会保留。");
-            widgets::dialog_actions(ui, |ui| {
-                if widgets::button_ex(ui, p, "确认清空", None, widgets::BtnKind::Danger, true, 32.)
-                    .clicked()
-                {
-                    app.desk.history.clear();
-                    app.persist_history();
-                    app.desk.confirm_clear = false;
-                }
-                if widgets::button_ex(ui, p, "取消", None, widgets::BtnKind::Secondary, true, 32.)
-                    .clicked()
-                {
-                    app.desk.confirm_clear = false
-                }
-            });
-        });
-        if modal.should_close() {
+        if let Some(yes) = widgets::confirm_danger(
+            ui.ctx(),
+            p,
+            "clear-records",
+            "清空任务记录？",
+            "将清空当前和已保存的历史记录，文件和等待中的任务会保留。",
+            "确认清空",
+        ) {
+            if yes {
+                app.desk.history.clear();
+                app.desk.history_query.clear();
+                app.desk.history_failed = false;
+                app.persist_history();
+            }
             app.desk.confirm_clear = false;
         }
     }
+    if n > 0 {
+        ui.horizontal(|ui| {
+            let width = (ui.available_width() - 128.).min(400.);
+            widgets::search_field(
+                ui,
+                p,
+                &mut app.desk.history_query,
+                "搜索任务名称或输出目录",
+                width,
+            );
+            widgets::check(ui, p, &mut app.desk.history_failed, "只看失败");
+        });
+    }
+    let query = app.desk.history_query.trim().to_lowercase();
+    let mut found = 0;
     let mut reload = None;
     widgets::section(ui, p, |ui| {
         ui.set_min_width(ui.available_width());
@@ -104,9 +129,24 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, p: &Pal) {
             });
         }
         for (i, r) in app.desk.history.iter().enumerate() {
-            if i > 0 {
-                ui.add_space(theme::GAP_2);
+            if app.desk.history_failed && !r.result.starts_with("失败") {
+                continue;
             }
+            if !query.is_empty()
+                && !r.name.to_lowercase().contains(&query)
+                && !r
+                    .opts
+                    .out_dir
+                    .to_string_lossy()
+                    .to_lowercase()
+                    .contains(&query)
+            {
+                continue;
+            }
+            if found > 0 {
+                ui.separator();
+            }
+            found += 1;
             let (ic, kind) = match r.opts.mode {
                 engine::Mode::Compress => (Ic::Archive, "压缩"),
                 engine::Mode::Verify => (Ic::Check, "校验"),
@@ -194,27 +234,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, p: &Pal) {
                     {
                         reload = Some(i);
                     }
-                    let (folder, hit) = ui.allocate_exact_size(Vec2::splat(28.), Sense::click());
-                    let hover = widgets::action_motion(&hit);
-                    if hover > 0. {
-                        ui.painter().rect_filled(
-                            folder,
-                            theme::RADIUS,
-                            p.hover.gamma_multiply(hover),
-                        );
-                    }
-                    widgets::icon(
-                        ui.painter(),
-                        folder.center(),
-                        17.,
-                        Ic::Folder,
-                        p.text2,
-                        1.6,
-                        p.card,
-                    );
-                    if hit
-                        .on_hover_text("打开输出目录")
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    if widgets::file_action(ui, p, Some(Ic::Folder), "打开输出目录", 0., false)
                         .clicked()
                     {
                         crate::sysdlg::reveal_dir(&r.opts.out_dir);
@@ -229,6 +249,15 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, p: &Pal) {
                     )
                     .on_hover_text(&r.result);
                 });
+            });
+        }
+        if n > 0 && found == 0 {
+            ui.horizontal(|ui| {
+                caption(ui, p, "没有符合条件的任务");
+                if widgets::inline_link(ui, p, "清除筛选").clicked() {
+                    app.desk.history_query.clear();
+                    app.desk.history_failed = false;
+                }
             });
         }
     });

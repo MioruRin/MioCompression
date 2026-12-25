@@ -103,7 +103,7 @@ pub(super) fn engine_page(app: &App, ui: &mut egui::Ui, p: &Pal) {
     ui.add_space(10.);
     widgets::description(ui, p, "速度和压缩率为相对评分，实际结果取决于文件内容。");
     ui.add_space(10.);
-    ui.collapsing("当前 CSA 参数", |ui| {
+    widgets::collapsible(ui, p, "当前 CSA 参数", |ui| {
         ui.label(format!(
             "分块大小   {} MB      BLAKE3 校验   {}",
             app.opt.block_mb,

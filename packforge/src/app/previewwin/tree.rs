@@ -1,150 +1,158 @@
 use super::*;
 
-// ---------------------------------------------------------------------------
-// 左：目录栏
-// ---------------------------------------------------------------------------
+use egui::Key;
+use widgets::{TreeAction, TreeNode};
+
+/// 目录折起时保留正在浏览的位置，选中其最深的可见祖先。
+fn visible_index(rows: &[(&str, usize, bool)], path: &str) -> usize {
+    rows.iter()
+        .rposition(|&(name, _, _)| {
+            name == path || path.strip_prefix(name).is_some_and(|s| s.starts_with('/'))
+        })
+        .unwrap_or(0)
+}
+
+fn keyboard(
+    rows: &[(&str, usize, bool)],
+    active: usize,
+    open: bool,
+    key: Key,
+) -> Option<(usize, TreeAction)> {
+    let (_, depth, branch) = rows[active];
+    let i = match key {
+        Key::ArrowUp => active.checked_sub(1)?,
+        Key::ArrowDown if active + 1 < rows.len() => active + 1,
+        Key::Home => 0,
+        Key::End => rows.len() - 1,
+        Key::ArrowLeft if branch && open => return Some((active, TreeAction::Toggle)),
+        Key::ArrowLeft => rows[..active].iter().rposition(|r| r.1 < depth)?,
+        Key::ArrowRight if branch && !open => return Some((active, TreeAction::Toggle)),
+        Key::ArrowRight if branch && active + 1 < rows.len() => active + 1,
+        Key::Enter => active,
+        _ => return None,
+    };
+    Some((i, TreeAction::Open))
+}
 
 pub(super) fn draw_side(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
     let rows = tree_rows(&app.pv.dirs_all, &app.pv.expanded);
-    let drawn = sk.scroll_rows(r, rows.len(), 34., "pv-dirs");
-    let mut toggle = None;
-    let mut navigate = None;
-    let guide = |level: usize| r.left() + 22. + level.min(7) as f32 * 16.;
-    let origin = drawn
-        .first()
-        .map(|(i, row)| row.min - Vec2::new(0., *i as f32 * 34.))
-        .unwrap_or(r.min);
-    let mut marker = None;
-    for (i, row) in drawn {
-        let (path, depth, children) = rows[i];
-        let selected = app.pv.dir == path;
-        let expanded = app.pv.expanded.contains(path);
-        let label = if depth == 0 {
-            app.pv.name.as_str()
-        } else {
-            preview::base_of(path)
-        };
-        let cy = row.center().y;
-        let x = guide(depth);
-        let text_x = if children || depth == 0 {
-            x + 11.
-        } else {
-            x - 4.
-        };
-        let text_rect = Rect::from_min_max(
-            Pos2::new(text_x - 3., row.top() + 1.),
-            Pos2::new(row.right() - 10., row.bottom() - 1.),
-        );
-        let resp = sk
-            .ui
-            .interact(
-                text_rect,
-                egui::Id::new(("tree-name", path)),
-                Sense::click(),
+    let active = visible_index(&rows, &app.pv.dir);
+    let id = sk.ui.id().with(("tree-focus", &app.pv.path));
+    let focus = sk.ui.interact(r, id, Sense::focusable_noninteractive());
+    let state = id.with("position");
+    let pos = (active, app.pv.dir.clone());
+    let reveal = sk.ui.data_mut(|d| {
+        let changed = d.get_temp::<(usize, String)>(state).as_ref() != Some(&pos);
+        if changed {
+            d.insert_temp(state, pos);
+        }
+        changed.then_some(active)
+    });
+    let mut chosen = None;
+    if focus.has_focus() && app.pv.menu.is_none() && !sk.ui.memory(|m| m.any_popup_open()) {
+        sk.ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                id,
+                egui::EventFilter {
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    ..Default::default()
+                },
             )
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        let hover = crate::widgets::action_motion(&resp);
-        if hover > 0. {
-            sk.fill(
-                text_rect,
-                theme::RADIUS as f32,
-                p.hover.gamma_multiply(hover),
-            );
-        }
-        if resp.clicked() {
-            navigate = Some(path.to_owned());
-        }
-        resp.on_hover_text(if depth == 0 { label } else { path });
-        for level in 0..depth.min(7) {
-            let gx = guide(level);
-            let end = if rows.get(i + 1).is_some_and(|n| n.1 > level) {
-                row.bottom()
-            } else {
-                row.bottom() - 6.
-            };
-            let start = if i > 0 && rows[i - 1].1 == level {
-                row.top() + 2.
-            } else {
-                row.top()
-            };
-            sk.painter().line_segment(
-                [Pos2::new(gx, start), Pos2::new(gx, end)],
-                Stroke::new(1., p.border),
-            );
-        }
-        if selected && depth > 0 {
-            let gx = guide((depth - 1).min(6));
-            let bar = Rect::from_center_size(Pos2::new(gx, cy), Vec2::new(2., 18.));
-            marker = Some(widgets::slide_rect(
-                sk.ui.ctx(),
-                sk.ui.id().with(("directory-marker", &app.pv.path)),
-                path,
-                origin,
-                bar,
-            ));
-        }
-        if children {
-            let tri = Rect::from_center_size(Pos2::new(x, cy), Vec2::new(16., 28.));
-            let hit = sk
-                .ui
-                .interact(tri, egui::Id::new(("tree-arrow", path)), Sense::click())
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-            if hit.clicked() {
-                toggle = Some((path.to_owned(), expanded));
-            }
-            let t = widgets::anim_bool(sk.ui.ctx(), hit.id.with("angle"), expanded, 0.13);
-            let rot = egui::emath::Rot2::from_angle(t * std::f32::consts::FRAC_PI_2);
-            let points = [
-                Vec2::new(-2.5, -3.6),
-                Vec2::new(3.2, 0.),
-                Vec2::new(-2.5, 3.6),
+        });
+        if let Some(key) = sk.ui.input_mut(|i| {
+            [
+                Key::ArrowUp,
+                Key::ArrowDown,
+                Key::ArrowLeft,
+                Key::ArrowRight,
+                Key::Home,
+                Key::End,
+                Key::Enter,
             ]
             .into_iter()
-            .map(|v| tri.center() + rot * v)
-            .collect();
-            sk.painter().add(egui::Shape::convex_polygon(
-                points,
-                if hit.hovered() || expanded {
-                    p.text
-                } else {
-                    p.text3
-                },
-                Stroke::NONE,
-            ));
+            .find(|&k| i.consume_key(egui::Modifiers::NONE, k))
+        }) {
+            chosen = keyboard(&rows, active, app.pv.expanded.contains(rows[active].0), key);
         }
-        let font = if selected || depth == 0 {
-            theme::semibold(13.)
-        } else {
-            theme::ui(12.5)
-        };
-        sk.text_clip(
-            text_x,
-            cy,
-            (text_rect.right() - text_x - 4.).max(18.),
-            label,
-            font,
-            if selected {
-                p.accent
-            } else if expanded || depth == 0 {
-                p.text
+    }
+    // 根节点始终可达，滚动时只裁切子目录。
+    let h = widgets::TREE_ROW_H;
+    let root = r.with_max_y(r.top() + h);
+    let body = r.with_min_y(root.bottom());
+    let children = sk.scroll_rows(
+        body,
+        rows.len() - 1,
+        h,
+        "pv-dirs",
+        reveal.map(|i| i.saturating_sub(1)),
+    );
+    for (i, row) in std::iter::once((0, root)).chain(children.into_iter().map(|(i, r)| (i + 1, r)))
+    {
+        if i > 0 {
+            sk.ui.set_clip_rect(sk.ui.clip_rect().intersect(body));
+        }
+        let (path, depth, children) = rows[i];
+        let node = TreeNode {
+            path,
+            depth,
+            label: if depth == 0 {
+                &app.pv.name
             } else {
-                p.text2
+                preview::base_of(path)
             },
-        );
-    }
-    if let Some(bar) = marker {
-        sk.painter().with_clip_rect(r).rect_filled(bar, 0, p.mark);
-    }
-    if let Some((path, open)) = toggle {
-        if open {
-            app.pv.expanded.remove(&path);
-        } else {
-            app.pv.expanded.insert(path);
+            expanded: children.then(|| app.pv.expanded.contains(path)),
+            current: i == active,
+            focused: i == active && focus.has_focus(),
+        };
+        if let Some(action) = widgets::tree_item(sk.ui, p, row, node) {
+            focus.request_focus();
+            chosen = Some((i, action));
         }
     }
-    if let Some(path) = navigate {
-        enter_dir(app, path);
+    if let Some((i, action)) = chosen {
+        let path = rows[i].0.to_owned();
+        match action {
+            TreeAction::Toggle => {
+                if !app.pv.expanded.remove(&path) {
+                    app.pv.expanded.insert(path);
+                }
+            }
+            TreeAction::Open if app.pv.dir != path || app.pv.hits.is_some() => enter_dir(app, path),
+            TreeAction::Open if rows[i].2 => {
+                app.pv.expanded.insert(path);
+                sk.ui.data_mut(|d| d.remove::<(usize, String)>(state));
+            }
+            TreeAction::Open => {}
+        }
+        sk.ui.ctx().request_repaint();
     }
+}
+
+#[test]
+fn keyboard_traverses_visible_branches_only() {
+    let rows = [
+        ("", 0, true),
+        ("a", 1, true),
+        ("a/b", 2, false),
+        ("ab", 1, false),
+    ];
+    assert_eq!(visible_index(&rows, "a/b/deep"), 2);
+    assert_eq!(visible_index(&rows, "ab/c"), 3);
+    assert_eq!(visible_index(&rows, "abc"), 0);
+    assert_eq!(
+        keyboard(&rows, 1, false, Key::ArrowRight),
+        Some((1, TreeAction::Toggle))
+    );
+    assert_eq!(
+        keyboard(&rows, 1, true, Key::ArrowRight),
+        Some((2, TreeAction::Open))
+    );
+    assert_eq!(
+        keyboard(&rows, 2, false, Key::ArrowLeft),
+        Some((1, TreeAction::Open))
+    );
+    assert_eq!(keyboard(&rows, 3, false, Key::ArrowDown), None);
 }
 
 // Paths are sorted by component when the directory page arrives. A collapsed

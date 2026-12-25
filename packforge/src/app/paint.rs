@@ -34,7 +34,7 @@ impl App {
                 Page::Compress => "compress",
                 Page::Extract => "extract",
                 Page::Vault => "vault",
-                Page::History => "tasks",
+                Page::History | Page::Tools => "tasks",
                 _ => "settings",
             }
         };
@@ -150,6 +150,48 @@ pub(super) fn paint_logo(painter: &egui::Painter, tex: &egui::TextureHandle, rec
 
 /// 标题栏上的一个窗口按钮（最小化 / 最大化 / 关闭）。
 /// 关闭按钮悬停变红，是 Windows 11 的固定约定，照抄能省掉一次试错。
+pub(super) fn window_controls(ui: &mut egui::Ui, p: &Pal, bar: Rect) -> bool {
+    let drag = ui.interact(
+        bar.with_max_x(bar.right() - 138.),
+        ui.id().with("title-drag"),
+        Sense::click_and_drag(),
+    );
+    if drag.drag_started_by(egui::PointerButton::Primary) {
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+    }
+    let maxed = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+    if drag.double_clicked() {
+        ui.ctx()
+            .send_viewport_cmd(egui::ViewportCommand::Maximized(!maxed));
+    }
+    let mut x = bar.right();
+    for (id, ic, close) in [
+        ("close", Ic::Close, true),
+        (
+            "max",
+            if maxed { Ic::WinRestore } else { Ic::WinMax },
+            false,
+        ),
+        ("min", Ic::WinMin, false),
+    ] {
+        x -= 46.0;
+        let r = Rect::from_min_size(Pos2::new(x, bar.top()), Vec2::new(46.0, bar.height()));
+        if window_button(ui, p, r, ic, close, id) {
+            match id {
+                "close" => return true,
+                "max" => ui
+                    .ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Maximized(!maxed)),
+                _ => ui
+                    .ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
+            }
+        }
+    }
+
+    false
+}
+
 pub(super) fn window_button(
     ui: &mut egui::Ui,
     p: &Pal,

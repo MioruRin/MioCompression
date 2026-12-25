@@ -81,7 +81,7 @@ pub(super) fn about(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         });
     });
     ui.add_space(12.);
-    egui::CollapsingHeader::new("构建信息").show(ui, |ui| {
+    widgets::collapsible(ui, p, "构建信息", |ui| {
         ui.spacing_mut().item_spacing.y = 6.;
         ui.add_space(4.);
         ui.label(T::new("Rust 2021   /   egui 0.31").size(13.).color(p.text2));

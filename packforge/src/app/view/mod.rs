@@ -10,7 +10,7 @@ use crate::preview;
 use crate::theme::{self, Pal};
 use crate::widgets::{self, Ic};
 
-use super::{paint_logo, window_button, App, Page, PendingPick, PwEdit};
+use super::{paint_logo, App, Page, PendingPick, PwEdit};
 
 mod about;
 mod appearance;
@@ -20,7 +20,6 @@ pub(crate) mod desk;
 mod engine_page;
 pub(crate) mod extract;
 pub(super) mod integrate;
-mod list;
 mod memory;
 mod modals;
 mod overlay;
@@ -30,7 +29,6 @@ mod vault;
 // 拆开后照常直呼其名。
 #[allow(unused_imports)]
 use chrome::*;
-use list::*;
 
 use about::*;
 use appearance::*;
@@ -75,6 +73,7 @@ impl PageTransition {
     fn begin(app: &mut App, ctx: &egui::Context) -> Self {
         // 导航在绘制时处理点击，必须在它之后检测换页，避免新页先闪现一帧。
         if app.ui.shown_page != app.ui.page {
+            app.pw.vault_reveal = None;
             app.ui.shown_page = app.ui.page;
             app.ui.page_t0 = Instant::now();
             app.ui.page_h = 0.0;
@@ -209,8 +208,7 @@ pub(super) fn page(app: &mut App, sk: &mut Sk) {
     // 决定能滚多远：内容没超过可视区就不滚。
     let h = match app.ui.page {
         Page::Compress | Page::Extract => unreachable!(),
-        Page::History | Page::Settings => unreachable!(),
-        Page::Vault => vault(app, sk),
+        Page::History | Page::Tools | Page::Settings | Page::Vault => unreachable!(),
         Page::Engine | Page::Integrate => unreachable!(),
         Page::Appearance => appearance(app, sk),
         Page::About => unreachable!(),

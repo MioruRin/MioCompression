@@ -1,6 +1,7 @@
 //! 弹窗
 
 use super::*;
+const ROW_H: f32 = 44.;
 
 /// 统一模态外壳。`body` 的坐标原点 = 卡片内容区左上角（已扣掉 20 内边距）。
 ///
@@ -464,7 +465,7 @@ fn password_rows(
         .painter()
         .with_clip_rect(list.intersect(sk.ui.clip_rect()));
     let mut picked = None;
-    for (i, r) in sk.scroll_rows(list, entries.len(), ROW_H, id) {
+    for (i, r) in sk.scroll_rows(list, entries.len(), ROW_H, id, None) {
         let e = &entries[i];
         let resp = sk
             .ui

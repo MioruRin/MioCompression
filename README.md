@@ -3,18 +3,17 @@
   <h1>MioCompression</h1>
   <p>Windows 压缩工具，支持批量解压、归档预览和任务排队。</p>
   <p>
-    <a href="https://github.com/MioruRin/MioCompression/releases/download/v0.7.1/MioCompression-Setup.exe"><b>下载安装版</b></a>　·
-    <a href="https://github.com/MioruRin/MioCompression/releases/download/v0.7.1/MioCompression-Portable.zip"><b>下载便携版</b></a>　·
-    <a href="https://github.com/MioruRin/MioCompression/releases/tag/v0.7.1">v0.7.1 更新日志</a>
+    <a href="https://github.com/MioruRin/MioCompression/releases/download/v0.8.0/MioCompression-Setup.exe"><b>下载安装版</b></a>　·
+    <a href="https://github.com/MioruRin/MioCompression/releases/tag/v0.8.0">v0.8.0 更新日志</a>
   </p>
 </div>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/v0.5.0/compress-dark.png">
-  <img src="docs/images/v0.5.0/compress-light.png" width="100%" alt="压缩主界面，左侧切换功能，中间列出五项项目资料，右侧选择 ZIP 和平衡档位">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/v0.8.0/compress-dark.png">
+  <img src="docs/images/v0.8.0/compress-light.png" width="100%" alt="压缩主界面，左侧切换功能，中间可拖入文件，右侧选择 ZIP 和平衡档位">
 </picture>
 
-**从主界面开始。** 把文件和文件夹一起拖到中间，右侧选好格式、压缩偏好和保存位置。看一眼底部的输出路径，点击「开始压缩」，就能把上图的五项资料打成一个 `设计稿.zip`。
+把文件或文件夹拖进清单，在右侧选择格式、压缩偏好和保存位置。确认底部显示的输出路径后，点击「开始压缩」或按 `Ctrl+Enter`。
 
 [安装](#安装)　·　[压缩](#压缩)　·　[解压](#解压)　·　[归档管理](#归档管理)　·　[任务中心](#任务中心)　·　[开发文档](DEVELOPMENT.md)
 
@@ -22,14 +21,17 @@
 
 支持 **Windows 10 / 11 x64**，处理器需支持 x86-64-v3 指令集（包括 AVX2、BMI2 和 FMA）。
 
-- **安装版** 适合日常使用。运行安装程序，默认安装到当前用户的 `%LOCALAPPDATA%\Programs\MioCompression`。
-- **便携版** 完整解压后运行 `MioCompression.exe`。移动时保留同目录的 `7z.dll`、`menu` 和 `res`。偏好和密码库仍保存在当前用户的应用数据目录。
+运行 `MioCompression-Setup.exe`，默认安装到当前用户的 `%LOCALAPPDATA%\Programs\MioCompression`。
 
-下载后可用 PowerShell 的 `Get-FileHash` 核对 [SHA-256 校验清单](https://github.com/MioruRin/MioCompression/releases/download/v0.7.1/SHA256SUMS.txt)。
+下载后可用 PowerShell 的 `Get-FileHash` 核对 [发行说明](https://github.com/MioruRin/MioCompression/releases/tag/v0.8.0)中的 SHA-256。
 
 ## 压缩
 
-按 `Ctrl+O` 添加文件，按 `Ctrl+Shift+O` 添加文件夹。启用「使用第一项所在目录」后，列表第一项的位置决定输出目录。
+拖动设置栏左边缘调整宽度，双击恢复默认。压缩和解压共用同一栏宽，下次打开时会记住。
+
+按 `Ctrl+O` 添加文件，按 `Ctrl+Shift+O` 添加文件夹。在「保存位置」选择「第一项所在目录」时，清单第一项的位置决定输出目录。也可以直接粘贴自定义路径。
+
+清单支持 `Ctrl` 逐项选择、`Shift` 连选和 `Ctrl+A` 全选。`Delete` 从清单移除所选项，源文件保留。`Ctrl+Z` 可撤销最近十次移除或清空。选择只用于编辑清单，开始任务时会处理本页全部输入。
 
 | 想做什么 | 选择格式 | 使用提示 |
 | --- | --- | --- |
@@ -44,11 +46,11 @@
 
 ## 解压
 
-把 `设计稿.zip` 拖入「解压」页，列表下方就能查看包内目录。右侧选择解压方式、输出位置和同名文件处理规则。
+把 `demo.zip` 拖入「解压」页，列表下方就能查看包内目录。右侧选择解压方式、输出位置和同名文件处理规则。
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/v0.5.0/extract-dark.png">
-  <img src="docs/images/v0.5.0/extract-light.png" width="100%" alt="解压主界面，设计稿.zip 下方展开目录，右侧选择解压方式与同名处理规则">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/v0.8.0/extract-dark.png">
+  <img src="docs/images/v0.8.0/extract-light.png" width="100%" alt="解压主界面，demo.zip 下方展开目录，右侧选择解压方式与同名处理规则">
 </picture>
 
 | 解压方式 | 输出位置 |
@@ -57,29 +59,30 @@
 | 创建同名文件夹解压 | 每个包单独建一个同名文件夹，重名时追加编号。 |
 | 智能解压 | 单个顶层项直接解出。多个顶层项自动放进同名文件夹，避免文件散落。 |
 
-一次添加多个归档时，勾选「使用各压缩包所在目录」可以让结果分别留在原包旁边。批量任务遇到失败项会继续处理其余归档，结束后可单独补输密码或重试。
+一次添加多个归档时，在「保存位置」选择「各压缩包所在目录」可以让结果分别留在原包旁边。批量任务遇到失败项会继续处理其余归档，结束后可单独补输密码或重试。
 
 > **密码库只做可逆混淆。** 请勿保存重要账号密码，共用电脑上建议关闭「记住密码」。[查看存储位置与备份方法](docs/CONFIG.md#密码与备份)
 
 ## 归档管理
 
-> **0.5.0 使用提醒**　请先升级到 0.5.1 再编辑加密 ZIP。已用旧版写回的归档请保留原包和 `.bak`，升级无法自动恢复损坏内容。修复说明见[更新记录](CHANGELOG.md)。
+> **0.5.0 使用提醒**　请先升级到 0.5.1 或更新版本再编辑加密 ZIP。已用旧版写回的归档请保留原包和 `.bak`，升级无法自动恢复损坏内容。修复说明见[更新记录](CHANGELOG.md)。
 
-只想取出一张图时，在解压列表里选择「操作 → 浏览归档」。打开右上角的预览栏，单击 `封面.png` 确认内容，再点「解压所选」。
+只想取出一张图时，点击侧栏「打开归档」，或点击解压页的「浏览归档」。打开右上角的预览栏，单击 `StoreLogo.png` 确认内容，再点「解压所选」。
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/v0.5.0/archive-dark.png">
-  <img src="docs/images/v0.5.0/archive-light.png" width="100%" alt="归档管理中选中封面.png，左侧显示目录树，右侧显示图片预览">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/v0.8.0/archive-dark.png">
+  <img src="docs/images/v0.8.0/archive-light.png" width="100%" alt="归档管理中选中StoreLogo.png，左侧显示目录树，右侧显示图片预览">
 </picture>
 
-- **查找文件**　按名称搜索整个归档，或用「筛选排序」限定扩展名、大小和修改时间。
+- **切换目录**　点击目录箭头展开或收起，点击名称进入目录。在目录树内用上下键移动，左右键展开或收起。路径栏中的「…」可直接跳转到任意隐藏的上级目录。
+- **查找文件**　按 `Ctrl+F` 搜索整个归档，或用「筛选」限定扩展名、大小和修改时间。点击搜索结果的列标题排序，再次点击切换升降序。
 - **同时浏览多个包**　点击「＋ 打开」添加标签。双击内层归档可进入只读标签。切换前先应用或放弃暂存的改动。
-- **修改内容**　可编辑的 ZIP 和 7z 支持暂存添加、改名和删除。点击「应用改动」才会写回，默认保留 `.bak` 备份。7z 需要解出重建，请预留空间。
+- **修改内容**　可编辑的 ZIP 和 7z 支持暂存添加、改名和删除。选中单个文件后按 `F2` 改名。点击「应用改动」才会写回，默认保留 `.bak` 备份。7z 需要解出重建，请预留空间。
 
 <details>
 <summary>校验归档、打开分卷与其他格式</summary>
 
-在解压列表选择「操作 → 校验归档」可检查完整性，无需写出解压文件。CSA 会逐块校验 CRC32，并核对写入时附带的 BLAKE3。
+在解压页的「归档内容」旁点击「校验」可检查完整性，无需写出解压文件。CSA 会逐块校验 CRC32，并核对写入时附带的 BLAKE3。
 
 将全部分卷放在同一目录，从 `.7z.001`、`.part1.rar` 或 WinZip 分卷的 `.zip` 打开。7z 分卷可直接跨卷读取，CSA 和 TAR 系列数字分卷会先合并到临时文件。分卷归档不支持写回。
 
@@ -89,18 +92,26 @@
 
 ## 任务中心
 
-任务运行时可以继续添加任务，调整等待顺序或移除等待项。失败后队列暂缓，处理完点击「继续队列」。启用历史记录可保留最近 50 条已结束任务，重新载入时恢复参数和输出路径，密码需重新输入。
+在任务中心可以按名称或输出目录搜索，也可以只看失败记录。任务运行时可以继续添加任务，调整等待顺序或移除等待项。失败后队列暂缓，处理完点击「继续队列」。启用历史记录可保留最近 50 条已结束任务，重新载入时恢复参数和输出路径，密码需重新输入。
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/v0.5.0/history-dark.png">
-  <img src="docs/images/v0.5.0/history-light.png" width="100%" alt="任务中心的五项文件工具，以及已完成、失败和已取消的示例任务">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/v0.8.0/history-dark.png">
+  <img src="docs/images/v0.8.0/history-light.png" width="100%" alt="任务中心可搜索历史记录和筛选失败任务">
 </picture>
+
+## 文件工具
+
+侧栏的「文件工具」支持拖入文件，或按 `Ctrl+O` 选择输入。
 
 | 文件工具 | 用法 |
 | --- | --- |
 | 哈希比对、生成与验证清单 | 计算 SHA-256 和 BLAKE3，或用 `SHA256SUMS.txt` 批量核对文件。 |
 | 格式转换 | 将归档重新压缩为 ZIP、7z、tar.zst 或 CSA。**新包不保留原加密和归档注释。** |
 | 合并分卷 | 选择任意数字分卷，程序按序拼接。普通分卷无法自动判断末卷是否缺失。WinZip 分卷会合并成未加密的 ZIP。RAR 分卷请使用解压或格式转换。 |
+
+## 自解压程序
+
+选择 EXE 格式，在「高级设置」中指定程序图标、标题和默认解压位置。收到程序的人可以修改保存路径，选择同名文件处理方式。已加密的文件需要输入密码。开始保存前可取消，完成后可打开文件夹或复制路径。新界面只随新生成的自解压文件分发。
 
 ## 快捷模式与外观
 
@@ -112,19 +123,8 @@
 
 ## 开发与反馈
 
-[构建与测试](DEVELOPMENT.md) · [界面规范](DEVELOPMENT.md#界面规范) · [控件规格](docs/DESIGN.md) · [配置与命令行](docs/CONFIG.md) · [开发计划](ROADMAP.md) · [更新记录](CHANGELOG.md)
+[构建与测试](DEVELOPMENT.md) · [界面规范](DEVELOPMENT.md#界面规范) · [控件规格](docs/DESIGN.md) · [配置与命令行](docs/CONFIG.md) · [更新记录](CHANGELOG.md)
 
 在 [Issues](https://github.com/MioruRin/MioCompression/issues) 报告问题时，请附版本、文件格式、分卷情况、复现步骤与错误信息，先隐去密码和私人路径。
 
 本项目采用 [MIT 许可证](LICENSE)。原生引擎和依赖各自适用上游许可，参见 [7-Zip 许可说明](packforge/native/LICENSE-7-Zip.txt) 和[第三方组件](DEVELOPMENT.md#第三方组件)。
-
-<details>
-<summary>自愿支持项目维护</summary>
-
-感谢每一位反馈问题、参与测试和支持开发的用户。捐赠不影响功能使用。
-
-| 微信支付 | 支付宝 |
-| :---: | :---: |
-| <img src="docs/images/donate-wechat.png" alt="微信捐赠码" width="220"> | <img src="docs/images/donate-alipay.jpg" alt="支付宝捐赠码" width="220"> |
-
-</details>

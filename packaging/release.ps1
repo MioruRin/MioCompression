@@ -77,12 +77,12 @@ try {
     if ($UploadDraft) {
         $pattern = '(?ms)^## \[?' + [regex]::Escape($version) + '(?=[\] ])[^\r\n]*\r?\n(.+?)(?=^## |\z)'
         if ((Get-Content CHANGELOG.md -Raw) -notmatch $pattern) { throw 'Missing release notes' }
-        Set-Content "$work/notes.md" $Matches[1].Trim() -Encoding utf8
-        gh release create $tag @assets --repo $repo --target $head --title "MioCompression $tag" --notes-file "$work/notes.md" --draft
-        gh release download $tag --repo $repo --dir "$work/download"
-        foreach ($name in $names) {
-            if ((Get-FileHash "$work/download/$name").Hash -ne (Get-FileHash "$out/$name").Hash) { throw "Upload mismatch $name" }
-        }
+        $notes = $Matches[1].Trim()
+        $hash = (Get-FileHash -LiteralPath $assets[0]).Hash.ToLowerInvariant()
+        Set-Content "$work/notes.md" "$notes`n`n**MioCompression-Setup.exe** (Windows x64)`n`nSHA-256 ``$hash``" -Encoding utf8
+        gh release create $tag $assets[0] --repo $repo --target $head --title "MioCompression $tag" --notes-file "$work/notes.md" --draft
+        gh release download $tag --repo $repo --dir "$work/download" --pattern $names[0]
+        if ((Get-FileHash "$work/download/$($names[0])").Hash -ne $hash) { throw "Installer upload mismatch" }
     }
     Write-Host "Verified $tag in $out"
 } finally {

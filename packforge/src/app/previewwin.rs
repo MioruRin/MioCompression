@@ -43,9 +43,7 @@ mod tree;
 
 use crate::widgets::{icon_button, seg_cell};
 pub(super) use actions::stage_adds;
-use actions::{
-    apply_changes, drag_out, menu, rename_dialog, stage_selected_delete, staged_mark, toast,
-};
+use actions::{apply_changes, drag_out, menu, rename_dialog, staged_mark, toast, Action};
 use content::draw_content;
 use drawing::{pv_tex, sys_tex, wrap_lines};
 use grid::grid;
@@ -242,6 +240,22 @@ impl PvWin {
         }
     }
 
+    fn expand_current(&mut self) {
+        // 树里当前路径的祖先全部展开，否则进到深层目录后左边看不到它
+        self.expanded.insert(String::new());
+        let mut acc = String::new();
+        for seg in self.dir.split('/') {
+            if seg.is_empty() {
+                continue;
+            }
+            if !acc.is_empty() {
+                acc.push('/');
+            }
+            acc.push_str(seg);
+            self.expanded.insert(acc.clone());
+        }
+    }
+
     fn visible_items(&self) -> &[preview::Item] {
         self.hits.as_deref().unwrap_or(&self.rows)
     }
@@ -266,14 +280,23 @@ impl PvWin {
 
     /// 选中项按归档顺序排好——解压顺序和用户看到的一致
     fn ordered_sel(&self) -> Vec<String> {
+        let order: HashMap<_, _> = self
+            .visible_items()
+            .iter()
+            .enumerate()
+            .map(|(i, it)| (it.name.as_str(), i))
+            .collect();
         let mut v = self.sel.clone();
-        v.sort_by_key(|n| {
-            self.rows
-                .iter()
-                .position(|it| it.name == *n)
-                .unwrap_or(usize::MAX)
-        });
+        v.sort_by_key(|n| order.get(n.as_str()).copied().unwrap_or(usize::MAX));
         v
+    }
+
+    fn has_selected_dir(&self) -> bool {
+        if self.hits.is_some() || self.sel.is_empty() {
+            return false;
+        }
+        let selected: HashSet<_> = self.sel.iter().collect();
+        self.subdirs.iter().any(|name| selected.contains(name))
     }
 }
 
@@ -395,19 +418,7 @@ fn request_dir(app: &mut App, offset: usize) {
 fn enter_dir(app: &mut App, dir: String) {
     app.pv.dir = dir;
     app.pv.reveal_row = Some(0);
-    // 树里当前路径的祖先全部展开，否则进到深层目录后左边看不到它
-    app.pv.expanded.insert(String::new());
-    let mut acc = String::new();
-    for seg in app.pv.dir.split('/') {
-        if seg.is_empty() {
-            continue;
-        }
-        if !acc.is_empty() {
-            acc.push('/');
-        }
-        acc.push_str(seg);
-        app.pv.expanded.insert(acc.clone());
-    }
+    app.pv.expand_current();
     app.pv.sel.clear();
     app.pv.anchor = None;
     app.pv.menu = None;
@@ -533,7 +544,7 @@ fn close(app: &mut App) {
 fn confirm_changes(app: &mut App, ctx: &egui::Context, p: &Pal) {
     if app.desk.close_prompt {
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-        widgets::dialog(
+        let modal = widgets::dialog(
             ctx,
             p,
             "save_changes",
@@ -566,6 +577,10 @@ fn confirm_changes(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 });
             },
         );
+        if modal.should_close() && app.desk.close_prompt {
+            app.desk.close_prompt = false;
+            app.desk.quit = false;
+        }
     }
 }
 
@@ -574,22 +589,7 @@ fn render(app: &mut App, ctx: &egui::Context, p: &Pal) {
     remember_geom(app, ctx);
     chrome(app, ctx);
     pump(app, ctx);
-
-    titlebar(app, ctx, p);
-    toolbar(app, ctx, p);
-    filters::bar(app, ctx, p);
-    footer(app, ctx, p);
-    actions(app, ctx, p);
-    egui::CentralPanel::default()
-        .frame(egui::Frame::new().fill(p.bg))
-        .show(ctx, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            body(app, ui, p);
-        });
-    menu(app, ctx, p);
-    rename_dialog(app, ctx, p);
-    confirm_changes(app, ctx, p);
-    toast(app, ctx, p);
+    render_contents(app, ctx, p);
 
     // 拖入：文件直接进当前目录的暂存区，点了「应用改动」才写进归档
     let dropped: Vec<PathBuf> = ctx.input(|i| {
@@ -710,6 +710,12 @@ pub(super) fn render_root(app: &mut App, ctx: &egui::Context, p: &Pal) {
     app.pv.placed = true;
     remember_geom(app, ctx);
     pump(app, ctx);
+    render_contents(app, ctx, p);
+}
+
+fn render_contents(app: &mut App, ctx: &egui::Context, p: &Pal) {
+    selection::shortcuts(app, ctx);
+
     titlebar(app, ctx, p);
     toolbar(app, ctx, p);
     filters::bar(app, ctx, p);
@@ -725,6 +731,7 @@ pub(super) fn render_root(app: &mut App, ctx: &egui::Context, p: &Pal) {
     rename_dialog(app, ctx, p);
     confirm_changes(app, ctx, p);
     toast(app, ctx, p);
+    super::commands::remember_focus(ctx);
 }
 
 fn remember_geom(app: &mut App, ctx: &egui::Context) {

@@ -2,13 +2,15 @@
 
 自动构建 shot 版本，覆盖任务中心、归档管理与窄窗口等用例。
 """
-import os, pathlib, subprocess, sys, zipfile
+import os, pathlib, subprocess, sys, tempfile, zipfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 PROJ = HERE.parent.parent
 EXE = PROJ / "packforge" / "target" / "debug" / "MioCompression.exe"
 SCRATCH = HERE / "_scratch" / "matrix"
 DEMO = SCRATCH / "demo.zip"
+TREE = SCRATCH / "项目归档.zip"
+DEEP = "设计资料/项目文件/桌面客户端/视觉规范/组件与图标/发布候选/交付文件"
 P = str(PROJ).replace("\\", "/")
 RES = P + "/packforge/res"
 INPUTS = ";".join([RES, RES + "/MiSans-Medium.ttf", P + "/packaging/build.ps1"])
@@ -17,6 +19,11 @@ ZIPIN = DEMO.as_posix()
 
 def make_demo():
     SCRATCH.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(TREE, "w", zipfile.ZIP_DEFLATED) as z:
+        for name in ["变更记录.txt", "文档/说明.md", "设计资料/参考/清单.txt", "设计资料/项目文件/导出/交接表.csv",
+                     "设计资料/项目文件/桌面客户端/原型/readme.txt", "素材/底图.png", "素材/旧版本/图标.txt",
+                     DEEP+"/图标规范.md", DEEP+"/使用说明.txt", DEEP+"/切图/导出清单.txt"]:
+            z.writestr(name, "MioCompression")
     if DEMO.exists():
         return
     with zipfile.ZipFile(DEMO, "w", zipfile.ZIP_DEFLATED) as z:
@@ -45,8 +52,6 @@ def shot(out, env, args=(), taskroot=False):
     for k in list(e):
         if k.startswith("EFRAME_") or k.startswith("MIO_"):
             del e[k]
-    e["APPDATA"] = str(SCRATCH / "roaming")
-    e["LOCALAPPDATA"] = str(SCRATCH / "local")
     e["MIO_NOANIM"] = "1"
     e.update(env)
     if "MIO_OPEN" in e:
@@ -57,7 +62,11 @@ def shot(out, env, args=(), taskroot=False):
     if taskroot:
         e["MIO_TASKSHOT"] = "1"
     try:
-        subprocess.run([str(EXE), *args], env=e, cwd=str(PROJ), timeout=40, check=True)
+        # 每一张图都以独立配置启动，避免继承上一场景的主题、窗口尺寸和高级设置。
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as profile:
+            e["APPDATA"] = str(pathlib.Path(profile) / "roaming")
+            e["LOCALAPPDATA"] = str(pathlib.Path(profile) / "local")
+            subprocess.run([str(EXE), *args], env=e, cwd=str(PROJ), timeout=40, check=True)
     except subprocess.TimeoutExpired:
         raise SystemExit(f"TIMEOUT {out.name}")
     if not out.is_file() or out.stat().st_mtime_ns == previous:
@@ -69,6 +78,11 @@ CASES = [
     ("compress-empty", {}, False),
     ("compress-list", {"MIO_FORMAT": "zip", "MIO_INPUTS": INPUTS,
                        "MIO_COMPW": "hunter2", "MIO_PW2": "hunter2"}, False),
+    ("compress-selected", {"MIO_INPUTS": INPUTS, "MIO_SELECT": "1", "MIO_PALETTE": "mint"}, False),
+    ("compress-undo", {"MIO_INPUTS": INPUTS, "MIO_REMOVE": "1", "MIO_W": "760", "MIO_H": "580"}, False),
+    ("compress-long", {"MIO_QUEUE": "40", "MIO_W": "760", "MIO_H": "580", "MIO_SELECT": "1"}, False),
+    ("compress-invalid", {"MIO_INPUTS": INPUTS, "MIO_COMPW": "demo", "MIO_PW2": "wrong"}, False),
+    ("extract-narrow", {"MIO_PAGE": "extract", "MIO_INPUTS": ZIPIN, "MIO_PREVIEW_WAIT": "1", "MIO_W": "760", "MIO_H": "580"}, False),
     ("extract-list", {"MIO_PAGE": "extract", "MIO_INPUTS": ZIPIN, "MIO_PREVIEW_WAIT": "1"}, False),
     ("history", {"MIO_PAGE": "history", "MIO_HISTORY_DEMO": "1"}, False),
     ("history-tools", {"MIO_PAGE": "history", "MIO_HISTORY_DEMO": "1", "MIO_TOOLS_OPEN": "1"}, False),
@@ -78,6 +92,7 @@ CASES = [
                       "MIO_TOOL_DEMO": "1", "MIO_INPUTS": ZIPIN}, False),
     ("menu-format", {"MIO_FORMAT": "zip", "MIO_INPUTS": INPUTS, "MIO_OPEN": "format"}, False),
 
+    ("vault-narrow", {"MIO_PAGE": "vault", "MIO_DEMO_VAULT": "1", "MIO_W": "760", "MIO_H": "580"}, False),
     ("vault", {"MIO_PAGE": "vault", "MIO_DEMO_VAULT": "1"}, False),
     ("engine", {"MIO_PAGE": "engine"}, False),
     ("appearance", {"MIO_PAGE": "appearance"}, False),
@@ -87,8 +102,17 @@ CASES = [
     ("integrate", {"MIO_PAGE": "integrate"}, False),
     ("about", {"MIO_PAGE": "about"}, False),
     ("pv-list", {"MIO_PREVIEW": ZIPIN, "MIO_PVSHOT": "1", "MIO_PV_WAIT": "1"}, False),
+    ("pv-tree", {"MIO_PREVIEW": TREE.as_posix(), "MIO_PVSHOT": "1", "MIO_WAIT_CONTENT": "1",
+                 "MIO_PV_DIR": "设计资料/项目文件"}, False),
+    ("pv-deep", {"MIO_PREVIEW": TREE.as_posix(), "MIO_PVSHOT": "1", "MIO_WAIT_CONTENT": "1",
+                 "MIO_PV_DIR": DEEP, "MIO_W": "800", "MIO_H": "590"}, False),
+    ("pv-ancestors", {"MIO_PREVIEW": TREE.as_posix(), "MIO_PVSHOT": "1", "MIO_WAIT_CONTENT": "1",
+                 "MIO_PV_DIR": DEEP, "MIO_W": "800", "MIO_H": "590", "MIO_OPEN": "ancestors"}, False),
     ("pv-panel", {"MIO_PREVIEW": ZIPIN, "MIO_PVSHOT": "1", "MIO_PV_WAIT": "1",
                   "MIO_MANUAL_PREVIEW": "1"}, False),
+    ("pv-search-narrow", {"MIO_PREVIEW": ZIPIN, "MIO_PVSHOT": "1", "MIO_PV_WAIT": "1",
+                          "MIO_WAIT_CONTENT": "1", "MIO_SEARCH": "png", "MIO_W": "760",
+                          "MIO_H": "580", "MIO_MANUAL_PREVIEW": "1"}, False),
     ("pv-search", {"MIO_PREVIEW": ZIPIN, "MIO_PVSHOT": "1", "MIO_PV_WAIT": "1",
                    "MIO_WAIT_CONTENT": "1", "MIO_SEARCH": "png"}, False),
     ("t-run", {"MIO_TASK": "run"}, True),

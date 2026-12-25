@@ -319,6 +319,7 @@ fn apply_dir(app: &mut App, msg: preview::DirMsg) {
 /// 归档内搜索：后台按目录分页扫一遍归档，按名字（不区分大小写）匹配。
 pub(super) fn start_search(app: &mut App, ctx: &egui::Context) {
     app.pv.sel.clear();
+    app.pv.anchor = None;
     app.pv.menu = None;
     let q = app.pv.query.trim().to_lowercase();
     let filters = app.pv.filters.clone();

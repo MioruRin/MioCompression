@@ -25,8 +25,8 @@ pub(super) fn body(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     let show_panel = app.pv.panel;
     let show_tree = app.pv.side && is_list;
     let (tree_size, panel_size) = pane_sizes(full.width(), show_tree && show_panel);
-    let tree_t = widgets::sidebar_motion(ui.ctx(), "archive-tree-width", show_tree);
-    let peek_t = widgets::sidebar_motion(ui.ctx(), "archive-preview-width", show_panel);
+    let tree_t = widgets::panel_motion(ui.ctx(), "archive-tree-width", show_tree);
+    let peek_t = widgets::panel_motion(ui.ctx(), "archive-preview-width", show_panel);
     let side_w = tree_size * tree_t;
     let panel_w = (panel_size * peek_t).min((full.width() - side_w - 406.).max(0.));
     // Move full-size panes beyond the viewport instead of reflowing their text every frame.
@@ -61,14 +61,34 @@ pub(super) fn body(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
             theme::semibold(14.),
             p.text,
         );
-        sk.text(
-            side.right() - theme::PAGE_INSET,
-            head_y,
-            Align2::RIGHT_CENTER,
-            "TREE",
-            theme::mono(10.),
-            p.text3,
+        let tools =
+            Rect::from_center_size(Pos2::new(side.right() - 47., head_y), Vec2::new(80., 30.));
+        let mut actions = sk.ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(tools)
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
+        let collapse = app.pv.expanded.iter().any(|s| !s.is_empty());
+        if !app.pv.dirs_all.is_empty()
+            && (collapse || !app.pv.dir.is_empty() || !app.pv.expanded.contains(""))
+            && widgets::quiet_action(
+                &mut actions,
+                p,
+                if collapse {
+                    "收起全部"
+                } else {
+                    "定位当前"
+                },
+                false,
+            )
+            .clicked()
+        {
+            app.pv.expanded.clear();
+            app.pv.expanded.insert(String::new());
+            if !collapse {
+                app.pv.expand_current();
+            }
+        }
         sk.fill(
             Rect::from_min_size(
                 side.min + Vec2::new(theme::PAGE_INSET, CRUMB_H - 1.),
@@ -78,6 +98,7 @@ pub(super) fn body(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
             p.divider,
         );
         let tree = Rect::from_min_max(side.min + Vec2::new(0., CRUMB_H + 9.), side.max);
+        sk.ui.set_clip_rect(sk.ui.clip_rect().intersect(tree));
         draw_side(app, &mut sk.sub(tree), p, tree);
     }
     if panel_w > 0. {

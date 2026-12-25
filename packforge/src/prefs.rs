@@ -24,6 +24,8 @@ pub struct Prefs {
     pub follow_dark: bool,
     /// 左侧导航是否收起成窄图标栏
     pub nav_collapsed: bool,
+    /// 主窗口右栏宽度（逻辑像素），0 跟随窗口。
+    pub options_width: u16,
     /// 任务完成后自动打开输出目录
     pub open_after: bool,
     /// 启动时检查更新。关掉之后除「检查更新」按钮外不再有任何联网行为
@@ -90,6 +92,7 @@ impl Default for Prefs {
             colors: Default::default(),
             follow_dark: false,
             nav_collapsed: false,
+            options_width: 0,
             open_after: true,
             update_check: true,
             format: "zip".into(),
@@ -195,6 +198,7 @@ impl Prefs {
                 "follow_dark" => me.follow_dark = on,
                 // 只存 6 位；大小写、# 前缀、非法值都在这里洗掉
                 "nav_collapsed" => me.nav_collapsed = on,
+                "options_width" => me.options_width = v.parse().unwrap_or_default(),
                 "open_after" => me.open_after = on,
                 "update_check" => me.update_check = on,
                 "format" => me.format = v.to_ascii_lowercase(),
@@ -263,6 +267,7 @@ impl Prefs {
             colors,
             follow_dark,
             nav_collapsed,
+            options_width,
             open_after,
             update_check,
             route,
@@ -349,6 +354,7 @@ impl Prefs {
              dark={}\n\
              follow_dark={}\n\
              nav_collapsed={}\n\
+             options_width={}\n\
              open_after={}\n\
              update_check={}\n\
              format={}\n\
@@ -375,6 +381,7 @@ impl Prefs {
             self.dark as u8,
             self.follow_dark as u8,
             self.nav_collapsed as u8,
+            self.options_width,
             self.open_after as u8,
             self.update_check as u8,
             self.format,
@@ -571,6 +578,7 @@ mod tests {
                 let mut p = Prefs {
                     route,
                     conflict,
+                    options_width: 432,
                     encrypt: true,
                     advanced: true,
                     ..Prefs::default()

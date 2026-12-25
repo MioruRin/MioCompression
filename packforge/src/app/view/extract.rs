@@ -14,7 +14,7 @@ pub(crate) fn destination(app: &App) -> String {
             .join(engine::archive::base_stem(&app.list()[0]))
             .display()
             .to_string(),
-        Route::Folders => format!("{}  /  各自同名文件夹", path.display()),
+        Route::Folders => format!("{}  ·  各自同名文件夹", path.display()),
         Route::Direct | Route::Smart => path.display().to_string(),
     }
 }

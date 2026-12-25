@@ -215,12 +215,7 @@ pub(super) fn integrate(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         );
     });
     ui.add_space(theme::GAP_4);
-    egui::CollapsingHeader::new(
-        egui::RichText::new("命令行用法")
-            .font(theme::semibold(14.))
-            .color(p.text),
-    )
-    .show(ui, |ui| {
+    widgets::collapsible(ui, p, "命令行用法", |ui| {
         ui.spacing_mut().item_spacing.y = 6.;
         ui.add_space(4.);
         for line in [

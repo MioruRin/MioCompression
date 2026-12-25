@@ -43,6 +43,7 @@ pub(crate) fn page() -> Option<Page> {
         "extract" => Some(Page::Extract),
         "settings" => Some(Page::Settings),
         "history" => Some(Page::History),
+        "tools" => Some(Page::Tools),
         "vault" => Some(Page::Vault),
         "engine" => Some(Page::Engine),
         "appearance" => Some(Page::Appearance),
@@ -87,6 +88,9 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
     // MIO_THEME=light|dark：强制主题
     if let Some(v) = env("MIO_THEME") {
         app.ui.dark = !v.eq_ignore_ascii_case("light");
+    }
+    if let Some(width) = env("MIO_OPTIONS_WIDTH").and_then(|v| v.parse().ok()) {
+        app.ui.prefs.options_width = width;
     }
     // MIO_NAV=1 收起、MIO_NAV=0 强制展开
     match env("MIO_NAV").as_deref() {
@@ -212,8 +216,8 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
         app.pv.panel = true;
     }
     #[cfg(feature = "shot")]
-    if env_os("MIO_TOOLS_OPEN") {
-        app.tools.expanded = true;
+    if env_os("MIO_TOOLS_OPEN") || env_os("MIO_TOOL_MODE") {
+        app.ui.page = Page::Tools;
     }
     // MIO_OPEN=<下拉框的名字>：让它一启动就是展开的（quick-format / quick-algo）
     if let Some(v) = env("MIO_OPEN") {
@@ -274,8 +278,15 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
                 _ => format!("SplitFiction.part{i}.7z"),
             };
             app.files.comp_inputs.push(std::path::PathBuf::from(format!(
-                "C:\\Users\\mioru\\Downloads\\{name}"
+                "C:\\Users\\Demo\\Downloads\\{name}"
             )));
+        }
+    }
+    if app.list().len() >= 3 && (env_os("MIO_SELECT") || env_os("MIO_REMOVE")) {
+        app.edit_mut().select(0, false, false);
+        app.edit_mut().select(2, true, false);
+        if env_os("MIO_REMOVE") {
+            app.remove_inputs(inputs::Remove::Selected);
         }
     }
     if env("MIO_MODAL").is_some() {
@@ -344,6 +355,9 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
                         0,
                     ],
                 );
+            }
+            if state == "done" {
+                app.desk.output = Some(sample);
             }
             app.task.last = Some(engine::Summary {
                 in_bytes: 48_000_000_000,

@@ -1,79 +1,89 @@
 use super::*;
 
-// ---------------------------------------------------------------------------
-// 右键菜单 / 轻提示
-// ---------------------------------------------------------------------------
+/// 归档菜单、工具栏和键盘共用同一套选择语义。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Action {
+    Verify,
+    Add,
+    Delete,
+    Open,
+    Extract,
+    ExtractHere,
+    Rename,
+}
+impl Action {
+    pub(super) fn run(self, app: &mut App, ctx: &egui::Context) {
+        if app.pv.applying.is_some() {
+            return;
+        }
+        match self {
+            Self::Verify => {
+                if let Some(src) = app.pv.path.clone() {
+                    app.start_verify(src)
+                }
+            }
+            Self::Add if app.pv.editable => app.pick(PendingPick::PreviewAdd),
+            Self::Open if app.pv.sel.len() == 1 => {
+                let name = app.pv.sel[0].clone();
+                if app.pv.has_selected_dir() {
+                    enter_dir(app, name);
+                } else {
+                    app.pv_open_item(name, ctx);
+                }
+            }
+            _ if app.pv.sel.is_empty() || app.pv.has_selected_dir() => (),
+            Self::Extract => app.pick(PendingPick::PreviewExtract),
+            Self::ExtractHere => app.pv_extract_here(),
+            Self::Delete if app.pv.editable => stage_selected_delete(app),
+            Self::Rename if app.pv.editable => begin_rename(app),
+            _ => (),
+        }
+    }
+}
 
 pub(super) fn menu(app: &mut App, ctx: &egui::Context, p: &Pal) {
     let Some(pos) = app.pv.menu else { return };
-    if app.pv.sel.is_empty() {
+    let count = app.pv.sel.len();
+    let folder = app.pv.has_selected_dir();
+    if count == 0 || (folder && count != 1) {
         app.pv.menu = None;
-        return;
-    }
-    if let Some(dir) = app
-        .pv
-        .sel
-        .iter()
-        .find(|s| app.pv.subdirs.contains(s))
-        .cloned()
-    {
-        let (open, choice) = widgets::popup_menu(
-            ctx,
-            p,
-            pos,
-            preview::base_of(&dir),
-            &[("进入目录", Some(Ic::Folder), "")],
-        );
-        if !open {
-            app.pv.menu = None;
-        }
-        if choice.is_some() {
-            enter_dir(app, dir);
+        if count != 0 {
+            app.pv.toast = Some((
+                "请单独选择文件夹，或只选择文件".into(),
+                Instant::now(),
+                false,
+            ));
         }
         return;
     }
-    let header = if app.pv.sel.len() == 1 {
-        preview::base_of(&app.pv.sel[0]).to_string()
+    let header = if count == 1 {
+        preview::base_of(&app.pv.sel[0]).to_owned()
     } else {
-        format!("已选择 {} 项", app.pv.sel.len())
+        format!("已选择 {count} 项")
     };
-    let items = [
-        ("解压到此处", Some(Ic::Extract), ""),
-        ("解压到…", Some(Ic::Folder), ""),
-        ("用默认程序打开", Some(Ic::Play), ""),
-        ("删除（暂存）", Some(Ic::Trash), ""),
-        ("重命名…", Some(Ic::Pencil), ""),
-    ];
-    let items = if app.pv.editable {
-        &items[..]
+    let mut items = Vec::new();
+    if folder {
+        items.push((Action::Open, ("进入目录", Some(Ic::Folder), "Enter")));
     } else {
-        &items[..3]
-    };
-    let (open, chosen) = widgets::popup_menu(ctx, p, pos, &header, items);
+        items.push((Action::ExtractHere, ("解压到此处", Some(Ic::Extract), "")));
+        items.push((Action::Extract, ("解压到…", Some(Ic::Folder), "")));
+        if count == 1 {
+            items.push((Action::Open, ("打开文件", Some(Ic::Play), "Enter")));
+        }
+        if app.pv.editable {
+            if count == 1 {
+                items.push((Action::Rename, ("重命名…", Some(Ic::Pencil), "F2")));
+            }
+            items.push((Action::Delete, ("暂存删除", Some(Ic::Trash), "")));
+        }
+    }
+    let labels: Vec<_> = items.iter().map(|it| it.1).collect();
+    let (open, choice) = widgets::popup_menu(ctx, p, pos, &header, &labels);
     if !open {
         app.pv.menu = None;
     }
-    match chosen {
-        Some(0) => app.pv_extract_here(),
-        Some(1) => {
-            app.pick(PendingPick::PreviewExtract);
-        }
-        Some(2) => {
-            if let Some(n) = app.pv.sel.first().cloned() {
-                app.pv_open_item(n, ctx);
-            }
-        }
-        Some(3) => stage_selected_delete(app),
-        Some(4) => {
-            if let Some(n) = app.pv.sel.first().cloned() {
-                app.pv.rename = Some(Rename {
-                    from: n.clone(),
-                    text: preview::base_of(&n).to_string(),
-                    bad: false,
-                });
-            }
-        }
-        _ => {}
+    if let Some(i) = choice {
+        items[i].0.run(app, ctx);
     }
 }
 
@@ -151,7 +161,7 @@ pub(super) fn drag_out(app: &mut App, ctx: &egui::Context, names: Vec<String>) {
 }
 
 /// 把选中项标成待删除。目录按前缀整棵删，和重写时的口径一致。
-pub(super) fn stage_selected_delete(app: &mut App) {
+fn stage_selected_delete(app: &mut App) {
     if !app.pv.editable {
         return;
     }
@@ -219,72 +229,75 @@ pub(super) fn staged_mark(app: &App, name: &str) -> Option<&'static str> {
     None
 }
 
-/// 重命名对话框：只改暂存里的名字，原归档要等「应用改动」才动。
+fn begin_rename(app: &mut App) {
+    if !app.pv.editable
+        || app.pv.applying.is_some()
+        || app.pv.sel.len() != 1
+        || app.pv.has_selected_dir()
+    {
+        return;
+    }
+    let from = app.pv.sel[0].clone();
+    app.pv.rename = Some(Rename {
+        text: preview::base_of(&from).to_string(),
+        from,
+        bad: false,
+    });
+}
+
+/// 与其余对话框共用模态遮罩，确认只暂存改名。
 pub(super) fn rename_dialog(app: &mut App, ctx: &egui::Context, p: &Pal) {
     let Some(mut rn) = app.pv.rename.take() else {
         return;
     };
-    let screen = ctx.screen_rect();
-    let card = Rect::from_center_size(screen.center(), Vec2::new(392.0, 176.0));
-    let mut ui = crate::layout::overlay_ui(ctx, "pv-rename", screen);
-    let painter = ui.painter().clone();
-    widgets::paint_dialog(&ui, p, card);
-    painter.text(
-        Pos2::new(card.left() + 20.0, card.top() + 26.0),
-        Align2::LEFT_CENTER,
-        "重命名",
-        theme::semibold(16.0),
-        p.text,
-    );
-    painter.text(
-        Pos2::new(card.left() + 20.0, card.top() + 48.0),
-        Align2::LEFT_CENTER,
-        widgets::ellipsize(&ui, &rn.from, &theme::ui(10.5), card.width() - 40.0),
-        theme::ui(10.5),
-        p.text3,
-    );
-
-    let mut sk = Sk::new(&mut ui, p, Pos2::ZERO, 1.0);
-    sk.edit_field(
-        egui::Rect::from_min_size(
-            egui::pos2(card.left() + 20.0, card.top() + 64.0),
-            egui::vec2(card.width() - 40.0, 34.0),
-        ),
-        &mut rn.text,
-        "新名称",
-        true,
-        &[],
-    );
-
-    let bw = 84.0;
-    let by = card.bottom() - 20.0 - 30.0;
-    let ok_r = Rect::from_min_size(Pos2::new(card.right() - 20.0 - bw, by), Vec2::new(bw, 30.0));
-    let cancel_r = Rect::from_min_size(Pos2::new(ok_r.left() - 8.0 - bw, by), Vec2::new(bw, 30.0));
-    let mut done = false;
-    if sk.button(cancel_r, "取消", None, Btn::Ghost).clicked() {
-        done = true;
+    let mut cancel = false;
+    let mut accept = false;
+    let response = widgets::dialog(ctx, p, "archive-rename", "重命名", |ui| {
+        ui.add(egui::Label::new(&rn.from).truncate())
+            .on_hover_text(&rn.from);
+        let field = widgets::line_edit(
+            ui,
+            p,
+            egui::TextEdit::singleline(&mut rn.text)
+                .margin(theme::FIELD_PAD)
+                .desired_width(f32::INFINITY),
+        );
+        if field.changed() {
+            rn.bad = false;
+        }
+        if rn.bad {
+            ui.colored_label(p.err, "请输入有效文件名，不含路径或特殊字符。");
+        } else {
+            widgets::description(ui, p, "确认后暂存改名，应用改动时写入归档。");
+        }
+        accept = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        widgets::dialog_actions(ui, |ui| {
+            accept |= widgets::button(ui, p, "确认改名", None, true, true, 34.).clicked();
+            cancel = widgets::button(ui, p, "取消", None, false, true, 34.).clicked();
+        });
+    });
+    if cancel || response.should_close() {
+        return;
     }
-    if sk.button(ok_r, "确定", None, Btn::Primary).clicked() {
-        let name = rn.text.trim().to_string();
-        if name.is_empty() || name.contains('/') || name.contains('\\') {
+    if accept {
+        let name = rn.text.trim();
+        if name.is_empty()
+            || name.ends_with('.')
+            || name.contains(['/', '\\', ':', '<', '>', '"', '|', '?', '*'])
+            || name.chars().any(char::is_control)
+        {
             rn.bad = true;
         } else {
-            let dir = rn.from.rfind('/').map(|i| &rn.from[..i + 1]).unwrap_or("");
-            app.pv.stage(Change::Rename {
-                from: rn.from.clone(),
-                to: format!("{dir}{name}"),
-            });
-            app.pv.toast = Some((
-                "已暂存改名 · 点「应用改动」才写入".into(),
-                Instant::now(),
-                false,
-            ));
-            done = true;
+            let dir = rn.from.rfind('/').map_or("", |i| &rn.from[..=i]);
+            let to = format!("{dir}{name}");
+            if rn.from != to {
+                app.pv.stage(Change::Rename { from: rn.from, to });
+                app.pv.toast = Some(("已暂存改名".into(), Instant::now(), false));
+            }
+            return;
         }
     }
-    if !done {
-        app.pv.rename = Some(rn);
-    }
+    app.pv.rename = Some(rn);
 }
 
 /// 在同一目录创建备份，复制成功后再替换旧备份。

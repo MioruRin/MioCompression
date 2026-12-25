@@ -101,7 +101,7 @@ pub(super) fn drop_overlay(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 CornerRadius::same(theme::RADIUS),
                 theme::alpha(p.bg, 245),
             );
-            dashed(
+            widgets::dashed(
                 &painter,
                 card,
                 theme::RADIUS as f32,
@@ -121,7 +121,9 @@ pub(super) fn drop_overlay(app: &mut App, ctx: &egui::Context, p: &Pal) {
                             })
                         })
                 });
-            let (action, hint) = if app.ui.page == Page::Extract {
+            let (action, hint) = if app.ui.page == Page::Tools {
+                ("松开选择工具输入文件", "将在当前工具中替换已选文件")
+            } else if app.ui.page == Page::Extract {
                 ("松开添加到解压列表", "添加后可以浏览归档或选择解压位置")
             } else if archives {
                 ("松开选择归档操作", "可以选择解压或再次压缩")
@@ -158,75 +160,4 @@ pub(super) fn drop_overlay(app: &mut App, ctx: &egui::Context, p: &Pal) {
         }
     }
     let _ = app;
-}
-
-/// 虚线圆角矩形：egui 没有 stroke-dasharray，只能沿着周长自己排段。
-///
-/// 先把圆角矩形的周长采样成折线，再按弧长交替「画 / 跳过」，
-/// 这样四个圆角都是连续的小段，不会出现半截弧线拼出来的毛刺。
-pub(super) fn dashed(p: &egui::Painter, r: Rect, radius: f32, stroke: Stroke) {
-    const DASH: f32 = 6.0;
-    const GAP: f32 = 4.0;
-    const STEP: f32 = 1.2;
-
-    let (l, t, rr, b) = (r.left(), r.top(), r.right(), r.bottom());
-    let rad = radius.min(r.width() / 2.0).min(r.height() / 2.0);
-    let mut path: Vec<Pos2> = Vec::new();
-    // 顺时针：上边 → 右上角 → 右边 → 右下角 → 下边 → 左下角 → 左边 → 左上角
-    let mut x = l + rad;
-    while x < rr - rad {
-        path.push(Pos2::new(x, t));
-        x += STEP;
-    }
-    push_arc(&mut path, Pos2::new(rr - rad, t + rad), rad, -90.0, 0.0);
-    let mut y = t + rad;
-    while y < b - rad {
-        path.push(Pos2::new(rr, y));
-        y += STEP;
-    }
-    push_arc(&mut path, Pos2::new(rr - rad, b - rad), rad, 0.0, 90.0);
-    let mut x = rr - rad;
-    while x > l + rad {
-        path.push(Pos2::new(x, b));
-        x -= STEP;
-    }
-    push_arc(&mut path, Pos2::new(l + rad, b - rad), rad, 90.0, 180.0);
-    let mut y = b - rad;
-    while y > t + rad {
-        path.push(Pos2::new(l, y));
-        y -= STEP;
-    }
-    push_arc(&mut path, Pos2::new(l + rad, t + rad), rad, 180.0, 270.0);
-    path.push(Pos2::new(l + rad, t));
-
-    let mut acc = 0.0f32;
-    let mut on = true;
-    let mut seg: Vec<Pos2> = vec![path[0]];
-    for w in path.windows(2) {
-        acc += w[0].distance(w[1]);
-        if on {
-            seg.push(w[1]);
-        }
-        let limit = if on { DASH } else { GAP };
-        if acc >= limit {
-            if on && seg.len() >= 2 {
-                p.add(egui::Shape::line(std::mem::take(&mut seg), stroke));
-            }
-            seg.clear();
-            seg.push(w[1]);
-            acc = 0.0;
-            on = !on;
-        }
-    }
-    if on && seg.len() >= 2 {
-        p.add(egui::Shape::line(seg, stroke));
-    }
-}
-
-pub(super) fn push_arc(path: &mut Vec<Pos2>, c: Pos2, rad: f32, from: f32, to: f32) {
-    let steps = ((to - from).abs() / 6.0).ceil().max(2.0) as usize;
-    for i in 0..=steps {
-        let a = (from + (to - from) * (i as f32 / steps as f32)).to_radians();
-        path.push(Pos2::new(c.x + rad * a.cos(), c.y + rad * a.sin()));
-    }
 }

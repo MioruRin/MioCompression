@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
-    for input in ["sfx/src", "sfx/Cargo.toml", "sfx/Cargo.lock"] {
+    for input in ["shared", "sfx/src", "sfx/Cargo.toml", "sfx/Cargo.lock"] {
         println!("cargo:rerun-if-changed={input}");
     }
     let status = Command::new(std::env::var_os("CARGO").unwrap())

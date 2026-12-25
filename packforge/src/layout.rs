@@ -49,26 +49,6 @@ pub struct Sk<'a, 'b> {
     pub clip: Rect,
 }
 
-/// 地址是否「看起来是绝对路径」：盘符（`D:\` / `D:/`）或 UNC（`\\server`）。
-/// 空串不算错——那是「还没填」，交给占位提示去说。
-fn addr_is_abs(s: &str) -> bool {
-    let s = s.trim();
-    if s.is_empty() {
-        return true;
-    }
-    let b = s.as_bytes();
-    (b.len() >= 3 && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')) || s.starts_with("\\\\")
-}
-
-/// 去尾部多余的分隔符，但保留 `D:\` 这种盘根（右键粘贴常带一个尾巴）。
-fn addr_trim_sep(s: &str) -> String {
-    let mut out = s.to_string();
-    while out.len() > 3 && (out.ends_with('\\') || out.ends_with('/')) {
-        out.pop();
-    }
-    out
-}
-
 // ---- 滚动 ----------------------------------------------------------------
 //
 // 主界面页面、任务窗口的两页、卡内清单共用同一套：滚轮只吃「指针在自己视口内、
@@ -345,18 +325,6 @@ impl<'a, 'b> Sk<'a, 'b> {
         );
     }
 
-    /// 卡片：填充 + 1px 描边
-    pub fn card(&self, x: f32, y: f32, w: f32, h: f32) {
-        let r = self.rect(x, y, w, h);
-        self.fill(r, theme::RADIUS as f32, self.pal.section());
-    }
-
-    /// 卡高由末行中心算出来：末行 + `TAIL_DY` 就是卡底。
-    /// 这样上下留白永远相等，不会再出现「卡是空的，文字挤在顶上」。
-    pub fn card_auto(&self, x: f32, top: f32, w: f32, last_cy: f32) {
-        self.card(x, top, w, (last_cy + TAIL_DY - top).max(48.0));
-    }
-
     pub fn hair(&self, x: f32, y: f32, w: f32) {
         let r = Rect::from_min_size(Pos2::new(self.x(x), self.y(y)), Vec2::new(self.w(w), 1.0));
         self.painter()
@@ -495,21 +463,6 @@ impl<'a, 'b> Sk<'a, 'b> {
         );
     }
 
-    /// 段标题：左侧小字 + 细线 + 右侧说明。`y` 是这一行的中心线。
-    pub fn sec(&self, y: f32, title: &str, tail: Option<(&str, Color32)>) {
-        self.text(
-            0.,
-            y,
-            Align2::LEFT_CENTER,
-            title,
-            theme::semibold(16.),
-            self.pal.text,
-        );
-        if let Some((label, color)) = tail {
-            self.text(DW, y, Align2::RIGHT_CENTER, label, theme::ui(11.5), color);
-        }
-    }
-
     // ---- 控件 ------------------------------------------------------------
     /// 按钮。宽度由 `btn_w` 算，调用方给矩形；外观统一走 `widgets::paint_button`。
     pub fn button(&self, r: Rect, label: &str, icon: Option<Ic>, kind: Btn) -> Response {
@@ -623,92 +576,7 @@ impl<'a, 'b> Sk<'a, 'b> {
         (tr, hit)
     }
 
-    /// 地址框：可直接输入 / 粘贴的路径，外观与 `edit_field` 同一套。
-    ///
-    /// 底和边框自己画（同密码框），文字交给 `egui::TextEdit`，所以光标、选区、
-    /// Ctrl+A/C/V、输入法全都跟密码框一样。差的是三条地址卫生规则：
-    ///
-    /// - 粘贴带引号的（资源管理器「复制为路径」给的是 `"D:\a\b"`）当场去引号；
-    /// - 首尾空白在失焦时去掉；尾部多余的 `\` 也只在失焦时去（`D:\` 这种盘根保留，
-    ///   正在敲 `D:\` 时不会被抢走）；
-    /// - 不是绝对路径时描边转 warn 色——只提示，不拦输入、不自动补盘符。
-    ///
-    /// Esc 还原进编辑前的值：路径比密码长，误按一次毁掉整条太疼。
-    /// 返回被点的动作按钮下标。
-    pub fn addr_field(
-        &mut self,
-        bounds: Rect,
-        text: &mut String,
-        placeholder: &str,
-        dim: bool,
-        acts: &[&str],
-    ) -> Option<usize> {
-        let (x, y) = (bounds.left(), bounds.top());
-        let r = self.rect(x, y, bounds.width(), bounds.height());
-        // id 跨帧稳定：跟着设计坐标走，不跟绘制顺序
-        let fid = self.ui.id().with(("adr", x.to_bits(), y.to_bits()));
-        let focused = self.ui.memory(|m| m.has_focus(fid));
-        // 进编辑那一刻记下原文，Esc 用它还原
-        let was = self
-            .ui
-            .data(|d| d.get_temp::<bool>(fid.with("was")).unwrap_or(false));
-        if focused && !was {
-            self.ui
-                .data_mut(|d| d.insert_temp(fid.with("orig"), text.clone()));
-        }
-        self.ui
-            .data_mut(|d| d.insert_temp(fid.with("was"), focused));
-        // 框内文字区以外的地方点了也要进编辑：TextEdit 只占文字区
-        if self
-            .ui
-            .interact(r, fid.with("hit"), Sense::click())
-            .clicked()
-        {
-            self.ui.memory_mut(|m| m.request_focus(fid));
-        }
-
-        let idle = if addr_is_abs(text) {
-            self.pal.field
-        } else {
-            self.pal.warn
-        };
-        let (tr, hit) = self.field_frame(r, fid, idle, acts, "addr-act");
-
-        let te = egui::TextEdit::singleline(text)
-            .id(fid)
-            .frame(false)
-            .font(theme::ui(13.0))
-            .text_color(if dim { self.pal.text3 } else { self.pal.text })
-            .desired_width(f32::INFINITY)
-            .vertical_align(egui::Align::Center)
-            .margin(egui::Margin::same(0))
-            .hint_text(
-                egui::RichText::new(placeholder)
-                    .color(self.pal.text3)
-                    .font(theme::ui(11.5)),
-            );
-        let resp = self.ui.put(tr, te);
-
-        // 粘贴进来的引号当场清掉：`"D:\a"` 直接变成 `D:\a`
-        if resp.changed() && text.contains('"') {
-            text.retain(|c| c != '"');
-        }
-        // 收尾只在离开编辑时做：编辑中剪空白会跟正在敲的空格打架
-        if resp.lost_focus() {
-            let t = text.trim().to_string();
-            *text = addr_trim_sep(&t);
-        }
-        // Esc：退回进编辑前的原文
-        if focused && self.ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            *text = self
-                .ui
-                .data(|d| d.get_temp::<String>(fid.with("orig")).unwrap_or_default());
-            self.ui.memory_mut(|m| m.surrender_focus(fid));
-        }
-        hit
-    }
-
-    /// 可编辑字段：单行输入 + 右侧动作按钮，外观跟 `addr_field` 同一套壳。
+    /// 可编辑字段：单行输入 + 右侧动作按钮。
     ///
     /// 底和边框由 `field_frame` 画，文字交给 `egui::TextEdit` 且去掉它自己的
     /// 框——混合绘制里这是唯一能同时拿到「光标/选区/输入法/粘贴」的办法。
@@ -767,10 +635,16 @@ impl<'a, 'b> Sk<'a, 'b> {
         n: usize,
         row_h: f32,
         id: &str,
+        reveal: Option<usize>,
     ) -> Vec<(usize, Rect)> {
         let content = n as f32 * row_h;
         let bar_x = scroll_bar_x(rect);
-        let sp = scroll_begin(self.ui, rect, content, id, bar_x);
+        let mut sp = scroll_begin(self.ui, rect, content, id, bar_x);
+        if let Some(index) = reveal {
+            let top = row_h * index as f32;
+            let offset = sp.off.min(top).max(top + row_h - rect.height());
+            sp = sp.at(offset);
+        }
         let rect = sp.content_rect();
         let off = sp.off;
 

@@ -92,6 +92,8 @@ pub(super) fn create(
 }
 
 #[cfg(test)]
+// 引擎回环测试只使用独立解压核心，不接收窗口的状态消息。
+#[allow(dead_code)]
 #[path = "../../sfx/src/unpack.rs"]
 mod unpack;
 #[test]

@@ -188,15 +188,14 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
     ) {
         app.pv.grid = true;
     }
-    breadcrumb(
-        app,
-        sk,
-        p,
-        Rect::from_min_max(
-            crumb.min + Vec2::new(30., 0.),
-            crumb.max - Vec2::new(84., 0.),
-        ),
+    let path_area = Rect::from_min_max(
+        crumb.min + Vec2::new(40., 0.),
+        crumb.max - Vec2::new(84., 0.),
     );
+    if let Some(dir) = widgets::breadcrumbs(sk.ui, p, path_area, &app.pv.name, &app.pv.dir) {
+        enter_dir(app, dir);
+        return;
+    }
     sk.fill(
         Rect::from_min_size(
             crumb.left_bottom() - Vec2::new(0., 1.),
@@ -389,166 +388,7 @@ fn search_results(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         let resp =
             s.ui.interact(row, egui::Id::new(("pv-hit", i)), Sense::click_and_drag());
         table::paint_entry(app, &s, p, row, &name, Some((file.size, file.mtime)), &resp);
-        resp.clone().on_hover_text(format!(
-            "{name}\n{}   {}",
-            widgets::human_bytes(file.size),
-            preview::fmt_time(file.mtime)
-        ));
-        if resp.clicked() {
-            app.pv.sel = vec![name.clone()];
-            app.pv.menu = None;
-        }
-        if resp.secondary_clicked() {
-            if !app.pv.sel.iter().any(|n| n == &name) {
-                app.pv.sel = vec![name.clone()];
-            }
-            app.pv.menu = resp.ctx.pointer_latest_pos();
-        }
-        if resp.double_clicked() {
-            app.pv_open_item(name, &resp.ctx);
-        }
+        handle_row(app, &name, false, &resp, i, &[]);
     }
     crate::layout::scroll_end(s.ui, sp, p);
-}
-
-fn breadcrumb(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
-    let cy = r.center().y;
-    let f = theme::semibold(13.);
-    let left = r.left() + 16.0;
-    let right = r.right() - 16.0;
-    let avail = (right - left).max(60.0);
-    let segs: Vec<String> = if app.pv.dir.is_empty() {
-        Vec::new()
-    } else {
-        app.pv.dir.split('/').map(str::to_string).collect()
-    };
-
-    // 根名最多占 38%：归档名往往很长，先截断再谈路径，
-    // 不截的话整条面包屑会直接画进右侧详情栏（这就是之前“地址栏重叠”的原因）
-    let root = app.pv.name.clone();
-    let cap = (avail * 0.38).clamp(70.0, 220.0);
-    let root_label = widgets::ellipsize(sk.ui, &root, &f, cap);
-    let root_w = sk.measure(&root_label, &f);
-    let mut x = left;
-    let root_r = Rect::from_min_size(Pos2::new(x, cy - 12.), Vec2::new(root_w + 2.0, 24.));
-    let resp = sk
-        .ui
-        .interact(root_r, egui::Id::new("pv-crumb-root"), Sense::click());
-    sk.text(
-        x,
-        cy,
-        Align2::LEFT_CENTER,
-        &root_label,
-        f.clone(),
-        if segs.is_empty() { p.text } else { p.text2 },
-    );
-    if resp.hovered() && !segs.is_empty() {
-        sk.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    if resp.clicked() && !segs.is_empty() {
-        enter_dir(app, String::new());
-        return;
-    }
-    x += root_w;
-    if segs.is_empty() {
-        return;
-    }
-
-    // 分隔符：所有绘制都按 right 收口，放不下的段落直接不画，
-    // 宁可少一段也不能越界压到别的面板上
-    let sep = |sk: &mut Sk, x: &mut f32| -> bool {
-        if *x + 12.0 > right {
-            return false;
-        }
-        sk.ui.painter().text(
-            Pos2::new(*x + 4.0, cy),
-            Align2::LEFT_CENTER,
-            "›",
-            f.clone(),
-            p.text3,
-        );
-        *x += 12.0;
-        true
-    };
-    if !sep(sk, &mut x) {
-        return;
-    }
-
-    // 层级太深：先试全部放下；放不下再折成「…」，并从末尾尽可能多保留几段
-    let widths: Vec<f32> = segs.iter().map(|s| sk.measure(s, &f)).collect();
-    let total: f32 = widths.iter().map(|w| w + 12.0).sum::<f32>();
-    let mut tail_start = 0usize;
-    let mut ellipsis = false;
-    if root_w + 12.0 + total > avail {
-        ellipsis = true;
-        let mut budget = right - x - 13.0 - 12.0;
-        let mut start = segs.len();
-        for i in (0..segs.len()).rev() {
-            let need = widths[i] + 12.0;
-            if need > budget {
-                break;
-            }
-            budget -= need;
-            start = i;
-        }
-        // 最后一段无论如何都留一个位置（下面会按剩余宽度再截断）
-        if start == segs.len() {
-            start = segs.len() - 1;
-        }
-        tail_start = start;
-    }
-    if ellipsis {
-        if x + 25.0 > right {
-            return;
-        }
-        sk.ui.painter().text(
-            Pos2::new(x, cy),
-            Align2::LEFT_CENTER,
-            "…",
-            f.clone(),
-            p.text3,
-        );
-        x += 13.0;
-        if !sep(sk, &mut x) {
-            return;
-        }
-    }
-
-    for i in tail_start..segs.len() {
-        let last = i + 1 == segs.len();
-        let mut label = segs[i].clone();
-        let mut w = sk.measure(&label, &f);
-        let room = right - x - if last { 0.0 } else { 12.0 };
-        if w > room.max(0.0) {
-            if room < 12.0 {
-                return;
-            }
-            label = widgets::ellipsize(sk.ui, &segs[i], &f, room);
-            w = sk.measure(&label, &f);
-        }
-        let acc = segs[..=i].join("/");
-        let seg_r = Rect::from_min_size(Pos2::new(x, cy - 12.), Vec2::new(w + 2.0, 24.));
-        let resp = sk
-            .ui
-            .interact(seg_r, egui::Id::new(("pv-crumb", i)), Sense::click());
-        sk.text(
-            x,
-            cy,
-            Align2::LEFT_CENTER,
-            &label,
-            f.clone(),
-            if last { p.text } else { p.text2 },
-        );
-        if resp.hovered() && !last {
-            sk.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if resp.clicked() && !last {
-            enter_dir(app, acc);
-            return;
-        }
-        x += w;
-        if !last && !sep(sk, &mut x) {
-            return;
-        }
-    }
 }
