@@ -173,7 +173,18 @@ impl Widget for TextEdit<'_> {
         let pass = ui.ctx().cumulative_pass_nr();
         let pending = ui.data_mut(|d| d.remove_temp::<Composition>(id));
         let mut composing = String::new();
+        let cut_id = id.with("cut");
+        let pending_cut = ui.data_mut(|d| d.remove_temp::<Id>(cut_id));
         if resp.has_focus() && resp.enabled() {
+            if let Some(fingerprint) = pending_cut {
+                if !self.password
+                    && ui.ctx().take_copy_result(cut_id) == Some(extensions::CopyResult::Written)
+                    && fingerprint == id.with((s.as_str(), cursor.at, cursor.anchor))
+                    && cursor.replace(s, "", self.limit)
+                {
+                    resp.mark_changed();
+                }
+            }
             if let Some(preedit) =
                 pending.filter(|p| p.pass + 1 == pass && p.masked == self.password)
             {
@@ -212,9 +223,28 @@ impl Widget for TextEdit<'_> {
                     Event::Preedit(t) => composing = mask(&t),
                     Event::Cut | Event::Copy if !self.password => {
                         if !cursor.range().is_empty() {
-                            ui.ctx().copy_text(s[cursor.range()].to_owned());
-                            if matches!(event, Event::Cut) {
-                                changed = cursor.replace(s, "", self.limit)
+                            let cut = matches!(event, Event::Cut);
+                            let text = s[cursor.range()].to_owned();
+                            if cut
+                                && ui
+                                    .ctx()
+                                    .0
+                                    .copy_feedback
+                                    .load(std::sync::atomic::Ordering::Relaxed)
+                            {
+                                // A denied write must not delete the selection. Store only a fingerprint.
+                                ui.ctx().request_copy(cut_id, text);
+                                ui.data_mut(|d| {
+                                    d.insert_temp(
+                                        cut_id,
+                                        id.with((s.as_str(), cursor.at, cursor.anchor)),
+                                    )
+                                });
+                            } else {
+                                ui.ctx().copy_text(text);
+                                if cut {
+                                    changed = cursor.replace(s, "", self.limit)
+                                }
                             }
                         }
                     }

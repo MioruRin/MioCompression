@@ -4,7 +4,7 @@ use super::*;
 // 窗口骨架
 // ---------------------------------------------------------------------------
 
-pub(super) fn titlebar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
+pub(super) fn titlebar(app: &mut ArchiveScreen, ctx: &mioui::Context, p: &Pal) {
     mioui::TopBottomPanel::top("pv-title")
         .show_separator_line(false)
         .exact_height(TITLE_H)
@@ -14,7 +14,7 @@ pub(super) fn titlebar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
                 Rect::from_min_size(ui.min_rect().min, Vec2::new(ui.available_width(), TITLE_H));
             let painter = ui.painter().clone();
 
-            let read_only = !app.pv.editable && !app.pv.failed();
+            let read_only = !app.editable() && !app.failed();
             let area = Rect::from_min_max(
                 bar.min + Vec2::new(168., 7.),
                 bar.max - Vec2::new(if read_only { 206. } else { 158. }, 6.),
@@ -23,7 +23,7 @@ pub(super) fn titlebar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
                 Pos2::new(bar.left() + 24.0, bar.center().y),
                 Vec2::splat(22.0),
             );
-            super::super::paint_logo(&painter, &app.sys.logo, logo);
+            super::super::paint_logo(&painter, app.logo(), logo);
 
             painter.text(
                 Pos2::new(bar.left() + 43., bar.center().y),
@@ -44,18 +44,18 @@ pub(super) fn titlebar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
             }
             let mut tabs_ui = ui.new_child(mioui::UiBuilder::new().max_rect(area));
             tabs_ui.set_clip_rect(area);
-            let used = tabs::bar(app, &mut tabs_ui);
+            let used = tab_view::bar(app, &mut tabs_ui);
             let occupied = area.with_max_x(area.right().min(area.left() + used + 4.));
             if super::super::window_controls(ui, p, bar, &[occupied]) {
-                close(app);
-                if !app.pv.open {
+                app.close();
+                if !app.open() {
                     ui.ctx().send_viewport_cmd(mioui::ViewportCommand::Close);
                 }
             }
         });
 }
 
-pub(super) fn toolbar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
+pub(super) fn toolbar(app: &mut ArchiveScreen, ctx: &mioui::Context, p: &Pal) {
     mioui::TopBottomPanel::top("pv-tool")
         .show_separator_line(false)
         .exact_height(TOOL_H)
@@ -65,8 +65,8 @@ pub(super) fn toolbar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
                 Rect::from_min_size(ui.min_rect().min, Vec2::new(ui.available_width(), TOOL_H));
             let mut sk = Sk::new(ui, p, Pos2::ZERO, 1.0);
 
-            if !matches!(app.pv.data, preview::Preview::List { .. }) {
-                let title = match app.pv.data {
+            if !matches!(app.data(), preview::Preview::List { .. }) {
+                let title = match app.data() {
                     preview::Preview::Locked { .. } => "解锁归档",
                     _ => "归档信息",
                 };
@@ -88,10 +88,10 @@ pub(super) fn toolbar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
                 &mut sk,
                 at(theme::PAGE_INSET, 32.),
                 Ic::PanelLeft,
-                app.pv.side,
+                app.side(),
                 "目录栏",
             ) {
-                app.pv.side = !app.pv.side;
+                *app.side_mut() = !app.side();
                 ctx.request_repaint();
             }
             let right = bar.right() - theme::PAGE_INSET;
@@ -99,10 +99,10 @@ pub(super) fn toolbar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
                 &mut sk,
                 at(right - 32., 32.),
                 Ic::PanelRight,
-                app.pv.panel,
+                app.panel(),
                 "文件预览栏",
             ) {
-                app.pv.panel = !app.pv.panel;
+                *app.panel_mut() = !app.panel();
                 ctx.request_repaint();
             }
             let mut edge = right - 52.;
@@ -118,8 +118,8 @@ pub(super) fn toolbar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
                 );
             };
             divide(right - 42.);
-            let files_only = !app.pv.sel.is_empty() && !app.pv.has_selected_dir();
-            let one_folder = app.pv.sel.len() == 1 && !files_only;
+            let files_only = !app.sel().is_empty() && !app.has_selected_dir();
+            let one_folder = app.sel().len() == 1 && !files_only;
             let mut hit = None;
             for (id, label, icon, width) in [
                 (Action::Verify, "校验", Ic::Check, 74.),
@@ -140,7 +140,7 @@ pub(super) fn toolbar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
                     106.,
                 ),
             ] {
-                if (id == Action::Add || id == Action::Delete) && !app.pv.editable
+                if (id == Action::Add || id == Action::Delete) && !app.editable()
                     || id == Action::Delete && !files_only
                     || matches!(id, Action::Open | Action::Extract) && !one_folder && !files_only
                 {
@@ -169,14 +169,14 @@ pub(super) fn toolbar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
                 edge -= 4.;
             }
             if let Some(action) = hit {
-                action.run(app, ctx);
+                app.run(action, ctx);
             }
-            let before = app.pv.query.clone();
+            let before = app.query().clone();
             // Reserve room for the largest selection toolbar. Selecting a row
             // should never move the search box or filter under the pointer.
             let start = theme::PAGE_INSET + 44.;
             let reserved = if compact { 76. } else { 156. }
-                + if !app.pv.editable {
+                + if !app.editable() {
                     0.
                 } else if compact {
                     38.
@@ -189,7 +189,7 @@ pub(super) fn toolbar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
                 (right - 52. - reserved - start - 112.)
                     .clamp(112., (bar.width() * 0.34).clamp(314., 488.)),
             );
-            let f = &mut app.pv.filters;
+            let f = app.filters_mut();
             let label = if f.expanded {
                 "收起筛选"
             } else if f.active() {
@@ -225,7 +225,7 @@ pub(super) fn toolbar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
             widgets::search_field(
                 &mut search,
                 p,
-                &mut app.pv.query,
+                app.query_mut(),
                 if sr.width() > 196. {
                     "搜索整个归档   Ctrl + F"
                 } else {
@@ -233,13 +233,13 @@ pub(super) fn toolbar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
                 },
                 sr.width(),
             );
-            if app.pv.query != before {
-                start_search(app, ctx);
+            if app.query() != &before {
+                app.search(ctx);
             }
         });
 }
 
-pub(super) fn footer(app: &mut App, ctx: &mioui::Context, p: &Pal) {
+pub(super) fn footer(app: &mut ArchiveScreen, ctx: &mioui::Context, p: &Pal) {
     mioui::TopBottomPanel::bottom("pv-foot")
         .separator_color(theme::mix(p.sidebar, p.divider, 0.65))
         .exact_height(FOOT_H)
@@ -249,45 +249,44 @@ pub(super) fn footer(app: &mut App, ctx: &mioui::Context, p: &Pal) {
                 Rect::from_min_size(ui.min_rect().min, Vec2::new(ui.available_width(), FOOT_H));
             let painter = ui.painter().clone();
 
-            let chosen: HashSet<_> = app.pv.sel.iter().map(String::as_str).collect();
+            let chosen: HashSet<_> = app.sel().iter().map(String::as_str).collect();
             let sel: u64 = if chosen.is_empty() {
                 0
             } else {
-                app.pv
-                    .visible_items()
+                app.visible_items()
                     .iter()
                     .filter(|item| chosen.contains(item.name.as_str()))
                     .fold(0u64, |total, v| total.saturating_add(v.size))
             };
-            let left = if app.pv.sel.is_empty() {
-                match &app.pv.data {
+            let left = if app.sel().is_empty() {
+                match app.data() {
                     preview::Preview::Locked { .. } => "等待密码",
-                    _ if app.pv.dir_rx.is_some() => "读取中…",
-                    _ if app.pv.editable => "可编辑",
+                    _ if app.directory_loading() => "读取中…",
+                    _ if app.editable() => "可编辑",
                     _ => "只读",
                 }
                 .to_string()
             } else {
                 format!(
                     "已选 {} 项 · {}",
-                    app.pv.sel.len(),
+                    app.sel().len(),
                     widgets::human_bytes(sel)
                 )
             };
-            let left = if app.pv.sel.is_empty()
-                && app.pv.dir_rx.is_none()
-                && matches!(app.pv.data, preview::Preview::List { .. })
+            let left = if app.sel().is_empty()
+                && !app.directory_loading()
+                && matches!(app.data(), preview::Preview::List { .. })
             {
-                if let Some(hits) = &app.pv.hits {
+                if let Some(hits) = app.hits() {
                     format!("找到 {} 项", hits.len())
-                } else if app.pv.dir_files == 0 {
-                    format!("{} 个文件夹", app.pv.subdirs.len())
+                } else if app.dir_files() == 0 {
+                    format!("{} 个文件夹", app.subdirs().len())
                 } else {
                     format!(
                         "{} 个文件夹   /   {} 个文件   ·   {}",
-                        app.pv.subdirs.len(),
-                        app.pv.dir_files,
-                        widgets::human_bytes(app.pv.dir_bytes)
+                        app.subdirs().len(),
+                        app.dir_files(),
+                        widgets::human_bytes(app.dir_bytes())
                     )
                 }
             } else {
@@ -302,8 +301,8 @@ pub(super) fn footer(app: &mut App, ctx: &mioui::Context, p: &Pal) {
             );
 
             // 状态栏只读：改动数和按钮在它上面的独立操作条里，不再挤进 30 px
-            let right = match &app.pv.data {
-                preview::Preview::List { .. } => if app.pv.panel {
+            let right = match app.data() {
+                preview::Preview::List { .. } => if app.panel() {
                     "单击预览 · 双击打开"
                 } else {
                     "双击打开 · 右键更多操作"
@@ -325,9 +324,9 @@ pub(super) fn footer(app: &mut App, ctx: &mioui::Context, p: &Pal) {
 
 /// 暂存操作条：列表底部独立一条，只在有改动 / 正在写入时出现。
 /// 高度、按钮字号与主界面按钮规范一致（30 高、8 间距、圆角 9）。
-pub(super) fn actions(app: &mut App, ctx: &mioui::Context, p: &Pal) {
-    let n = app.pv.staged().len();
-    if n == 0 && app.pv.applying.is_none() {
+pub(super) fn actions(app: &mut ArchiveScreen, ctx: &mioui::Context, p: &Pal) {
+    let n = app.staged().len();
+    if n == 0 && app.applying().is_none() {
         return;
     }
     mioui::TopBottomPanel::bottom("pv-actions")
@@ -342,7 +341,7 @@ pub(super) fn actions(app: &mut App, ctx: &mioui::Context, p: &Pal) {
             let mut del = 0;
             let mut ren = 0;
             let mut add = 0;
-            for c in app.pv.staged() {
+            for c in app.staged() {
                 match c {
                     Change::Delete(_) => del += 1,
                     Change::Rename { .. } => ren += 1,
@@ -363,7 +362,7 @@ pub(super) fn actions(app: &mut App, ctx: &mioui::Context, p: &Pal) {
 
             let bh = 30.0;
             let sk = Sk::new(ui, p, Pos2::ZERO, 1.0);
-            if let Some(msg) = app.pv.applying.clone() {
+            if let Some(msg) = app.applying().clone() {
                 painter.text(
                     Pos2::new(bar.right() - theme::PAGE_INSET, bar.center().y),
                     Align2::RIGHT_CENTER,
@@ -385,10 +384,10 @@ pub(super) fn actions(app: &mut App, ctx: &mioui::Context, p: &Pal) {
                 Vec2::new(60.0, bh),
             );
             if sk.button(apply_r, "应用改动", None, Btn::Primary).clicked() {
-                apply_changes(app, ctx);
+                app.run(Action::Apply, ctx);
             }
             if sk.button(drop_r, "放弃", None, Btn::Ghost).clicked() {
-                app.pv.unstage_all();
+                app.run(Action::Discard, ctx);
             }
         });
 }

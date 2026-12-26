@@ -4,7 +4,6 @@
 
 use std::ffi::c_void;
 
-use crate::material::WindowMaterial;
 use raw_window_handle::RawWindowHandle;
 
 type Hwnd = isize;
@@ -142,49 +141,7 @@ unsafe extern "system" fn nc_proc(
 #[link(name = "kernel32")]
 extern "system" {
     fn GlobalMemoryStatusEx(buffer: *mut MemStatusEx) -> i32;
-    fn GetOEMCP() -> u32;
     fn GetCurrentProcessId() -> u32;
-    fn MultiByteToWideChar(
-        code_page: u32,
-        flags: u32,
-        src: *const u8,
-        src_len: i32,
-        dst: *mut u16,
-        dst_len: i32,
-    ) -> i32;
-}
-
-/// 字节流按系统 OEM 代码页解成文本。PowerShell 的输出不是 UTF-8（报错信息是 GBK），
-/// 按 UTF-8 解不开时走这里。
-pub fn decode_oem(bytes: &[u8]) -> Option<String> {
-    // SAFETY: 纯计算，指针与长度都来自同一个切片
-    unsafe {
-        let cp = GetOEMCP();
-        let n = MultiByteToWideChar(
-            cp,
-            0,
-            bytes.as_ptr(),
-            bytes.len() as i32,
-            std::ptr::null_mut(),
-            0,
-        );
-        if n <= 0 {
-            return None;
-        }
-        let mut buf = vec![0u16; n as usize];
-        if MultiByteToWideChar(
-            cp,
-            0,
-            bytes.as_ptr(),
-            bytes.len() as i32,
-            buf.as_mut_ptr(),
-            n,
-        ) != n
-        {
-            return None;
-        }
-        String::from_utf16(&buf).ok()
-    }
 }
 
 /// 从 raw-window-handle 取 HWND。调用方拿到的是 `WindowHandle<'_>`，这里只处理裸句柄，
@@ -194,13 +151,6 @@ pub fn hwnd_from_raw(handle: RawWindowHandle) -> Option<Hwnd> {
         RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
         _ => None,
     }
-}
-
-/// Windows 11 22621 起的公开接口。四个边距均为 -1 时，DWM 可在整个客户区的
-/// 透明像素下合成材质。任一步失败都撤销扩展，调用方继续画完整实色背景。
-pub fn set_backdrop(hwnd: Hwnd, material: WindowMaterial) -> bool {
-    // The window is owned by this thread and is rebound when recreated.
-    unsafe { mioui::windows::set_backdrop(hwnd, material) }
 }
 
 /// 初始化自绘窗口。只有首次绑定时才重算边框，切换主题只更新 DWM 颜色。

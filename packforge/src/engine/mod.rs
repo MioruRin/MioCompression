@@ -25,8 +25,9 @@ pub mod rar;
 pub mod rewrite;
 pub mod selftest;
 pub mod sevenz;
-pub(crate) mod space;
+pub mod space;
 pub mod sys;
+pub mod transfer;
 pub mod verify;
 pub mod zipwrite;
 
@@ -36,6 +37,6 @@ pub use error::Fail;
 pub use job::{start, start_with, Event, Format, Job, JobOptions, Mode, Outcome, Summary};
 pub use progress::{Progress, Row, RowState};
 
-mod sfx;
+pub mod sfx;
 
-pub(crate) mod sfx_icon;
+pub mod sfx_icon;

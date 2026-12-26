@@ -3,8 +3,8 @@
   <h1>MioCompression</h1>
   <p>Windows 压缩工具，支持批量解压、归档预览和任务排队。</p>
   <p>
-    <a href="https://github.com/MioruRin/MioCompression/releases/download/v1.0.0/MioCompression-Setup.exe"><b>下载安装版</b></a>　·
-    <a href="https://github.com/MioruRin/MioCompression/releases/tag/v1.0.0">v1.0.0 更新日志</a>
+    <a href="https://github.com/MioruRin/MioCompression/releases/download/v1.0.1/MioCompression-Setup.exe"><b>下载安装版</b></a>　·
+    <a href="https://github.com/MioruRin/MioCompression/releases/tag/v1.0.1">v1.0.1 更新日志</a>
   </p>
 </div>
 
@@ -23,7 +23,7 @@
 
 运行 `MioCompression-Setup.exe`，默认安装到当前用户的 `%LOCALAPPDATA%\Programs\MioCompression`。
 
-下载后可用 PowerShell 的 `Get-FileHash` 核对 [发行说明](https://github.com/MioruRin/MioCompression/releases/tag/v1.0.0)中的 SHA-256。
+下载后可用 PowerShell 的 `Get-FileHash` 核对 [发行说明](https://github.com/MioruRin/MioCompression/releases/tag/v1.0.1)中的 SHA-256。
 
 ## 压缩
 

@@ -1,9 +1,6 @@
 //! Shared by both executables. Only this layer owns visual clocks.
 use crate::{Context, Id};
-use std::{
-    sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy)]
 pub enum Motion {
@@ -45,41 +42,11 @@ impl Motion {
     }
 }
 
-static REDUCED: AtomicBool = AtomicBool::new(false);
-
-#[cfg(windows)]
-fn system_allows_animation() -> bool {
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn SystemParametersInfoW(action: u32, param: u32, value: *mut i32, flags: u32) -> i32;
-    }
-    let mut allowed = 1;
-    // SPI_GETCLIENTAREAANIMATION writes one BOOL. No platform preferences are modified.
-    unsafe {
-        SystemParametersInfoW(0x1042, 0, &mut allowed, 0);
-    }
-    allowed != 0
-}
-#[cfg(not(windows))]
-fn system_allows_animation() -> bool {
-    true
-}
-
+thread_local! {static REDUCED: std::cell::Cell<bool> = const{std::cell::Cell::new(false)};}
+/// Configure using the host's resolved application and accessibility preferences.
 pub fn configure(ctx: &Context, enabled: bool) {
-    static PREF: std::sync::Mutex<Option<(Instant, bool)>> = std::sync::Mutex::new(None);
-    let changed = ctx.input(|i| i.viewport().system_changed);
-    let mut cache = PREF.lock().unwrap_or_else(|e| e.into_inner());
-    let allowed = match *cache {
-        Some((checked, v)) if !changed && checked.elapsed() < Duration::from_secs(1) => v,
-        _ => {
-            let v = system_allows_animation();
-            *cache = Some((Instant::now(), v));
-            v
-        }
-    };
-    drop(cache);
-    let reduced = !enabled || !allowed;
-    if REDUCED.swap(reduced, Ordering::Relaxed) != reduced {
+    let reduced = !enabled;
+    if REDUCED.replace(reduced) != reduced {
         ctx.clear_animations();
         ctx.request_repaint();
     }
@@ -121,9 +88,7 @@ impl Motion {
     }
 }
 pub fn noanim() -> bool {
-    static FORCED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    REDUCED.load(Ordering::Relaxed)
-        || *FORCED.get_or_init(|| std::env::var_os("MIO_NOANIM").is_some())
+    REDUCED.get()
 }
 pub fn smooth(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
@@ -260,6 +225,16 @@ pub fn arrival(ctx: &Context, key: Id, kind: Motion) -> f32 {
         ctx.request_repaint();
     }
     t
+}
+
+/// An acknowledged copy requires a successful host receipt, including on child viewports.
+pub fn copy_acknowledged(ui: &crate::Ui, key: Id) -> bool {
+    let result = ui.ctx().take_copy_result(key);
+    let written = result == Some(crate::extensions::CopyResult::Written);
+    if result.is_some() && !written {
+        ui.data_mut(|d| d.remove::<Instant>(key.with(("ack", ui.ctx().viewport_id()))));
+    }
+    acknowledged(ui, key, written)
 }
 
 /// Keep a contextual acknowledgement next to the command. No polling while idle.

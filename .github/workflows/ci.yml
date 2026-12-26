@@ -26,12 +26,36 @@ jobs:
 
       # 这里不能用 --offline：CI 上没有本机的 cargo 缓存，必须联网拉一次依赖
       - name: 格式检查
-        run: cargo fmt --all -- --check
+        shell: pwsh
+        run: |
+          cargo fmt -- --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # The selected snapshot omits disabled modules. Format each selected file once.
+          $inputs = Get-Content ../packaging/mioui-desktop.inputs | Where-Object { $_ -like '*.rs' } | ForEach-Object { "vendor/mioui/$_" }
+          rustfmt --config skip_children=true --edition 2021 --check @inputs
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 架构边界、受控快照与平台接入
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python ../packaging/check-boundaries.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ../packaging/test-services.ps1
+          & ../packaging/check-ui-package.ps1
+          cargo fmt --manifest-path platform/Cargo.toml -- --check
+          cargo fmt --manifest-path sfx/Cargo.toml -- --check
+          cargo test --manifest-path platform/Cargo.toml --locked --target-dir target
+          cargo clippy --manifest-path platform/Cargo.toml --locked --target-dir target --all-targets -- -D warnings
+          cargo clippy --manifest-path sfx/Cargo.toml --locked --all-features --all-targets -- -D warnings
 
       - name: 检查主程序与自解压的 UI 依赖
         shell: pwsh
         run: |
-          foreach ($path in 'Cargo.lock', 'sfx/Cargo.lock') {
+          foreach ($path in 'Cargo.lock', 'sfx/Cargo.lock', 'platform/Cargo.lock') {
             if (Select-String -Path $path -Pattern '^name = "(egui([_-].*)?|eframe|epaint([_-].*)?|emath|ecolor|eglow|tiny-skia(-path)?|skia-safe|skia-bindings)"$') {
               throw "Unexpected UI dependency in $path"
             }
@@ -46,8 +70,18 @@ jobs:
       - name: 编译检查
         run: cargo check --locked
 
+      - name: Check page capabilities with rustc
+        run: python ../packaging/test-ui-isolation.py
+
       - name: 单元测试
         run: cargo test --locked --bins
+
+      - name: Test worker IPC with disposable inputs
+        shell: pwsh
+        run: |
+          cargo build --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python ../packaging/test-windows-delivery.py --exe target/debug/MioCompression.exe
 
       - name: 截图构建单元测试
         run: cargo test --locked --bins --features shot
@@ -78,6 +112,17 @@ jobs:
 
       - name: Test COM lifetime
         run: cargo test --locked
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Test actual Explorer selections
+        shell: pwsh
+        run: |
+          cargo build --locked --release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python ../packaging/test-menu-dll.py
 
       - name: Check COM interfaces
         run: cargo clippy --locked --all-targets -- -D warnings

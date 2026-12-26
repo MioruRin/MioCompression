@@ -31,3 +31,48 @@ pub fn capture(ctx: &mioui::Context) -> bool {
     ctx.request_repaint();
     false
 }
+
+/// Physical input must not alter fixtures. The caller adds scripted input after this hook.
+pub fn isolate(input: &mut mioui::RawInput) {
+    if scripted() {
+        clear_external(input);
+    }
+}
+fn clear_external(input: &mut mioui::RawInput) {
+    input
+        .events
+        .retain(|e| matches!(e, mioui::Event::Screenshot { .. }));
+    input.modifiers = Default::default();
+    input.dropped_files.clear();
+    input.hovered_files.clear();
+}
+#[test]
+fn capture_keeps_host_image_and_drops_physical_hover() {
+    let mut input = mioui::RawInput::default();
+    input
+        .events
+        .push(mioui::Event::PointerMoved(mioui::pos2(40., 82.)));
+    input.events.push(mioui::Event::Screenshot {
+        image: std::sync::Arc::new(mioui::ColorImage::from_rgba_unmultiplied([1, 1], &[0; 4])),
+    });
+    input.modifiers = mioui::Modifiers::CTRL;
+    clear_external(&mut input);
+    assert!(matches!(
+        input.events.as_slice(),
+        [mioui::Event::Screenshot { .. }]
+    ));
+    assert!(!input.modifiers.ctrl);
+}
+
+pub struct Scripted;
+impl mioui::extensions::InputPolicy for Scripted {
+    fn accepts(&self, _: mioui::extensions::InputChannel) -> bool {
+        false
+    }
+}
+pub fn scripted() -> bool {
+    std::env::var_os("MIO_SCREENSHOT_TO").is_some()
+        || std::env::var_os("MIO_POPUP_SHOT").is_some()
+        || (std::env::var_os("MIO_RENDER_PROBE").is_some()
+            && std::env::var_os("MIO_LIVE_INPUT").is_none())
+}

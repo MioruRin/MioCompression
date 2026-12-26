@@ -1,11 +1,7 @@
 //! Write Windows icon resources to the unpacker before attaching archive data.
 use anyhow::{ensure, Context, Result};
 use image::{DynamicImage, ImageFormat};
-use std::{io::Cursor, os::windows::ffi::OsStrExt, path::Path};
-use windows_sys::Win32::System::LibraryLoader::{
-    BeginUpdateResourceW, EndUpdateResourceW, UpdateResourceW,
-};
-
+use std::{io::Cursor, path::Path};
 pub fn load(path: &str) -> Result<DynamicImage> {
     let data = if path.is_empty() {
         include_bytes!("../../res/logo256.png").to_vec()
@@ -87,54 +83,11 @@ pub fn embed(path: &Path, icon: &DynamicImage) -> Result<()> {
         resources.push((3usize, i + 1, data));
     }
     resources.push((14, 1, group));
-    let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
-    // The update handle owns only this job's temporary stub. Keep all buffers
-    // alive until the final commit and discard on the first failed resource.
-    unsafe {
-        let update = BeginUpdateResourceW(wide.as_ptr(), 0);
-        if update.is_null() {
-            return Err(std::io::Error::last_os_error().into());
-        }
-        for (kind, id, data) in &resources {
-            if UpdateResourceW(
-                update,
-                *kind as _,
-                *id as _,
-                0,
-                data.as_ptr().cast(),
-                data.len() as u32,
-            ) == 0
-            {
-                let err = std::io::Error::last_os_error();
-                EndUpdateResourceW(update, 1);
-                return Err(err.into());
-            }
-        }
-        if EndUpdateResourceW(update, 0) == 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
-    }
-    Ok(())
+    crate::platform::archive::system().resources(path, &resources)
 }
-
-/// Invalidate just the completed EXE, including when its name was reused.
 pub fn refresh(path: &Path) {
-    use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_UPDATEITEM, SHCNF_PATHW};
-    let Ok(path) = std::path::absolute(path) else {
-        return;
-    };
-    let name: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
-    // SAFETY: SHCNF_PATHW takes a nul-terminated absolute UTF-16 path.
-    unsafe {
-        SHChangeNotify(
-            SHCNE_UPDATEITEM as i32,
-            SHCNF_PATHW,
-            name.as_ptr().cast(),
-            std::ptr::null(),
-        );
-    }
+    crate::platform::archive::system().refresh(path)
 }
-
 #[test]
 fn loads_supported_icon_formats() -> Result<()> {
     let dir = tempfile::tempdir()?;

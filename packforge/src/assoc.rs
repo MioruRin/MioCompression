@@ -22,90 +22,7 @@ use anyhow::{Context, Result};
 use winreg::enums::*;
 use winreg::RegKey;
 
-/// 我们接管（或试图接管）的格式。顺序与图标清单保持一致。
-pub struct Kind {
-    pub ext: &'static str,
-    pub desc: &'static str,
-}
-
-pub const KINDS: &[Kind] = &[
-    Kind {
-        ext: "csa",
-        desc: "CSA 归档",
-    },
-    Kind {
-        ext: "zip",
-        desc: "ZIP 压缩文件",
-    },
-    Kind {
-        ext: "rar",
-        desc: "RAR 压缩文件",
-    },
-    Kind {
-        ext: "7z",
-        desc: "7z 压缩文件",
-    },
-    Kind {
-        ext: "tar",
-        desc: "TAR 归档",
-    },
-    Kind {
-        ext: "gz",
-        desc: "GZip 压缩文件",
-    },
-    Kind {
-        ext: "xz",
-        desc: "XZ 压缩文件",
-    },
-    Kind {
-        ext: "bz2",
-        desc: "BZip2 压缩文件",
-    },
-    Kind {
-        ext: "zst",
-        desc: "Zstandard 压缩文件",
-    },
-    Kind {
-        ext: "lz4",
-        desc: "LZ4 压缩文件",
-    },
-    Kind {
-        ext: "br",
-        desc: "Brotli 压缩文件",
-    },
-    Kind {
-        ext: "sz",
-        desc: "Snappy 压缩文件",
-    },
-    Kind {
-        ext: "iso",
-        desc: "光盘映像",
-    },
-    Kind {
-        ext: "cab",
-        desc: "CAB 压缩文件",
-    },
-    Kind {
-        ext: "lzh",
-        desc: "LZH 压缩文件",
-    },
-    Kind {
-        ext: "cpio",
-        desc: "CPIO 归档",
-    },
-    Kind {
-        ext: "deb",
-        desc: "Debian 安装包",
-    },
-    Kind {
-        ext: "rpm",
-        desc: "RPM 安装包",
-    },
-    Kind {
-        ext: "wim",
-        desc: "WIM 映像",
-    },
-];
+pub use crate::archive_types::KINDS;
 
 pub fn progid(ext: &str) -> String {
     format!("MioCompression.{ext}")
@@ -144,9 +61,6 @@ fn managed_icon(dir: &std::path::Path, ext: &str, old: &str) -> bool {
 // 仅替换已经指向本程序的图标。既不新建关联，也不重写启动命令或默认应用。
 fn change_icons(family: Family) -> Result<String> {
     let dir = icon_dir();
-    let current = crate::prefs::Prefs::load();
-    let mut next = current.clone();
-    next.file_icons = family;
     let ts = targets(&registered_exts());
     let mut pending = Vec::new();
     if !ts.is_empty() {
@@ -177,7 +91,7 @@ fn change_icons(family: Family) -> Result<String> {
             key.set_value("", new)?;
             written += 1;
         }
-        next.save_changes(&current)?;
+        crate::settings::save_icons(family)?;
         Ok(())
     };
     if let Err(error) = apply() {
@@ -439,6 +353,14 @@ fn purge_misnamed_volumes(classes: &RegKey, cu: &RegKey) {
 
 /// 撤销一个格式（连同它的分卷扩展名）。只擦自己写过的值。
 fn remove_targets(classes: &RegKey, cu: &RegKey, ts: &[Target]) -> Result<()> {
+    remove_associations(classes, cu, ts, clear_default)
+}
+fn remove_associations(
+    classes: &RegKey,
+    cu: &RegKey,
+    ts: &[Target],
+    mut on_default: impl FnMut(&str),
+) -> Result<()> {
     for t in ts {
         let pid = progid(&t.ext);
         let _ = classes.delete_subkey_all(&pid);
@@ -479,7 +401,7 @@ fn remove_targets(classes: &RegKey, cu: &RegKey, ts: &[Target]) -> Result<()> {
                 let _ = fa.delete_value(format!(".{}", t.ext));
             }
         }
-        clear_default(&t.ext);
+        on_default(&t.ext);
     }
     Ok(())
 }
@@ -525,7 +447,7 @@ pub fn register(paint_icons: bool) -> Result<usize> {
 pub fn register_sel(sel: &[bool], paint_icons: bool) -> Result<usize> {
     // 图标文件先落地：注册表写进去的路径不存在时，资源管理器会显示白纸，
     // 比没注册还难看。
-    let family = crate::prefs::Prefs::load().file_icons;
+    let family = crate::settings::file_icons();
     crate::icons::write_icons(&icon_dir(), family)?;
 
     let exe = exe_path();
@@ -581,18 +503,7 @@ pub fn register_sel(sel: &[bool], paint_icons: bool) -> Result<usize> {
     let (ra, _) = cu.create_subkey("Software\\RegisteredApplications")?;
     ra.set_value("MioCompression", &caps_path)?;
 
-    // 经典右键菜单的兜底项：真·Win11 菜单要装稀疏包（见 menu/ 目录），
-    // 万一包没装上，这两条仍然能在「显示更多选项」里用。
-    let (fc, _) = classes.create_subkey("*\\shell\\MioCompression")?;
-    fc.set_value("MUIVerb", &"用 MioCompression 压缩")?;
-    fc.set_value("Icon", &app_icon().display().to_string())?;
-    let (fcc, _) = fc.create_subkey("command")?;
-    fcc.set_value("", &format!("\"{exe_s}\" --compress \"%1\""))?;
-    let (dc, _) = classes.create_subkey("Directory\\shell\\MioCompression")?;
-    dc.set_value("MUIVerb", &"用 MioCompression 压缩")?;
-    dc.set_value("Icon", &app_icon().display().to_string())?;
-    let (dcc, _) = dc.create_subkey("command")?;
-    dcc.set_value("", &format!("\"{exe_s}\" --compress \"%1\""))?;
+    crate::menu::write_classic_verbs(&classes, &exe, &app_icon())?;
 
     notify_shell();
     Ok(sel.iter().filter(|&&b| b).count())
@@ -796,4 +707,68 @@ mod tests {
             .any(|t| t.ext == "002" && t.volume && t.icon == "7z"));
         assert!(ts.iter().all(|t| t.ext != "01"));
     }
+}
+
+/// Only a newly-created private subtree is touched. Never call the global
+/// registration, shell notification, default-app or package management paths.
+#[test]
+fn shell_registration_in_disposable_registry_root() -> Result<()> {
+    let cu = RegKey::predef(HKEY_CURRENT_USER);
+    let path = format!(
+        r"Software\MioCompressionRegression-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    );
+    let (root, created) = cu.create_subkey(&path)?;
+    assert_eq!(created, REG_CREATED_NEW_KEY);
+    struct Scratch<'a>(&'a RegKey, String);
+    impl Drop for Scratch<'_> {
+        fn drop(&mut self) {
+            let _ = self.0.delete_subkey_all(&self.1);
+        }
+    }
+    let guard = Scratch(&cu, path.clone());
+    let classes = root.create_subkey(r"Software\Classes")?.0;
+    let selected = targets(&vec![true; KINDS.len()]);
+    assert_eq!(selected.len(), KINDS.len() + 198);
+    let exe = r"C:\test folder\sample.exe";
+    let other = classes.create_subkey(r".zip\OpenWithProgids")?.0;
+    other.set_value("Foreign", &"unrelated")?;
+    for target in &selected {
+        let pid = progid(&target.ext);
+        assert!(crate::archive_types::is_archive_extension(&target.ext));
+        write_target(&classes, exe, target, false, Family::default())?;
+        let command = classes.open_subkey(format!(r"{pid}\shell\open\command"))?;
+        assert_eq!(
+            command.get_value::<String, _>("")?,
+            format!(r#""{exe}" --open "%1""#)
+        );
+        let candidates = classes.open_subkey(format!(r".{}\OpenWithProgids", target.ext))?;
+        assert!(candidates.get_raw_value(&pid).is_ok());
+    }
+    crate::menu::write_classic_verbs(&classes, exe.as_ref(), exe.as_ref())?;
+    for base in ["*", "Directory"] {
+        let key = classes.open_subkey(format!(r"{base}\shell\MioCompression\command"))?;
+        assert_eq!(
+            key.get_value::<String, _>("")?,
+            format!(r#""{exe}" --compress "%1""#)
+        );
+    }
+    let mut cleared = Vec::new();
+    remove_associations(&classes, &root, &selected, |s| cleared.push(s.to_owned()))?;
+    assert!(cleared.iter().eq(selected.iter().map(|t| &t.ext)));
+    for target in &selected {
+        let pid = progid(&target.ext);
+        assert!(classes.open_subkey(&pid).is_err());
+        if let Ok(candidates) = classes.open_subkey(format!(r".{}\OpenWithProgids", target.ext)) {
+            assert!(candidates.get_raw_value(&pid).is_err());
+        }
+    }
+    assert_eq!(other.get_value::<String, _>("Foreign")?, "unrelated");
+    drop((other, classes, root));
+    drop(guard);
+    assert!(cu.open_subkey(&path).is_err());
+    Ok(())
 }

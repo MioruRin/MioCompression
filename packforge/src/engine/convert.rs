@@ -24,11 +24,11 @@ fn conversion_spec(path: &Path, format: Format) -> (Algo, String) {
     (algo, name)
 }
 
-pub(crate) fn conversion_target(path: &Path, format: Format) -> PathBuf {
+pub fn conversion_target(path: &Path, format: Format) -> PathBuf {
     path.with_file_name(conversion_spec(path, format).1)
 }
 
-pub(crate) fn merge_target(path: &Path) -> Option<PathBuf> {
+pub fn merge_target(path: &Path) -> Option<PathBuf> {
     match volume_kind(path)? {
         VolumeKind::WinZip => Some(conversion_target(&path.with_extension("zip"), Format::Zip)),
         VolumeKind::Numbered => Some(path.with_extension("")),
@@ -131,12 +131,12 @@ fn parts(path: &Path, prefix: &str, width: usize) -> Result<Vec<PathBuf>> {
 }
 
 #[derive(Copy, Clone, Eq, PartialEq)]
-pub(crate) enum VolumeKind {
+pub enum VolumeKind {
     WinZip,
     Numbered,
 }
 
-pub(crate) fn volume_kind(path: &Path) -> Option<VolumeKind> {
+pub fn volume_kind(path: &Path) -> Option<VolumeKind> {
     let ext = path
         .extension()
         .unwrap_or_default()

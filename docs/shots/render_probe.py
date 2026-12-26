@@ -14,7 +14,7 @@ SCRATCH = HERE / "_scratch" / "render-probe"
 EXE = ROOT / "packforge/target/release/MioCompression.exe"
 
 
-def run(exe, scene, parent):
+def run(exe, scene, parent, live):
     mode = "warp" if scene == "warp" else "auto"
     hz = 60 if scene == "limit" else 0
     adapter = "999999" if scene == "fallback" else ""
@@ -23,6 +23,8 @@ def run(exe, scene, parent):
         root = pathlib.Path(tmp)
         env.update(APPDATA=str(root / "roaming"), LOCALAPPDATA=str(root / "local"),
                    MIO_THEME="light", MIO_RENDER_PROBE="1")
+        if live:
+            env["MIO_LIVE_INPUT"] = "1"
         if scene == "engine":
             env.update(MIO_PAGE="engine")
         if scene == "archive":
@@ -45,6 +47,8 @@ def run(exe, scene, parent):
             raise RuntimeError("Unexpected rendering mode")
 
         if scene != "task":
+            if re.search(r"\binternal_only=[1-9]", result.stdout):
+                raise RuntimeError("Static scene updated without an external event")
             if "idle_commits=0 " not in result.stdout:
                 raise RuntimeError("Unexpected idle commit. Check for input or display changes.")
             if "idle_updates=0 " not in result.stdout:
@@ -55,6 +59,7 @@ def run(exe, scene, parent):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--live-input", action="store_true", help="Allow real input and report its contribution")
     parser.add_argument("--suite", action="store_true", help="Also profile settings, 5000 entries, three windows and an active task")
     parser.add_argument("--exe", type=pathlib.Path, default=EXE)
     parser.add_argument("--compare", type=pathlib.Path, help="Run another instrumented executable before each scene")
@@ -77,7 +82,7 @@ def main():
             results = {exe: [] for exe in exes}
             for i in range(args.repeat):
                 for exe in (exes if i % 2 == 0 else reversed(exes)):
-                    results[exe].append(run(exe, scene, parent))
+                    results[exe].append(run(exe, scene, parent, args.live_input))
             if args.repeat > 1:
                 for exe, runs in results.items():
                     interval, tail, update, slow = map(statistics.median, zip(*runs))

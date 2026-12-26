@@ -1,6 +1,6 @@
 [package]
 name = "miocompression"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "MioCompression - 现代多核硬件加速压缩工具"
 authors = ["MioruRin"]
@@ -14,84 +14,39 @@ path = "src/main.rs"
 # 保留控制台窗口，便于运行 --selftest 查看输出
 console = []
 # 渲染两帧后保存 PNG 并退出（用于自动化视觉检查）
-shot = ["mioui/capture"]
+shot = ["mioui/capture","dep:image"]
 profiling = ["shot","mioui/profiling"]
 
 [dependencies]
-mioui = { path = "vendor/mioui", version = "=0.1.0", default-features = false, features = ["windows-d2d"] }
+mio-services = { path = "services" }
+mio-platform = { path = "platform", default-features = false, features = ["backdrop", "file-drag", "file-drop"] }
+mioui = { path = "vendor/mioui", version = "=0.1.0", default-features = false, features = ["desktop", "illustrations", "reorder", "sliders"] }
 
-rayon = "1.10"
-num_cpus = "1.16"
-memmap2 = "0.9"
 anyhow = "1"
 
 # 系统原生打开/选择文件夹对话框（Windows 上就是 IFileOpenDialog）
 rfd = "0.15"
 
-# 编解码器
-zstd = { version = "0.13", features = ["zstdmt"] }
-lz4_flex = { version = "0.11", features = ["frame"] }
-snap = "1.1"
-brotli = "7"
-flate2 = "1.0"
-xz2 = "0.1"
-bzip2 = "0.4"
-sha2 = "0.10"
+image = {version="0.25",default-features=false,features=["png"],optional=true}
+# 系统集成（文件关联、右键菜单、图标刷新）：只碰 HKCU，不需要管理员
+winreg = "0.52"
+# 取窗口 HWND（毛玻璃、无边框标题栏要用）
+raw-window-handle = "0.6"
+windows-sys = {version="0.59",features=["Win32_UI_WindowsAndMessaging"]}
+tempfile = "3.27.0"
 
-# 归档格式
-# aes-crypto：支持解 WinZip AES 加密的 ZIP（传统 ZipCrypto 由库原生支持）
+
+[dev-dependencies]
+rayon="1.10"
 zip = { version = "2", default-features = false, features = [
     "deflate",
     "bzip2", "zstd",
     "time",
     "aes-crypto",
 ] }
-tar = "0.4"
+image={version="0.25",default-features=false,features=["png"]}
 
-# 校验
-blake3 = { version = "1.5", features = ["rayon"] }
-crc32fast = "1.4"
-unrar = "0.5.8"
-
-# 预览窗口的图片解码。只开 PNG / JPEG：GIF / WebP 的依赖没进本地缓存，
-# 而且这两类在归档里本来就是「看个大概」，不值得为它多背一套解码器
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "ico", "gif", "webp"] }
-
-# 系统集成（文件关联、右键菜单、图标刷新）：只碰 HKCU，不需要管理员
-winreg = "0.52"
-windows = { version = "0.58", features = ["UI_ViewManagement"] }
-# 取窗口 HWND（毛玻璃、无边框标题栏要用）
-raw-window-handle = "0.6"
-windows-sys = { version = "0.59", features = [
-    "Win32_Foundation",
-    "Win32_UI_Shell",
-    # ShellExecuteW 的门（原本由 rfd 间接开启，去掉 rfd 后要显式声明）
-    "Win32_UI_WindowsAndMessaging",
-    "Win32_System_Com",
-    # 默认打开方式：当前用户的 SID（OpenProcessToken / ConvertSidToStringSidW）
-    "Win32_Security",
-    "Win32_Security_Authorization",
-    "Win32_System_Threading",
-    "Win32_System_SystemInformation",
-    # 预览窗口：系统文件类型图标（SHGetFileInfoW → HICON → DIB）
-    "Win32_Graphics_Gdi",
-    # 预览窗口：非 UTF-8 文本按 GB18030 解码（MultiByteToWideChar）
-    "Win32_Globalization",
-    # 拖出到资源管理器：SHCreateDataObject / SHParseDisplayName（ITEMIDLIST 在 Shell_Common）
-    "Win32_UI_Shell_Common",
-    # 预览窗口：归档时间按本地时区显示（GetTimeZoneInformation）
-    "Win32_System_Time",
-    # 检查更新：系统 WinHTTP（WinHttpOpen / SendRequest / ReadData）。
-    # 自带 TLS 与系统代理，比引一套 HTTP + rustls 依赖树轻得多
-    "Win32_Networking_WinHttp",
-    # 原生引擎：按绝对路径加载 7z.dll（LoadLibraryW / GetProcAddress）
-    "Win32_System_LibraryLoader",
-    # 原生引擎：释放 7z.dll 返回的 BSTR（SysFreeString）
-    "Win32_System_Ole",
-] }
-sevenz-rust2 = { version = "0.27.0", default-features = false, features = ["aes256", "brotli", "bzip2", "deflate", "lz4", "ppmd", "util", "zstd"] }
-tempfile = "3.27.0"
-
+mio-sfx-service = { path = "sfx/service" }
 
 [profile.release]
 opt-level = 3

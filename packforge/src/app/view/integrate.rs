@@ -2,28 +2,16 @@
 
 use super::*;
 
-pub(super) fn integrate(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
-    poll_assoc(app, ui.ctx());
-    #[cfg(feature = "shot")]
-    if app.ui.assoc_cache.is_none() {
-        for _ in 0..40 {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            poll_assoc(app, ui.ctx());
-            if app.ui.assoc_cache.is_some() {
-                break;
-            }
-        }
-    }
-    let kinds = crate::assoc::KINDS;
+pub(super) fn integrate(app: &mut Screen, ui: &mut mioui::Ui, p: &Pal) {
+    let kinds = crate::app::integrate::KINDS;
     let n = kinds.len();
-    let (mut reg, mut def) = match &app.ui.assoc_cache {
+    let (mut reg, mut def) = match app.association() {
         Some((_, _, r, d, _)) => (r.clone(), d.clone()),
         None => (vec![false; n], vec![false; n]),
     };
     // 注册表在后台线程里读：第一帧还没结果时报「读取中」，别当成「未启用」
-    let loaded = app.ui.assoc_cache.is_some();
-    let menu_ok = crate::menu::installed();
-    let menu_ready = crate::menu::available();
+    let loaded = app.association().is_some();
+    let (menu_ok, menu_ready) = app.menu();
 
     let mut do_register = false;
     let mut do_unregister = false;
@@ -35,7 +23,7 @@ pub(super) fn integrate(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
     let mut set_all_default = false;
     let mut clear_all_default = false;
     // 写注册表的动作在后台一件一件做：没做完之前按钮按住，免得重复排队
-    let assoc_busy = app.ui.assoc_job.is_some() || !app.ui.assoc_queue.is_empty();
+    let assoc_busy = app.integrating();
 
     let defaults = ui
         .data(|d| d.get_temp::<bool>(mioui::Id::new("assoc-tab")))
@@ -90,14 +78,8 @@ pub(super) fn integrate(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
             let selected = if tab { &mut def } else { &mut reg };
             for i in format_groups(ui, p, tab, selected) {
                 if tab {
-                    if def[i] {
-                        reg[i] = true;
-                    }
                     toggle_def.push(i);
                 } else {
-                    if !reg[i] {
-                        def[i] = false;
-                    }
                     toggle_reg.push(i);
                 }
             }
@@ -114,7 +96,7 @@ pub(super) fn integrate(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
                             widgets::quiet_action(ui, p, "全部设为默认", false).clicked();
                     });
                 } else {
-                    widgets::check(ui, p, &mut app.ui.paint_icons, "同时更新图标");
+                    widgets::check(ui, p, &mut app.ui_mut().paint_icons, "同时更新图标");
                     let label = if reg.iter().any(|b| *b) {
                         "修复已选关联"
                     } else {
@@ -195,162 +177,22 @@ pub(super) fn integrate(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
             );
         }
     });
-    if do_register {
-        // 一个都没勾时按全部处理（首次启用 / 图标丢失后的修复），否则只应用勾选
-        if !reg.iter().any(|&b| b) {
-            reg.iter_mut().for_each(|b| *b = true);
-        }
-        app.queue_assoc(crate::assoc::Op::Register(reg.clone()));
-    }
-    if do_unregister {
-        reg.iter_mut().for_each(|b| *b = false);
-        def.iter_mut().for_each(|b| *b = false);
-        app.queue_assoc(crate::assoc::Op::Unregister);
-    }
-    if !toggle_reg.is_empty() {
-        app.queue_assoc(crate::assoc::Op::Register(reg.clone()));
-    }
-    if !toggle_def.is_empty() {
-        app.queue_assoc(crate::assoc::Op::SetDefault(
-            toggle_def
-                .iter()
-                .map(|&i| (kinds[i].ext.to_string(), def[i]))
-                .collect(),
-        ));
-    }
-    if set_all_default {
-        def.iter_mut().for_each(|b| *b = true);
-        reg.iter_mut().for_each(|b| *b = true);
-        app.queue_assoc(crate::assoc::Op::SetDefault(
-            kinds.iter().map(|k| (k.ext.to_string(), true)).collect(),
-        ));
-    }
-    if clear_all_default {
-        def.iter_mut().for_each(|b| *b = false);
-        app.queue_assoc(crate::assoc::Op::ClearDefaults);
-    }
-    // 记下这次设为默认的格式：后台写完后核对系统有没有把 UserChoice 改回去
-    let mut expect_on: Vec<String> = Vec::new();
-    for &i in &toggle_def {
-        if def[i] {
-            expect_on.push(kinds[i].ext.to_string());
-        }
-    }
-    if set_all_default {
-        expect_on.extend(kinds.iter().map(|k| k.ext.to_string()));
-    }
-    for ext in expect_on {
-        app.ui.assoc_expect.retain(|(x, _)| x != &ext);
-        app.ui.assoc_expect.push((ext, Instant::now()));
-    }
-
-    if do_register
-        || do_unregister
-        || !toggle_reg.is_empty()
-        || !toggle_def.is_empty()
-        || set_all_default
-        || clear_all_default
-    {
-        if let Some(c) = app.ui.assoc_cache.as_mut() {
-            c.2 = reg;
-            c.3 = def;
-            // 写盘要持续一会儿：这段时间别让后台快照把勾选框刷回旧状态
-            c.4 = Instant::now();
-        }
-        ui.ctx().request_repaint();
-    }
-    if open_settings {
-        crate::assoc::open_default_apps();
-    }
-    // 注册稀疏包要起 PowerShell，几秒到十几秒；同步调用会让窗口被系统判「未响应」，
-    // 所以统一扔给后台线程，结果由 App::poll_menu 回收。
-    if menu_install {
-        app.start_menu_job(ui.ctx(), true);
-    }
-    if menu_uninstall {
-        app.start_menu_job(ui.ctx(), false);
-    }
-}
-
-pub(super) fn assoc_state() -> crate::assoc::State {
-    crate::assoc::state()
-}
-
-pub(super) fn assoc_count() -> usize {
-    crate::assoc::registered_count()
-}
-
-pub(super) fn assoc_exts() -> (Vec<bool>, Vec<bool>) {
-    (
-        crate::assoc::registered_exts(),
-        crate::assoc::default_exts(),
-    )
-}
-
-/// 集成页的注册状态在后台线程里查（要开十几个注册表键，放 UI 线程会卡一拍），
-/// 结果缓存 [`ASSOC_TTL`]；过期后后台刷新，刷新期间继续显示上一次的结果。
-pub(crate) const ASSOC_TTL: std::time::Duration = std::time::Duration::from_secs(2);
-
-pub(super) static ASSOC_BUSY: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-type AssocSnap = (crate::assoc::State, usize, Vec<bool>, Vec<bool>);
-
-pub(super) static ASSOC_RESULT: std::sync::Mutex<Option<AssocSnap>> = std::sync::Mutex::new(None);
-
-pub(super) fn poll_assoc(app: &mut App, ctx: &mioui::Context) {
-    use std::sync::atomic::Ordering;
-    // 后台线程查完了：收下结果
-    if let Some(r) = ASSOC_RESULT.lock().ok().and_then(|mut g| g.take()) {
-        app.ui.assoc_cache = Some((r.0, r.1, r.2, r.3, Instant::now()));
-        ASSOC_BUSY.store(false, Ordering::Release);
-        // 核对刚设置过的默认打开方式：系统会在 1–2 秒内用 Hash 校验，
-        // 不通过就把 UserChoice 删回去。这里给用户一句明确原因，而不是静默掉勾。
-        let mut refused: Vec<String> = Vec::new();
-        if let Some((_, _, _, def, _)) = &app.ui.assoc_cache {
-            app.ui.assoc_expect.retain(|(ext, t0)| {
-                let Some(i) = crate::assoc::KINDS.iter().position(|k| k.ext == ext) else {
-                    return false;
-                };
-                if def.get(i).copied().unwrap_or(false) {
-                    // 3 秒后仍然成立才算真的写住了
-                    return t0.elapsed() < std::time::Duration::from_secs(3);
-                }
-                // 刚写完就读，Explorer 还没来得及校验；给它 1.2 秒
-                if t0.elapsed() < std::time::Duration::from_millis(1200) {
-                    return true;
-                }
-                refused.push(format!(".{ext}"));
-                false
-            });
-        }
-        if !refused.is_empty() {
-            app.toast(
-                format!(
-                    "Windows 拒绝了 {} 的默认打开方式，请在「设置 → 默认应用」里手动选择",
-                    refused.join("、")
-                ),
-                true,
-            );
-        }
-    }
-    let fresh = app
-        .ui
-        .assoc_cache
-        .as_ref()
-        .is_some_and(|(_, _, _, _, t)| t.elapsed() < ASSOC_TTL);
-    if fresh || ASSOC_BUSY.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    let ctx = ctx.clone();
-    std::thread::spawn(move || {
-        let (reg, def) = assoc_exts();
-        let r = (assoc_state(), assoc_count(), reg, def);
-        if let Ok(mut g) = ASSOC_RESULT.lock() {
-            *g = Some(r);
-        }
-        ctx.request_repaint();
-    });
+    app.integration_intent(
+        ui.ctx(),
+        crate::app::integrate::Changes {
+            reg,
+            def,
+            toggle_reg,
+            toggle_def,
+            do_register,
+            do_unregister,
+            clear_all_default,
+            set_all_default,
+            open_settings,
+            menu_install,
+            menu_uninstall,
+        },
+    );
 }
 
 /// 所有格式组沿用相同的列起点。窄窗口先将组名移到上方，再减少列数。
@@ -415,7 +257,7 @@ fn format_groups(ui: &mut mioui::Ui, p: &Pal, defaults: bool, selected: &mut [bo
     let mut changed = Vec::new();
     for (g, title) in ["常用格式", "压缩格式", "镜像与软件包"].iter().enumerate() {
         ui.add_space(8.);
-        let entries: Vec<_> = crate::assoc::KINDS
+        let entries: Vec<_> = crate::app::integrate::KINDS
             .iter()
             .enumerate()
             .filter(|(_, k)| group(k.ext) == g)
@@ -458,7 +300,7 @@ fn format_groups_share_columns_across_window_sizes() {
     let wide = AssociationGrid::new(widgets::CONTENT_WIDTH);
     assert!(wide.header > 0.);
     for g in 0..3 {
-        let count = crate::assoc::KINDS
+        let count = crate::app::integrate::KINDS
             .iter()
             .filter(|k| group(k.ext) == g)
             .count();
@@ -476,7 +318,7 @@ fn format_groups_share_columns_across_window_sizes() {
 
 #[test]
 fn format_labels_align_and_stay_inside_their_cells() {
-    use crate::assoc::KINDS;
+    use crate::app::integrate::KINDS;
     let ctx = mioui::Context::default();
     theme::install_fonts(&ctx);
     for (scale, width) in [

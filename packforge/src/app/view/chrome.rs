@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn titlebar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
+pub(super) fn titlebar(app: &mut Screen, ctx: &mioui::Context, p: &Pal) {
     mioui::TopBottomPanel::top("title")
         .show_separator_line(false)
         .exact_height(TITLE_H)
@@ -36,7 +36,7 @@ pub(super) fn titlebar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
             }
             paint_logo(
                 ui.painter(),
-                &app.sys.logo,
+                app.logo(),
                 Rect::from_center_size(bar.left_center() + mioui::vec2(24., 0.), Vec2::splat(22.)),
             );
             ui.painter().text(
@@ -47,14 +47,14 @@ pub(super) fn titlebar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
                 p.text,
             );
             if bar.width() >= theme::WIDE_WINDOW {
-                let label = if app.ui.nav_collapsed {
+                let label = if app.ui().nav_collapsed {
                     "展开侧栏"
                 } else {
                     "收起侧栏"
                 };
                 let mut tools = ui.new_child(mioui::UiBuilder::new().max_rect(slot));
                 if widgets::toolbar_action(&mut tools, p, Ic::PanelLeft, label, true).clicked() {
-                    app.ui.nav_collapsed = !app.ui.nav_collapsed;
+                    app.ui_mut().nav_collapsed = !app.ui().nav_collapsed;
                     ctx.request_repaint();
                 }
             }

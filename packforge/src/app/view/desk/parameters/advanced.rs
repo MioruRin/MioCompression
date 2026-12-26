@@ -1,84 +1,56 @@
 //! 各归档格式的高级选项与资源估算。
 use super::*;
-pub(super) fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
-    let f = app.opt.format;
-    if matches!(f, Format::Sfx | Format::Zip | Format::SevenZ) {
-        let methods: &[(u32, &str)] = if f == Format::Sfx {
-            &[(0, "Deflate"), (1, "Zstandard"), (2, "LZMA2")]
-        } else if f == Format::Zip {
-            &[(0, "Deflate"), (1, "Zstandard"), (2, "BZip2"), (3, "LZMA")]
-        } else {
-            &[(0, "LZMA2"), (1, "LZMA"), (2, "BZip2"), (3, "PPMd")]
-        };
+pub(super) fn advanced(app: &mut Screen, ui: &mut Ui, p: &Pal) {
+    let f = app.opt().format;
+    if let Some(choices) = app.opt().method_choices() {
         form_field(
             ui,
             p,
             "压缩算法",
             "等级 0 仅存储。ZIP 使用 Deflate 时兼容性最佳，其他算法需要接收方支持。",
             |ui| {
-                let mut selected = if app.opt.level == 0 { 4 } else { app.opt.codec };
-                let mut choices = methods.to_vec();
-                choices.push((4, "仅存储"));
-                widgets::choice(ui, p, "archive-method", &mut selected, &choices);
-                if selected == 4 {
-                    app.opt.level = 0;
-                } else {
-                    app.opt.codec = selected;
-                    if app.opt.level == 0 {
-                        app.opt.level = 5;
-                    }
+                let mut selected = app.opt().current_method();
+                widgets::choice(ui, p, "archive-method", &mut selected, choices);
+                if selected != app.opt().current_method() {
+                    app.opt_mut().choose_method(selected);
                 }
             },
         );
-        widgets::reveal_area(
-            ui,
-            "solid",
-            f == Format::SevenZ || (f == Format::Sfx && app.opt.codec == 2 && app.opt.level > 0),
-            |ui| {
-                widgets::switch_row(ui, p, &mut app.opt.solid, "固实压缩");
-            },
-        );
-        widgets::reveal_area(
-            ui,
-            "dictionary",
-            app.opt.level > 0
-                && ((f == Format::SevenZ && app.opt.codec != 2)
-                    || (f == Format::Sfx && app.opt.codec == 2)),
-            |ui| {
-                form_field(
-                    ui,
-                    p,
-                    "字典大小",
-                    "较大的字典能利用间隔更远的重复内容，也需要更多压缩和解压内存。",
-                    |ui| {
-                        widgets::choice(
-                            ui,
-                            p,
-                            "dict",
-                            &mut app.opt.dict_mb,
-                            &[
-                                (16, "16 MB"),
-                                (32, "32 MB"),
-                                (64, "64 MB"),
-                                (128, "128 MB"),
-                                (256, "256 MB"),
-                            ],
-                        );
-                    },
-                );
-            },
-        );
+        widgets::reveal_area(ui, "solid", app.opt().solid_and_names(), |ui| {
+            widgets::switch_row(ui, p, &mut app.opt_mut().solid, "固实压缩");
+        });
+        widgets::reveal_area(ui, "dictionary", app.opt().dictionary(), |ui| {
+            form_field(
+                ui,
+                p,
+                "字典大小",
+                "较大的字典能利用间隔更远的重复内容，也需要更多压缩和解压内存。",
+                |ui| {
+                    widgets::choice(
+                        ui,
+                        p,
+                        "dict",
+                        &mut app.opt_mut().dict_mb,
+                        &[
+                            (16, "16 MB"),
+                            (32, "32 MB"),
+                            (64, "64 MB"),
+                            (128, "128 MB"),
+                            (256, "256 MB"),
+                        ],
+                    );
+                },
+            );
+        });
     } else {
-        let mut a = app.opt.algo;
-        let all = (if f == Format::Raw {
-            &Algo::STREAM[..]
-        } else {
-            &Algo::ALL[..]
-        })
-        .iter()
-        .copied()
-        .map(|x| (x, x.label()))
-        .collect::<Vec<_>>();
+        let mut a = app.opt().algo;
+        let all = app
+            .opt()
+            .algorithms()
+            .iter()
+            .copied()
+            .map(|x| (x, x.label()))
+            .collect::<Vec<_>>();
         form_field(
             ui,
             p,
@@ -88,7 +60,7 @@ pub(super) fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
                 widgets::choice(ui, p, "algo", &mut a, &all);
             },
         );
-        if a != app.opt.algo {
+        if a != app.opt().algo {
             app.set_algo(a);
         }
         if f == Format::Csa {
@@ -102,7 +74,7 @@ pub(super) fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
                         ui,
                         p,
                         "block",
-                        &mut app.opt.block_mb,
+                        &mut app.opt_mut().block_mb,
                         &[
                             (1, "1 MB"),
                             (2, "2 MB"),
@@ -113,32 +85,25 @@ pub(super) fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
                     );
                 },
             );
-            widgets::switch_row(ui, p, &mut app.opt.verify, "BLAKE3 完整性校验");
+            widgets::switch_row(ui, p, &mut app.opt_mut().verify, "BLAKE3 完整性校验");
         }
     }
 
-    let (lo, hi) = f.level_range(app.opt.algo);
-    let workers =
-        f.uses_threads(app.opt.algo) && !fixed_single_thread(f, app.opt.codec, app.opt.level);
-    let level = f.has_level(app.opt.algo);
-    let recommended = match f {
-        Format::Sfx | Format::Zip | Format::SevenZ => profile(f, 1).1,
-        _ => app.opt.algo.default_level(),
-    };
-    let threads = app.sys.hw.logical.max(1);
-    let suggested = app.sys.hw.physical.clamp(1, threads);
+    let crate::app::compression::Limits {
+        lo,
+        hi,
+        workers,
+        level,
+        recommended,
+        threads,
+        suggested,
+    } = app.limits();
+    let opt = app.opt_mut();
     let quality = |ui: &mut Ui| {
-        rail(ui, p, "压缩等级", &mut app.opt.level, lo..=hi, recommended);
+        rail(ui, p, "压缩等级", &mut opt.level, lo..=hi, recommended);
     };
     let cores = |ui: &mut Ui| {
-        rail(
-            ui,
-            p,
-            "工作线程",
-            &mut app.opt.threads,
-            1..=threads,
-            suggested,
-        );
+        rail(ui, p, "工作线程", &mut opt.threads, 1..=threads, suggested);
     };
     if level && workers && ui.available_width() >= 326. {
         let mut quality = quality;
@@ -159,7 +124,7 @@ pub(super) fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
             if widgets::address(
                 ui,
                 p,
-                &mut app.opt.sfx_icon,
+                &mut app.opt_mut().sfx_icon,
                 "默认图标",
                 false,
                 theme::ui(13.),
@@ -172,13 +137,13 @@ pub(super) fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
         widgets::line_edit(
             ui,
             p,
-            TextEdit::singleline(&mut app.opt.sfx_title)
+            TextEdit::singleline(&mut app.opt_mut().sfx_title)
                 .char_limit(60)
                 .hint_text("默认使用文件名")
                 .margin(theme::FIELD_PAD)
                 .desired_width(f32::INFINITY),
         );
-        app.opt.sfx_title.retain(|c| !c.is_control());
+        app.opt_mut().edit_sfx_title();
         form_field(
             ui,
             p,
@@ -189,7 +154,7 @@ pub(super) fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
                     ui,
                     p,
                     "sfx-dest",
-                    &mut app.opt.sfx_desktop,
+                    &mut app.opt_mut().sfx_desktop,
                     &[(false, "程序所在目录"), (true, "桌面")],
                 );
             },
@@ -201,15 +166,8 @@ pub(super) fn advanced(app: &mut App, ui: &mut Ui, p: &Pal) {
         !matches!(f, Format::Raw | Format::Sfx),
         |ui| {
             widgets::form_divider(ui, p);
-            volume::row(ui, p, f, &mut app.vol_text, &mut app.opt.vol_mb);
+            let (text, mb) = app.volume();
+            volume::row(ui, p, f, text, mb);
         },
     );
-}
-
-fn fixed_single_thread(f: Format, codec: u32, level: i32) -> bool {
-    matches!(f, Format::Sfx | Format::Zip | Format::SevenZ)
-        && (level == 0
-            || (f == Format::Sfx && codec == 1)
-            || (f == Format::Zip && codec != 0)
-            || (f == Format::SevenZ && codec == 3))
 }

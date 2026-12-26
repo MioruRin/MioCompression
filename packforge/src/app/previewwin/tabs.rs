@@ -1,13 +1,12 @@
 use super::*;
-use crate::engine::{archive, fsutil, ConflictAct, Conflicts, Progress};
-type Nested = Result<(tempfile::TempDir, PathBuf), String>;
 #[derive(Default)]
 pub(crate) struct Tabs {
-    inactive: Vec<PvWin>,
+    pub(super) inactive: Vec<PvWin>,
     // The active window lives in app.pv; this is its gap in the visual order.
-    active: usize,
+    pub(super) active: usize,
 }
 fn exchange(pv: &mut PvWin, mut next: PvWin) -> PvWin {
+    pv.drag = None;
     next.placed = pv.placed;
     next.geom = pv.geom;
     next.panel = pv.panel;
@@ -44,159 +43,50 @@ fn activate_tab(tabs: &mut Tabs, pv: &mut PvWin, i: usize) {
     tabs.active = slot;
 }
 
-fn extract(path: PathBuf, name: String, pw: String) -> Nested {
-    let rel = fsutil::safe_rel(std::path::Path::new(&name)).ok_or("无效的归档路径")?;
-    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    archive::extract_entries(
-        &path,
-        dir.path(),
-        &[name],
-        (!pw.is_empty()).then_some(pw.as_str()),
-        &Progress::new(),
-        &Conflicts::with_policy(ConflictAct::Skip),
-    )
-    .map_err(|e| format!("{e:#}"))?;
-    let file = dir.path().join(rel);
-    if !file.is_file()
-        || !file.canonicalize().is_ok_and(|p| {
-            dir.path()
-                .canonicalize()
-                .is_ok_and(|root| p.starts_with(root))
-        })
-    {
-        return Err("无法定位内层归档".into());
-    }
-    Ok((dir, file))
-}
 pub(super) fn nested(app: &mut App, path: PathBuf, name: String, ctx: &mioui::Context) {
     if app.pv.nested_rx.is_some() {
         return;
     }
-    let (tx, rx) = std::sync::mpsc::channel();
-    app.pv.nested_rx = Some(rx);
-    let ctx = ctx.clone();
-    let pw = app.pw.password.clone();
-    std::thread::spawn(move || {
-        let _ = tx.send(extract(path, name, pw));
-        ctx.request_repaint();
-    });
+    app.pv.nested_rx = Some(mio_services::archives::nested(
+        path,
+        name,
+        app.pw.password.clone(),
+        crate::app::wake(ctx),
+    ));
 }
-pub(super) fn bar(app: &mut App, ui: &mut mioui::Ui) -> f32 {
-    let can = app.pv.staged.is_empty() && app.pv.applying.is_none();
-    if app.pv.nested_rx.is_some() {
-        ui.label("正在打开内层归档…");
-        if can {
-            let msg = app.pv.nested_rx.as_ref().unwrap().try_recv();
-            if !matches!(msg, Err(std::sync::mpsc::TryRecvError::Empty)) {
-                app.pv.nested_rx = None;
-                match msg.unwrap_or_else(|_| Err("解出失败".into())) {
-                    Ok((dir, file)) => {
-                        open(app, file);
-                        app.pv.temp = Some(dir);
-                        app.pv.editable = false;
-                    }
-                    Err(e) => app.pv.toast.post(e, true),
+pub(super) fn poll_nested(app: &mut App, can: bool) {
+    if can {
+        let msg = app.pv.nested_rx.as_ref().unwrap().try_recv();
+        if !matches!(msg, Err(std::sync::mpsc::TryRecvError::Empty)) {
+            app.pv.nested_rx = None;
+            match msg.unwrap_or_else(|_| Err("解出失败".into())) {
+                Ok((dir, file)) => {
+                    open(app, file);
+                    app.pv.temp = Some(dir);
+                    app.pv.editable = false;
                 }
+                Err(e) => app.pv.toast.post(e, true),
             }
         }
     }
-    let pal = app.scoped_pal("archive");
-    ui.horizontal(|ui| {
-        let mut activate = None;
-        let mut remove = None;
-        let strip = mioui::ScrollArea::horizontal()
-            .id_salt("tabs")
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(Vec2::new(68., 30.), Sense::hover());
-                    let clicked =
-                        widgets::ghost_action_at(ui, r, &pal, Ic::Plus, "打开", false, can)
-                            .clicked();
-                    if clicked {
-                        app.pick(PendingPick::PreviewOpen);
-                    }
-                    ui.add_enabled_ui(can, |ui| {
-                        ui.spacing_mut().item_spacing.x = 4.;
-                        let active = app.tabs.active;
-                        let count = app.tabs.inactive.len();
-                        for slot in 0..=count {
-                            let on = slot == active;
-                            let v = if on {
-                                &app.pv
-                            } else {
-                                &app.tabs.inactive[slot - usize::from(slot > active)]
-                            };
-                            let (hit, close) =
-                                widgets::archive_tab(ui, &pal, &v.name, slot, on, count > 0);
-                            if on
-                                && ui.data(|d| {
-                                    d.get_temp::<usize>(mioui::Id::new("archive-active"))
-                                        != Some(slot)
-                                })
-                            {
-                                ui.data_mut(|d| {
-                                    d.insert_temp(mioui::Id::new("archive-active"), slot)
-                                });
-                                hit.scroll_to_me(None);
-                            }
-                            let hit = if v.temp.is_some() {
-                                hit.on_hover_text("内层归档 · 只读")
-                            } else if let Some(path) = v.path.as_ref() {
-                                hit.on_hover_text(path.display().to_string())
-                            } else {
-                                hit
-                            };
-                            if hit.clicked() && !on {
-                                activate = Some(slot - usize::from(slot > active));
-                            }
-                            if close || (count > 0 && hit.middle_clicked()) {
-                                remove = Some(slot);
-                            }
-                        }
-                    });
-                });
-            });
-        if let Some(i) = activate {
-            activate_tab(&mut app.tabs, &mut app.pv, i);
-        }
-        if let Some(slot) = remove {
-            let active = app.tabs.active;
-            if slot == active {
-                let new = active.min(app.tabs.inactive.len() - 1);
-                let next = app.tabs.inactive.remove(new);
-                exchange(&mut app.pv, next);
-                app.tabs.active = new;
-            } else {
-                app.tabs.inactive.remove(slot - usize::from(slot > active));
-                app.tabs.active -= usize::from(slot < active);
-            }
-        }
-        strip.content_size.x
-    })
-    .inner
 }
-
-#[test]
-fn nested_zip() {
-    use std::io::{Cursor, Write};
-    fn zip(name: &str, data: &[u8]) -> Vec<u8> {
-        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        z.start_file(name, zip::write::SimpleFileOptions::default())
-            .unwrap();
-        z.write_all(data).unwrap();
-        z.finish().unwrap().into_inner()
+pub(super) fn select(app: &mut App, activate: Option<usize>, remove: Option<usize>) {
+    if let Some(i) = activate {
+        activate_tab(&mut app.tabs, &mut app.pv, i);
     }
-    let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("outer.zip");
-    let inner = zip("data.txt", b"test");
-    std::fs::write(&path, zip("sub/in.zip", &inner)).unwrap();
-    let (dir, file) = extract(path, "sub/in.zip".into(), String::new()).unwrap();
-    assert_eq!(std::fs::read(&file).unwrap(), inner);
-    drop(dir);
-    assert!(!file.exists());
+    if let Some(slot) = remove {
+        let active = app.tabs.active;
+        if slot == active {
+            let new = active.min(app.tabs.inactive.len() - 1);
+            let next = app.tabs.inactive.remove(new);
+            exchange(&mut app.pv, next);
+            app.tabs.active = new;
+        } else {
+            app.tabs.inactive.remove(slot - usize::from(slot > active));
+            app.tabs.active -= usize::from(slot < active);
+        }
+    }
 }
-
 #[test]
 fn switching_archives_preserves_order() {
     let window = |name: &str| {

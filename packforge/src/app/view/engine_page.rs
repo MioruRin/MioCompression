@@ -1,6 +1,6 @@
 use super::*;
-pub(super) fn engine_page(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
-    let hw = &app.sys.hw;
+pub(super) fn engine_page(app: &mut Screen, ui: &mut mioui::Ui, p: &Pal) {
+    let hw = app.hardware();
 
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(Vec2::splat(36.), Sense::hover());
@@ -15,7 +15,7 @@ pub(super) fn engine_page(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
             widgets::description(
                 ui,
                 p,
-                format!("{}   ·   {}", app.sys.os_label, hw.accel_summary()),
+                format!("{}   ·   {}", app.os_label(), hw.accel_summary()),
             );
         });
     });
@@ -28,12 +28,11 @@ pub(super) fn engine_page(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
             ("逻辑处理器", hw.logical.to_string()),
             (
                 "内存",
-                app.sys
-                    .ram_gb
+                app.ram()
                     .map(|v| format!("{v:.0} GB"))
                     .unwrap_or_else(|| "—".into()),
             ),
-            ("工作线程", app.opt.threads.to_string()),
+            ("工作线程", app.opt().threads.to_string()),
         ],
         72.,
         None,
@@ -51,22 +50,19 @@ pub(super) fn engine_page(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
     widgets::collapsible(ui, p, "当前 CSA 参数", |ui| {
         ui.label(format!(
             "分块大小   {} MB      BLAKE3 校验   {}",
-            app.opt.block_mb,
-            if app.opt.verify { "开启" } else { "关闭" }
+            app.opt().block_mb,
+            if app.opt().verify { "开启" } else { "关闭" }
         ));
         ui.label("可在压缩页的高级设置中调整线程数和分块大小。");
     });
 }
 
-fn graphics(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
+fn graphics(app: &mut Screen, ui: &mut mioui::Ui, p: &Pal) {
     use mioui::render::Acceleration;
     widgets::section_title(ui, p, "界面渲染");
-    let prefs = &mut app.ui.prefs;
+    let (prefs, device, adapters) = app.graphics_settings();
     let mode = &mut prefs.graphics.mode;
-    let status = app
-        .sys
-        .graphics
-        .as_ref()
+    let status = device
         .map(|device| {
             if device.software {
                 if device.fallback {
@@ -80,12 +76,7 @@ fn graphics(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
         })
         .unwrap_or_default();
     let original = (prefs.graphics.adapter, *mode, prefs.frame_limit);
-    let note = if app
-        .sys
-        .graphics
-        .as_ref()
-        .is_some_and(|d| d.requested.mode != *mode)
-    {
+    let note = if device.is_some_and(|d| d.requested.mode != *mode) {
         "重新启动后生效"
     } else {
         &status
@@ -103,7 +94,6 @@ fn graphics(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
         ],
     );
     if *mode != Acceleration::Software {
-        let adapters = app.sys.adapters.as_deref().unwrap_or_default();
         let mut choices = vec![(None, "由 Windows 选择")];
         choices.extend(adapters.iter().map(|a| (Some(a.id), a.name.as_str())));
         if !choices.iter().any(|(id, _)| *id == prefs.graphics.adapter) {

@@ -1,11 +1,6 @@
 //! 单个归档的内嵌浏览、搜索和按项解压。
 use super::*;
-pub(super) fn archive(app: &mut App, ui: &mut Ui, p: &Pal) {
-    if app.desk.source != app.list()[0] {
-        app.desk.source = app.list()[0].clone();
-        app.desk.folder.clear();
-        app.desk.query.clear();
-    }
+pub(super) fn archive(app: &mut Screen, ui: &mut Ui, p: &Pal) {
     ui.add_space(theme::GAP_3);
     let wide = ui.available_width() >= 488.;
     ui.horizontal(|ui| {
@@ -19,7 +14,7 @@ pub(super) fn archive(app: &mut App, ui: &mut Ui, p: &Pal) {
                     more: false,
                     ..
                 },
-            )) = &app.files.preview
+            )) = app.preview()
             {
                 caption(
                     ui,
@@ -30,13 +25,13 @@ pub(super) fn archive(app: &mut App, ui: &mut Ui, p: &Pal) {
         }
         ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 2.;
-            let src = app.desk.source.clone();
+            let src = app.archive_source();
             ui.add_enabled_ui(!app.busy(), |ui| {
                 if widgets::toolbar_action(ui, p, Ic::Check, "校验", ui.available_width() < 272.)
                     .on_hover_text("校验归档完整性，不解压到磁盘")
                     .clicked()
                 {
-                    app.start_verify(src.clone());
+                    app.task_intent(ui.ctx(), crate::app::TaskIntent::VerifyPath(src.clone()));
                 }
             });
             if widgets::toolbar_action(
@@ -49,11 +44,12 @@ pub(super) fn archive(app: &mut App, ui: &mut Ui, p: &Pal) {
             .on_hover_text("在独立窗口查看文件、预览和解压所选项")
             .clicked()
             {
-                previewwin::open(app, src);
+                app.show_archive(src);
             }
         });
     });
-    match &app.files.preview {
+    let (preview, loading, desk, directory) = app.preview_draft();
+    match preview {
         Some((
             _,
             preview::Preview::List {
@@ -63,7 +59,7 @@ pub(super) fn archive(app: &mut App, ui: &mut Ui, p: &Pal) {
                 more,
             },
         )) => {
-            if items.is_empty() && app.files.preview_rx.is_some() {
+            if items.is_empty() && loading {
                 reading(ui, p);
                 return;
             }
@@ -86,12 +82,12 @@ pub(super) fn archive(app: &mut App, ui: &mut Ui, p: &Pal) {
             widgets::search_field(
                 ui,
                 p,
-                &mut app.desk.query,
+                &mut desk.query,
                 "搜索归档内的文件和文件夹",
                 ui.available_width(),
             );
-            let dir = &mut app.desk.folder;
-            let q = app.desk.query.trim().to_lowercase();
+            let dir = &mut desk.folder;
+            let q = desk.query.trim().to_lowercase();
             if q.is_empty() && !dir.is_empty() {
                 let (r, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 30.), Sense::hover());
@@ -103,41 +99,7 @@ pub(super) fn archive(app: &mut App, ui: &mut Ui, p: &Pal) {
                     };
                 }
             }
-            let cache = &mut app.desk.directory_cache;
-            if cache
-                .as_ref()
-                .is_some_and(|v| v.folder != *dir || v.query != q)
-            {
-                *cache = None;
-            }
-            let nodes = &cache
-                .get_or_insert_with(|| {
-                    let mut map = std::collections::BTreeMap::new();
-                    for item in items {
-                        let name = item.name.replace('\\', "/");
-                        let (s, folder) = if q.is_empty() {
-                            let Some(tail) = name.strip_prefix(dir.as_str()) else {
-                                continue;
-                            };
-                            let s = tail.split('/').next().unwrap_or("");
-                            (s, item.is_dir || tail.contains('/'))
-                        } else {
-                            if !name.to_lowercase().contains(&q) {
-                                continue;
-                            }
-                            (name.trim_end_matches('/'), item.is_dir)
-                        };
-                        if !s.is_empty() {
-                            map.insert((!folder, s.to_owned()), item.size);
-                        }
-                    }
-                    DirectoryCache {
-                        folder: dir.clone(),
-                        query: q.clone(),
-                        nodes: map.into_iter().collect(),
-                    }
-                })
-                .nodes;
+            let nodes = directory.rows(items, dir, &q);
             let mut selected = None;
             let mut extract = None;
             if nodes.is_empty() {
@@ -217,21 +179,16 @@ pub(super) fn archive(app: &mut App, ui: &mut Ui, p: &Pal) {
                                 selected = Some(path);
                             }
                         } else if open {
-                            app.desk.query.clear();
+                            desk.query.clear();
                             *dir = format!("{path}/");
                         }
                     }
                 });
             if let Some(name) = extract {
-                if !app.busy() && app.ui.pick_job.is_none() {
-                    app.desk.single = Some((app.desk.source.clone(), name));
-                    app.pick(PendingPick::SingleExtract);
-                } else {
-                    app.toast("请先完成当前操作", true);
-                }
+                app.choose_entry_destination(name);
             }
             if let Some(name) = selected {
-                previewwin::open_entry(app, app.desk.source.clone(), name);
+                app.show_entry(app.archive_source(), name);
             }
         }
         Some((_, preview::Preview::Locked { wrong })) => {
@@ -250,14 +207,12 @@ pub(super) fn archive(app: &mut App, ui: &mut Ui, p: &Pal) {
                 "解锁目录",
                 None,
                 widgets::BtnKind::Secondary,
-                !app.pw.password.is_empty(),
+                !app.pw().password.is_empty(),
                 30.,
             )
             .clicked()
             {
-                app.desk.directory_cache = None;
-                app.files.preview = None;
-                app.files.preview_rx = None;
+                app.unlock_preview();
             }
         }
         Some((_, preview::Preview::Info { lines, note })) => {

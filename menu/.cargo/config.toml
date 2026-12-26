@@ -1,0 +1,4 @@
+# Windows loads this COM server in a separate process. The product does not
+# install the Visual C++ redistributable. Run Cargo from the menu directory.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

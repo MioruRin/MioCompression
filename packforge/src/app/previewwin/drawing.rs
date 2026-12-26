@@ -32,20 +32,14 @@ pub(super) fn wrap_lines(
 // 纹理缓存：系统图标 + 从归档读出的图片
 // ---------------------------------------------------------------------------
 
-pub(super) fn pv_tex(app: &App, name: &str) -> Option<mioui::TextureHandle> {
-    app.pv.tex.get(name).cloned()
+pub(super) fn pv_tex(app: &ArchiveScreen, name: &str) -> Option<mioui::TextureHandle> {
+    app.tex().get(name).cloned()
 }
 
 pub(super) fn sys_tex(
-    app: &mut App,
+    app: &mut ArchiveScreen,
     ctx: &mioui::Context,
     ext: &str,
 ) -> Option<mioui::TextureHandle> {
-    if !app.pv.sys.contains_key(ext) {
-        let (rgba, w, h) = crate::shellicon::icon_rgba(ext)?;
-        let img = mioui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-        let t = ctx.load_texture(format!("pvsys-{ext}"), img, mioui::TextureOptions::LINEAR);
-        app.pv.sys.insert(ext.to_string(), t);
-    }
-    app.pv.sys.get(ext).cloned()
+    app.system_texture(ctx, ext)
 }

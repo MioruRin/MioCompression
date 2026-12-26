@@ -97,6 +97,8 @@ pub struct TextShape {
 }
 /// Immutable, bounded command group for non-interactive vector artwork.
 pub struct Drawing {
+    #[cfg(feature = "native-surfaces")]
+    pub(crate) surface: Option<surface::Surface>,
     pub(crate) serial: u64,
     shapes: Vec<Shape>,
     bounds: Rect,
@@ -113,6 +115,8 @@ impl Drawing {
         use std::sync::atomic::{AtomicU64, Ordering};
         static SERIAL: AtomicU64 = AtomicU64::new(1);
         Arc::new(Self {
+            #[cfg(feature = "native-surfaces")]
+            surface: None,
             serial: SERIAL.fetch_add(1, Ordering::Relaxed),
             shapes,
             bounds,
@@ -210,6 +214,15 @@ impl Shape {
             Self::Path(v, ..) => v.iter_mut().for_each(|p| *p += d),
             Self::Mesh(m) => m.vertices.iter_mut().for_each(|(p, _)| *p += d),
             Self::Cached(group) => {
+                #[cfg(feature = "native-surfaces")]
+                if let Some(surface) = group.surface {
+                    let mut parts = group.shapes.clone();
+                    for part in &mut parts {
+                        part.translate(d);
+                    }
+                    *self = surface.attach(parts);
+                    return;
+                }
                 *self = Self::Vec(group.shapes.clone());
                 self.translate(d);
             }

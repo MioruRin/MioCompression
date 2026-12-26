@@ -6,11 +6,11 @@ use crate::{
 };
 use mioui::{vec2, RichText as T, Sense, Ui};
 const RUN_LABELS: [&str; 5] = ["计算并比对", "生成清单", "验证清单", "开始转换", "合并分卷"];
-fn source(ui: &mut Ui, p: &Pal, t: &mut Tools) -> bool {
-    let manifest = t.mode == 2;
-    if t.paths.is_empty() {
+fn source(ui: &mut Ui, p: &Pal, t: &mut ToolScreen) -> bool {
+    let manifest = t.mode() == 2;
+    if t.paths().is_empty() {
         use widgets::Paper;
-        let (art, action, title, hint) = match t.mode {
+        let (art, action, title, hint) = match t.mode() {
             0 => (
                 Paper::Digest,
                 "选择文件",
@@ -47,10 +47,10 @@ fn source(ui: &mut Ui, p: &Pal, t: &mut Tools) -> bool {
     let mut pick = false;
     ui.horizontal(|ui| {
         ui.label(
-            T::new(if t.paths.len() > 1 {
-                format!("已选 {} 项", t.paths.len())
+            T::new(if t.paths().len() > 1 {
+                format!("已选 {} 项", t.paths().len())
             } else {
-                match t.mode {
+                match t.mode() {
                     2 => "校验清单",
                     3 => "源归档",
                     4 => "起始分卷",
@@ -63,8 +63,7 @@ fn source(ui: &mut Ui, p: &Pal, t: &mut Tools) -> bool {
         );
         ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
             if widgets::quiet_action(ui, p, "清空", false).clicked() {
-                t.set_paths(Vec::new(), ui.ctx().clone());
-                t.report.clear();
+                t.submit(ToolIntent::Clear, ui.ctx());
             }
             pick = widgets::toolbar_action(
                 ui,
@@ -87,19 +86,19 @@ fn source(ui: &mut Ui, p: &Pal, t: &mut Tools) -> bool {
         mioui::ScrollArea::vertical()
             .id_salt("tool-inputs")
             .max_height(3. * widgets::SOURCE_H)
-            .show_rows(ui, widgets::SOURCE_H, t.paths.len(), |ui, rows| {
+            .show_rows(ui, widgets::SOURCE_H, t.paths().len(), |ui, rows| {
                 for i in rows {
-                    let path = &t.paths[i];
+                    let path = &t.paths()[i];
                     let name = path.file_name().unwrap_or_default().to_string_lossy();
                     let size = t
-                        .sizes
+                        .sizes()
                         .get(i)
                         .copied()
                         .flatten()
                         .map(widgets::human_bytes)
                         .unwrap_or_else(|| "—".into());
-                    let kind = if t.mode == 4 {
-                        match convert::volume_kind(path) {
+                    let kind = if t.mode() == 4 {
+                        match t.volume_kind(i) {
                             Some(convert::VolumeKind::Numbered) => "数字分卷".into(),
                             Some(convert::VolumeKind::WinZip) => "WinZip 分卷".into(),
                             None => "无法识别的分卷格式".into(),
@@ -107,7 +106,7 @@ fn source(ui: &mut Ui, p: &Pal, t: &mut Tools) -> bool {
                     } else {
                         widgets::file_kind(&name, false)
                     };
-                    let icon = if t.mode >= 3 {
+                    let icon = if t.mode() >= 3 {
                         Ic::Zip
                     } else {
                         widgets::file_icon(&name, false)
@@ -136,43 +135,38 @@ fn source(ui: &mut Ui, p: &Pal, t: &mut Tools) -> bool {
     pick
 }
 
-fn password(ui: &mut Ui, p: &Pal, t: &mut Tools) {
+fn password(ui: &mut Ui, p: &Pal, t: &mut ToolScreen) {
+    let (password, show) = t.password();
     let edited = widgets::form_field(ui, p, "源归档密码", "", |ui| {
-        widgets::password_field(
-            ui,
-            p,
-            &mut t.password,
-            &mut t.reveal_password,
-            "未加密时留空",
-        )
+        widgets::password_field(ui, p, password, show, "未加密时留空")
     });
     if edited.changed() {
-        t.report.clear();
+        t.submit(ToolIntent::Invalidate, ui.ctx());
     }
 }
 
-fn options(ui: &mut Ui, p: &Pal, t: &mut Tools) {
-    match t.mode {
+fn options(ui: &mut Ui, p: &Pal, t: &mut ToolScreen) {
+    match t.mode() {
         0 => {
             let edited = widgets::form_field(ui, p, "期望摘要", "", |ui| {
                 widgets::sized_edit(
                     ui,
                     p,
                     ui.available_width(),
-                    mioui::TextEdit::singleline(&mut t.expected)
+                    mioui::TextEdit::singleline(t.expected_mut())
                         .hint_text("粘贴 SHA-256 或 BLAKE3，留空仅计算"),
                 )
             });
             if edited.changed() {
-                t.report.clear();
+                t.submit(ToolIntent::Invalidate, ui.ctx());
             }
-            if !t.expected.trim().is_empty() && t.paths.len() > 1 {
+            if t.comparing() && t.paths().len() > 1 {
                 widgets::warning(ui, p, "比对摘要时只需选择一个文件。");
             }
         }
         1 | 2 => (),
         3 => {
-            let mut fmt = t.format;
+            let mut fmt = t.format();
             widgets::field_pair(
                 ui,
                 widgets::FieldPair::FormatPassword,
@@ -189,15 +183,11 @@ fn options(ui: &mut Ui, p: &Pal, t: &mut Tools) {
                 },
                 |ui| password(ui, p, t),
             );
-            if fmt != t.format {
-                t.format = fmt;
-                t.report.clear();
+            if fmt != t.format() {
+                t.submit(ToolIntent::Format(fmt), ui.ctx());
             }
         }
-        4 if matches!(
-            t.paths.first().and_then(|path| convert::volume_kind(path)),
-            Some(convert::VolumeKind::Numbered)
-        ) => {}
+        4 if matches!(t.volume_kind(0), Some(convert::VolumeKind::Numbered)) => {}
         _ => {
             password(ui, p, t);
         }
@@ -218,22 +208,21 @@ fn output_line(ui: &mut Ui, p: &Pal, target: &Path) {
     }
 }
 
-fn run_row(ui: &mut Ui, p: &Pal, t: &Tools) -> bool {
-    let compare = t.mode == 0 && !t.expected.trim().is_empty();
-    let kind = t.paths.first().and_then(|path| convert::volume_kind(path));
-    let ready =
-        (t.mode != 4 || kind.is_some()) && !t.paths.is_empty() && (!compare || t.paths.len() == 1);
-    let label = if t.mode == 0 && !compare {
+fn run_row(ui: &mut Ui, p: &Pal, t: &ToolScreen) -> bool {
+    let compare = t.comparing();
+    let kind = t.volume_kind(0);
+    let ready = t.can_start();
+    let label = if t.mode() == 0 && !compare {
         "计算哈希"
     } else {
-        RUN_LABELS[t.mode]
+        RUN_LABELS[t.mode()]
     };
-    let (detail, note) = match t.mode {
+    let (detail, note) = match t.mode() {
         0 if compare => ("仅比对一个文件", ""),
         0 => ("计算 SHA-256 和 BLAKE3 摘要", ""),
-        1 | 3 if !t.paths.is_empty() => (
+        1 | 3 if !t.paths().is_empty() => (
             "同名文件不会被覆盖",
-            if t.mode == 3 {
+            if t.mode() == 3 {
                 "不保留原加密和注释"
             } else {
                 ""
@@ -249,7 +238,7 @@ fn run_row(ui: &mut Ui, p: &Pal, t: &Tools) -> bool {
         4 if kind == Some(convert::VolumeKind::WinZip) => {
             ("在源目录重建 ZIP 归档", "新归档不保留原加密和注释")
         }
-        4 if !t.paths.is_empty() => ("无法使用此文件合并分卷", "请选择 .001 或 .z01 分卷"),
+        4 if !t.paths().is_empty() => ("无法使用此文件合并分卷", "请选择 .001 或 .z01 分卷"),
         _ => (
             "数字分卷按序拼接，WinZip 分卷重建为 ZIP",
             "请确认末卷齐全，重建的 ZIP 不保留加密和注释",
@@ -274,17 +263,15 @@ fn tab_index(mode: usize) -> usize {
         _ => 0,
     }
 }
-pub(in crate::app) fn tabs(app: &mut crate::app::App, ui: &mut Ui, p: &Pal) -> usize {
-    let t = &mut app.tools;
+pub(in crate::app) fn tabs(app: &mut crate::app::Screen, ui: &mut Ui, p: &Pal) -> usize {
+    let t = &mut app.tools();
     #[cfg(feature = "shot")]
-    if let Ok(v) = std::env::var("MIO_TOOL_MODE") {
-        t.mode = v.parse::<usize>().unwrap_or(0).min(RUN_LABELS.len() - 1);
-    }
+    t.fixture_mode();
     ui.horizontal(|ui| {
         widgets::heading(ui, "文件工具");
         ui.add_space(16.);
         ui.add_enabled_ui(!t.busy(), |ui| {
-            let active = tab_index(t.mode);
+            let active = tab_index(t.mode());
             if let Some(i) = widgets::page_tabs(
                 ui,
                 p,
@@ -294,73 +281,39 @@ pub(in crate::app) fn tabs(app: &mut crate::app::App, ui: &mut Ui, p: &Pal) -> u
                 Some(108.),
             ) {
                 if i != active {
-                    t.switch([0, 3, 4][i], ui.ctx());
+                    t.submit(ToolIntent::Switch([0, 3, 4][i]), ui.ctx());
                 }
             }
         });
     });
-    tab_index(t.mode)
+    tab_index(t.mode())
 }
 
-pub(in crate::app) fn panel(app: &mut crate::app::App, ui: &mut Ui, p: &Pal) {
-    let t = &mut app.tools;
+pub(in crate::app) fn panel(app: &mut crate::app::Screen, ui: &mut Ui, p: &Pal) {
+    let t = &mut app.tools();
     #[cfg(feature = "shot")]
-    {
-        if std::env::var_os("MIO_TOOL_DEMO").is_some() && t.paths.is_empty() {
-            let first = std::env::var("MIO_INPUTS")
-                .ok()
-                .and_then(|v| v.split(';').next().map(str::to_owned))
-                .unwrap_or_default();
-            if !first.is_empty() {
-                t.paths = vec![PathBuf::from(first)];
-                if t.mode < 2 {
-                    t.paths.push(PathBuf::from("README.md"));
-                }
-                t.sizes = t
-                    .paths
-                    .iter()
-                    .map(|p| fs::metadata(p).ok().map(|m| m.len()))
-                    .collect();
-            }
-        }
-        if std::env::var_os("MIO_TOOL_REPORT").is_some() {
-            t.report = Report {
-                summary: "已计算 2 个文件".into(),
-                output: None,
-                rows: t
-                    .paths
-                    .iter()
-                    .map(|path| Record {
-                        path: path.clone(),
-                        status: "",
-                        issue: false,
-                        hashes: Some(["9f2c41d0b7a6e5c8".repeat(4), "41ab90e2c7f1d3a5".repeat(4)]),
-                    })
-                    .collect(),
-                failed: false,
-            };
-        }
-    }
-    if t.mode <= 2 {
+    t.sample();
+    let mut reveal = None;
+    if t.mode() <= 2 {
         ui.add_enabled_ui(!t.busy(), |ui| {
             if let Some(mode) = widgets::segmented_choice(
                 ui,
                 p,
                 "verification",
                 &["哈希比对", "生成清单", "验证清单"],
-                t.mode,
+                t.mode(),
                 Some(106.),
             ) {
-                t.switch(mode, ui.ctx());
+                t.submit(ToolIntent::Switch(mode), ui.ctx());
             }
         });
-        if !t.paths.is_empty() {
+        if !t.paths().is_empty() {
             ui.add_space(6.);
         }
     }
     let mut pick = false;
-    let mut stage = if t.mode <= 2 {
-        widgets::scroll_stage(ui, "verification-mode", t.mode)
+    let mut stage = if t.mode() <= 2 {
+        widgets::scroll_stage(ui, "verification-mode", t.mode())
     } else {
         ui.new_child(mioui::UiBuilder::new().id_salt("tool-form"))
     };
@@ -373,7 +326,7 @@ pub(in crate::app) fn panel(app: &mut crate::app::App, ui: &mut Ui, p: &Pal) {
                 .with_max_x(ui.max_rect().right()),
         );
 
-        widgets::refresh_content(ui, "tool-input", t.paths.is_empty());
+        widgets::refresh_content(ui, "tool-input", t.paths().is_empty());
         ui.add_enabled_ui(!t.busy(), |ui| {
             let available = ui.available_rect_before_wrap();
             let mut input = ui.new_child(
@@ -381,7 +334,7 @@ pub(in crate::app) fn panel(app: &mut crate::app::App, ui: &mut Ui, p: &Pal) {
                     .id_salt("tool-source")
                     .max_rect(available),
             );
-            let state = (t.mode, t.paths.len().min(3));
+            let state = (t.mode(), t.paths().len().min(3));
             pick = source(&mut input, p, t);
             let natural = input.min_rect().height();
             let height = widgets::transition_height(ui, "tool-source-height", state, natural);
@@ -391,12 +344,9 @@ pub(in crate::app) fn panel(app: &mut crate::app::App, ui: &mut Ui, p: &Pal) {
                     .with_max_y(available.top() + height.max(natural)),
             );
 
-            let numeric_join = t.mode == 4
-                && matches!(
-                    t.paths.first().and_then(|path| convert::volume_kind(path)),
-                    Some(convert::VolumeKind::Numbered)
-                );
-            if !matches!(t.mode, 1 | 2) && !numeric_join {
+            let numeric_join =
+                t.mode() == 4 && matches!(t.volume_kind(0), Some(convert::VolumeKind::Numbered));
+            if !matches!(t.mode(), 1 | 2) && !numeric_join {
                 ui.add_space(theme::GAP_1);
             }
             options(ui, p, t);
@@ -409,15 +359,16 @@ pub(in crate::app) fn panel(app: &mut crate::app::App, ui: &mut Ui, p: &Pal) {
         });
         ui.add_space(4.);
         widgets::hairline(ui, p);
-        widgets::refresh_content(ui, "tool-run", (t.running.is_some(), t.report.is_empty()));
-        if let Some((prog, _)) = &t.running {
+        widgets::refresh_content(ui, "tool-run", (t.busy(), t.report().is_empty()));
+        if let Some(prog) = t.progress() {
+            let mut cancel = false;
             ui.horizontal(|ui| {
                 ui.add(mioui::Label::new(T::new(prog.phase()).size(13.).color(p.text2)).truncate());
                 ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
                     if widgets::button_ex(ui, p, "取消", None, widgets::BtnKind::Ghost, true, 30.)
                         .clicked()
                     {
-                        prog.cancel();
+                        cancel = true;
                     }
                     ui.label(
                         T::new(format!("{:.0}%", prog.ratio().clamp(0., 1.) * 100.))
@@ -427,17 +378,27 @@ pub(in crate::app) fn panel(app: &mut crate::app::App, ui: &mut Ui, p: &Pal) {
                 });
             });
             widgets::progress_bar_ex(ui, p, prog.ratio(), 5., true);
+            if cancel {
+                t.submit(ToolIntent::Cancel, ui.ctx());
+            }
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(150));
         } else if run_row(ui, p, t) {
-            t.start(ui.ctx().clone());
+            t.submit(ToolIntent::Start, ui.ctx());
         }
-        if !t.report.is_empty() {
-            if std::mem::take(&mut t.reveal_result) {
+        if !t.report().is_empty() {
+            if t.reveal_result() {
                 let start = ui.next_widget_position();
                 let first = mioui::Rect::from_min_size(
                     start,
-                    vec2(1., if t.report.rows.is_empty() { 106. } else { 176. }),
+                    vec2(
+                        1.,
+                        if t.report().rows.is_empty() {
+                            106.
+                        } else {
+                            176.
+                        },
+                    ),
                 );
                 if first.bottom() > ui.clip_rect().bottom() {
                     ui.scroll_to_rect(first, None);
@@ -447,23 +408,34 @@ pub(in crate::app) fn panel(app: &mut crate::app::App, ui: &mut Ui, p: &Pal) {
             report(
                 ui,
                 p,
-                &t.report,
-                t.mode == 0 && t.report.output.is_none(),
+                t.report(),
+                t.mode() == 0 && t.report().output.is_none(),
                 &mut export,
+                &mut reveal,
             );
             if export {
-                t.export_snapshot(ui.ctx().clone());
+                t.submit(ToolIntent::Export, ui.ctx());
             }
         }
     });
     ui.advance_cursor_after_rect(stage.min_rect());
+    if let Some(file) = reveal {
+        app.file_intent(crate::app::FileIntent::Report(file));
+    }
     if pick {
         app.dispatch(ui.ctx(), super::super::Command::AddFiles);
         ui.ctx().request_repaint();
     }
 }
 
-fn report(ui: &mut Ui, p: &Pal, report: &Report, can_export: bool, export: &mut bool) {
+fn report(
+    ui: &mut Ui,
+    p: &Pal,
+    report: &Report,
+    can_export: bool,
+    export: &mut bool,
+    reveal: &mut Option<PathBuf>,
+) {
     widgets::refresh_content(ui, "tool-report-in", report.rows.len());
     ui.add_space(6.);
     let key = ui.id().with("copy-results");
@@ -478,7 +450,7 @@ fn report(ui: &mut Ui, p: &Pal, report: &Report, can_export: bool, export: &mut 
             .color(if report.failed { p.err } else { p.text }),
         );
         ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
-            let copied = widgets::acknowledged(ui, key, false);
+            let copied = mioui::motion::copy_acknowledged(ui, key);
             if widgets::toolbar_action(
                 ui,
                 p,
@@ -488,15 +460,14 @@ fn report(ui: &mut Ui, p: &Pal, report: &Report, can_export: bool, export: &mut 
             )
             .clicked()
             {
-                ui.ctx().copy_text(report.copy_text());
-                widgets::acknowledged(ui, key, true);
+                ui.ctx().request_copy(key, report.copy_text());
             }
             if can_export && report.rows.first().is_some_and(|r| r.hashes.is_some()) {
                 *export = widgets::toolbar_action(ui, p, Ic::Doc, "导出校验清单", false).clicked();
             }
             if let Some(file) = &report.output {
                 if widgets::toolbar_action(ui, p, Ic::Folder, "打开文件夹", false).clicked() {
-                    crate::sysdlg::reveal_dir(file);
+                    *reveal = Some(file.clone());
                 }
             }
             if report.rows.is_empty() || report.summary.chars().count() > 24 {

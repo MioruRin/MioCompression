@@ -7,6 +7,7 @@ use super::*;
 pub(super) fn pump(app: &mut App, ctx: &mioui::Context) {
     use std::sync::mpsc::TryRecvError;
 
+    transfer::poll(app, ctx);
     // 0) 收「应用改动」的回执
     let mut applied = None;
     if let Some(rx) = &app.pv.apply_rx {
@@ -23,14 +24,14 @@ pub(super) fn pump(app: &mut App, ctx: &mioui::Context) {
             Ok(msg) => {
                 app.pv.unstage_all();
                 app.pv.extensions = Default::default();
-                app.desk.directory_cache = None;
+                app.work.directory_cache = Default::default();
                 app.files.preview = None;
                 app.files.preview_rx = None;
                 app.pv.tex.clear();
                 app.pv.texts.clear();
                 app.pv.tried.clear();
                 app.pv.loading = None;
-                if app.desk.after_apply {
+                if app.work.after_apply {
                     close(app);
                     return;
                 }
@@ -40,8 +41,8 @@ pub(super) fn pump(app: &mut App, ctx: &mioui::Context) {
                 enter_dir(app, d);
             }
             Err(e) => {
-                app.desk.after_apply = false;
-                app.desk.quit = false;
+                app.work.after_apply = false;
+                app.work.quit = false;
                 app.pv.toast.post(e, true);
             }
         }
@@ -213,25 +214,18 @@ pub(super) fn pump(app: &mut App, ctx: &mioui::Context) {
                 let path = app.pv.path.clone();
                 let pw = app.pw.password.clone();
                 let req = name.clone();
-                let (tx, rx) = std::sync::mpsc::channel();
-                let ctx2 = ctx.clone();
-                std::thread::spawn(move || {
-                    let it = preview::Item {
+                let rx = mio_services::archives::peek(
+                    path,
+                    pw,
+                    preview::Item {
                         index: idx,
                         name: req,
                         is_dir: false,
                         size: sz,
                         mtime: mt,
-                    };
-                    let pk = match &path {
-                        Some(p) => {
-                            preview::peek::read(p, &it, (!pw.is_empty()).then_some(pw.as_str()))
-                        }
-                        None => Peek::Meta,
-                    };
-                    let _ = tx.send(pk);
-                    ctx2.request_repaint();
-                });
+                    },
+                    crate::app::wake(ctx),
+                );
                 app.pv.loading = Some((name, rx));
             }
         }
@@ -334,76 +328,16 @@ pub(super) fn start_search(app: &mut App, ctx: &mioui::Context) {
         return;
     };
     let pw = (!app.pw.password.is_empty()).then(|| app.pw.password.clone());
-    let (tx, rx) = std::sync::mpsc::channel();
     app.pv.hits = Some(Vec::new());
-    app.pv.search_rx = Some(rx);
-    let ctx2 = ctx.clone();
-    std::thread::spawn(move || {
-        let mut hits: Vec<preview::Item> = Vec::new();
-        scan(path, pw, &q, token, |it| filters.push(&mut hits, it));
-        filters.finish(&mut hits);
-        let _ = tx.send(hits);
-        ctx2.request_repaint();
-    });
+    app.pv.search_rx = Some(mio_services::archives::search(
+        path,
+        pw,
+        q,
+        token,
+        filters.criteria,
+        crate::app::wake(ctx),
+    ));
 }
-
-pub(super) fn scan(
-    path: PathBuf,
-    pw: Option<String>,
-    q: &str,
-    token: std::sync::Weak<()>,
-    mut visit: impl FnMut(preview::Item),
-) -> bool {
-    if preview::visit_zip_if_supported(&path, (!q.is_empty()).then_some(q), |item| {
-        if !item.is_dir {
-            visit(item);
-        }
-        token.strong_count() > 0
-    }) {
-        return true;
-    }
-    let mut queue = vec![String::new()];
-    let mut pages = 0;
-    let mut complete = true;
-    while let Some(dir) = queue.pop() {
-        let mut offset = 0;
-        loop {
-            if pages >= SEARCH_PAGES || token.strong_count() == 0 {
-                return false;
-            }
-            let (tx, rx) = std::sync::mpsc::channel();
-            preview::load_dir(path.clone(), dir.clone(), offset, pw.clone(), tx);
-            let Ok(preview::DirMsg::Page {
-                items,
-                subdirs,
-                more,
-                ..
-            }) = rx.recv()
-            else {
-                complete = false;
-                break;
-            };
-            if offset == 0 {
-                queue.extend(subdirs);
-            }
-            let n = items.len();
-            for item in items {
-                if !item.is_dir
-                    && (q.is_empty() || preview::base_of(&item.name).to_lowercase().contains(q))
-                {
-                    visit(item);
-                }
-            }
-            pages += 1;
-            if !more || n == 0 {
-                break;
-            }
-            offset += n;
-        }
-    }
-    complete
-}
-
 pub(super) fn enqueue(app: &mut App, name: &str) {
     if app.pv.queued.contains(name) || app.pv.tried.contains(name) || app.pv.queue.len() > 24 {
         return;

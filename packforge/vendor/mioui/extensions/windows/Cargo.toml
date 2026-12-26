@@ -1,0 +1,20 @@
+[package]
+name = "mioui-windows"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+default = ["backdrop", "file-drop", "file-drag"]
+backdrop = ["windows/Win32_Graphics_Dwm", "windows/Win32_UI_Controls"]
+file-drop = []
+file-drag = ["dep:windows-core", "windows/implement", "windows/Win32_System_Com", "windows/Win32_System_Ole", "windows/Win32_System_SystemServices", "windows/Win32_UI_Shell_Common"]
+
+[target.'cfg(windows)'.dependencies]
+mioui = { path = "../..", version = "=0.1.0", default-features = false }
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
+raw-window-handle = "0.6"
+winreg = "0.52"
+windows-core = { version = "0.58", optional = true }
+windows = { version = "0.58", features = ["UI_ViewManagement","Win32_Foundation"] }
+windows-sys = {version = "0.59", features = ["Win32_Foundation","Win32_Graphics_Gdi","Win32_UI_Shell","Win32_System_DataExchange","Win32_System_Memory","Win32_UI_WindowsAndMessaging"]}

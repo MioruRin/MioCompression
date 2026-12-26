@@ -1,11 +1,11 @@
 use super::*;
 use mioui::RichText as T;
-pub(super) fn about(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
-    let busy = matches!(app.ui.update, crate::update::State::Checking);
+pub(super) fn about(app: &mut Screen, ui: &mut mioui::Ui, p: &Pal) {
+    let busy = matches!(app.update_state(), crate::update::State::Checking);
     ui.add_space(6.);
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(Vec2::splat(68.), Sense::hover());
-        paint_logo(ui.painter(), &app.sys.logo, r);
+        paint_logo(ui.painter(), app.logo(), r);
         ui.add_space(theme::GAP_2);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 3.;
@@ -31,7 +31,7 @@ pub(super) fn about(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
             )
             .clicked()
             {
-                crate::update::open_url(crate::update::REPO_URL);
+                app.file_intent(crate::app::FileIntent::Project);
             }
         });
     });
@@ -39,7 +39,12 @@ pub(super) fn about(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
     widgets::hairline(ui, p);
     ui.add_space(6.);
     widgets::section_title(ui, p, "版本更新");
-    widgets::switch_row(ui, p, &mut app.ui.prefs.update_check, "启动时自动检查更新");
+    widgets::switch_row(
+        ui,
+        p,
+        &mut app.ui_mut().prefs.update_check,
+        "启动时自动检查更新",
+    );
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 12.;
         if widgets::button_ex(
@@ -53,11 +58,11 @@ pub(super) fn about(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
         )
         .clicked()
         {
-            app.start_update(ui.ctx());
+            app.task_intent(ui.ctx(), crate::app::TaskIntent::CheckUpdate);
         }
         use crate::update::State;
         // 状态与操作同一行右接，不再单独掉到按钮下面一行。
-        let status = match &app.ui.update {
+        let status = match app.update_state() {
             State::Idle => None,
             State::Checking => Some(("正在检查…".to_string(), p.text3)),
             State::Latest => Some(("已是最新版本".to_string(), p.ok)),
@@ -67,10 +72,10 @@ pub(super) fn about(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
         if let Some((s, c)) = status {
             ui.add(mioui::Label::new(T::new(s).size(12.).color(c)).truncate());
         }
-        if let State::Newer { tag, url, .. } = &app.ui.update {
+        if let State::Newer { tag, .. } = app.update_state() {
             let label = format!("下载新版本 {tag}");
             if widgets::inline_link(ui, p, &label).clicked() {
-                crate::update::open_url(url);
+                app.file_intent(crate::app::FileIntent::Release);
             }
         }
     });

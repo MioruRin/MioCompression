@@ -1,272 +1,176 @@
-use crate::engine::{error::check, Progress};
-use anyhow::{ensure, Context, Result};
-use std::{
-    fs,
-    io::Write,
-    path::{Path, PathBuf},
-    sync::{mpsc, Arc},
-};
-mod hashes;
-#[derive(Default)]
-struct Report {
-    summary: String,
-    output: Option<PathBuf>,
-    rows: Vec<Record>,
-    failed: bool,
-}
-struct Record {
-    path: PathBuf,
-    status: &'static str,
-    issue: bool,
-    hashes: Option<[String; 2]>,
-}
-impl Report {
-    fn message(summary: String, failed: bool) -> Self {
-        Self {
-            summary,
-            failed,
-            ..Self::default()
-        }
-    }
-    fn completed(verb: &str, dst: PathBuf) -> Self {
-        Self {
-            summary: format!("{verb}  {}", dst.display()),
-            output: Some(dst),
-            ..Default::default()
-        }
-    }
-    fn clear(&mut self) {
-        *self = Self::default();
-    }
-    fn is_empty(&self) -> bool {
-        self.summary.is_empty() && self.rows.is_empty()
-    }
-    fn copy_text(&self) -> String {
-        let mut s = self.summary.clone();
-        for row in &self.rows {
-            s.push('\n');
-            s.push_str(&row.path.to_string_lossy());
-            if !row.status.is_empty() {
-                s.push_str(" · ");
-                s.push_str(row.status);
-            }
-            if let Some([sha, b3]) = &row.hashes {
-                s.push_str(&format!("\nSHA-256  {sha}\nBLAKE3  {b3}"));
-            }
-        }
-        s
-    }
-}
-
-use crate::engine::{convert, Format};
+use crate::engine::convert;
+use mio_services::tools::{Report, ToolIntent, Tools as Model};
+use std::path::{Path, PathBuf};
+#[cfg(feature = "shot")]
+use {mio_services::tools::Record, std::fs};
 #[derive(Default)]
 pub(super) struct Tools {
-    pub(super) mode: usize,
-    paths: Vec<PathBuf>,
-    sizes: Vec<Option<u64>>,
-    size_rx: Option<mpsc::Receiver<Vec<Option<u64>>>>,
-    expected: String,
-    password: String,
+    model: Model,
     reveal_password: bool,
-    format: usize,
-    report: Report,
     reveal_result: bool,
-    running: Option<(Arc<Progress>, mpsc::Receiver<Report>)>,
 }
 impl Tools {
-    fn destination_format(&self) -> Format {
-        [Format::Zip, Format::SevenZ, Format::Tar, Format::Csa][self.format]
+    pub fn mode(&self) -> usize {
+        self.model.mode
     }
-    fn destination(&self) -> Option<PathBuf> {
-        let path = self.paths.first()?;
-        match self.mode {
-            1 => Some(path.with_file_name(hashes::LIST_NAME)),
-            3 => Some(convert::conversion_target(path, self.destination_format())),
-            4 => convert::merge_target(path),
-            _ => None,
+    fn reset(&mut self) {
+        self.reveal_password = false;
+        self.reveal_result = false
+    }
+    fn submit(&mut self, intent: ToolIntent, ctx: &mioui::Context) {
+        if !self.busy()
+            && matches!(
+                intent,
+                ToolIntent::Clear | ToolIntent::Switch(_) | ToolIntent::Start
+            )
+        {
+            self.reset()
         }
+        self.model.submit(intent, &super::wake(ctx));
     }
-
+    pub(super) fn screen(&mut self) -> ToolScreen<'_> {
+        ToolScreen::bind(self)
+    }
+    pub(super) fn drop_files(
+        &mut self,
+        paths: Vec<PathBuf>,
+        ctx: &mioui::Context,
+    ) -> Result<(), &'static str> {
+        self.model.drop_files(paths, &super::wake(ctx))?;
+        self.reset();
+        Ok(())
+    }
     pub(super) fn accept_selection(
         &mut self,
         mode: usize,
         paths: Vec<PathBuf>,
         ctx: &mioui::Context,
     ) {
-        if !paths.is_empty() && self.mode == mode && !self.busy() {
-            self.set_paths(paths, ctx.clone());
-            self.report.clear();
-        }
+        self.reset();
+        self.model.accept_selection(mode, paths, &super::wake(ctx))
     }
-
-    pub(super) fn drop_files(
-        &mut self,
-        paths: Vec<PathBuf>,
-        ctx: &mioui::Context,
-    ) -> Result<(), &'static str> {
-        if self.busy() {
-            return Err("请等待工具任务完成");
-        }
-        if self.mode >= 2 && paths.len() != 1 {
-            return Err("此工具一次只能处理一个文件");
-        }
-        if paths.iter().any(|p| !p.is_file()) {
-            return Err("请选择文件，不能添加文件夹或无法访问的路径");
-        }
-        self.accept_selection(self.mode, paths, ctx);
-        Ok(())
-    }
-
-    fn set_paths(&mut self, paths: Vec<PathBuf>, ctx: mioui::Context) {
-        self.reveal_password = false;
-        self.paths = paths;
-        self.reveal_result = false;
-        self.sizes.clear();
-        self.size_rx = None;
-        if self.paths.is_empty() {
-            return;
-        }
-        let files = self.paths.clone();
-        let (tx, rx) = mpsc::channel();
-        self.size_rx = Some(rx);
-        std::thread::spawn(move || {
-            let sizes = files
-                .iter()
-                .map(|path| fs::metadata(path).ok().map(|m| m.len()))
-                .collect();
-            if tx.send(sizes).is_ok() {
-                ctx.request_repaint();
-            }
-        });
-    }
-
     pub(super) fn mask_password(&mut self) {
-        self.reveal_password = false;
+        self.reveal_password = false
     }
     pub fn poll(&mut self) {
-        if let Some(rx) = &self.size_rx {
-            match rx.try_recv() {
-                Ok(sizes) => {
-                    self.sizes = sizes;
-                    self.size_rx = None;
-                }
-                Err(mpsc::TryRecvError::Disconnected) => self.size_rx = None,
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
-        }
-        if let Some((_, rx)) = &self.running {
-            self.report = match rx.try_recv() {
-                Ok(s) => s,
-                Err(mpsc::TryRecvError::Empty) => return,
-                Err(_) => Report::message("工具任务异常结束".into(), true),
-            };
-            self.running = None;
-            self.reveal_result = true;
-        }
-    }
-    pub fn cancel(&self) {
-        if let Some((p, _)) = &self.running {
-            p.cancel()
+        let was = self.model.busy();
+        self.model.poll();
+        if was && !self.model.busy() {
+            self.reveal_result = true
         }
     }
     pub fn busy(&self) -> bool {
-        self.running.is_some()
+        self.model.busy()
     }
-    fn switch(&mut self, next: usize, ctx: &mioui::Context) {
-        if next == self.mode || self.busy() {
-            return;
-        }
-        if next > 1 || self.mode > 1 {
-            self.set_paths(Vec::new(), ctx.clone());
-        }
-        self.report.clear();
-        self.password.clear();
-        self.expected.clear();
-        self.mode = next;
-    }
-    fn export_snapshot(&mut self, ctx: mioui::Context) {
-        if self.busy() || self.report.rows.is_empty() {
-            return;
-        }
-        let mut snapshot = std::mem::take(&mut self.report);
-        self.launch(ctx, move |p| {
-            snapshot.failed = false;
-            if let Err(e) = hashes::save_manifest(&mut snapshot, p) {
-                snapshot.failed = true;
-                snapshot.summary = format!("{e:#}");
-            }
-            Ok(snapshot)
-        });
-    }
-    fn launch(
-        &mut self,
-        ctx: mioui::Context,
-        run: impl FnOnce(&Arc<Progress>) -> Result<Report> + Send + 'static,
-    ) {
-        let (tx, rx) = mpsc::channel();
-        let p = Progress::new();
-        self.running = Some((p.clone(), rx));
-        std::thread::spawn(move || {
-            let result = run(&p);
-            let _ = tx.send(result.unwrap_or_else(|e| Report::message(format!("{e:#}"), true)));
-            ctx.request_repaint();
-        });
-    }
-    fn start(&mut self, ctx: mioui::Context) {
-        self.report.clear();
-        let paths = self.paths.clone();
-        let mode = self.mode;
-        let expected = self.expected.clone();
-        self.reveal_password = false;
-        let pw = self.password.clone();
-        let format = self.destination_format();
-        self.launch(ctx, move |p| match mode {
-            0 => hashes::compute(&paths, &expected, false, p),
-            1 => hashes::compute(&paths, "", true, p),
-            2 => hashes::verify_list(&paths[0], p),
-            3 => convert::convert(&paths[0], format, &pw, p)
-                .map(|dst| Report::completed("已转换", dst)),
-            _ => convert::merge(&paths[0], &pw, p).map(|dst| Report::completed("已合并", dst)),
-        });
+    pub fn cancel(&self) {
+        self.model.cancel()
     }
 }
+#[cfg(feature = "shot")]
+fn sample(t: &mut Model) {
+    if std::env::var_os("MIO_TOOL_DEMO").is_some() && t.paths.is_empty() {
+        let first = std::env::var("MIO_INPUTS")
+            .ok()
+            .and_then(|v| v.split(';').next().map(str::to_owned))
+            .unwrap_or_default();
+        if !first.is_empty() {
+            t.paths = vec![PathBuf::from(first)];
+            if t.mode < 2 {
+                t.paths.push(PathBuf::from("README.md"));
+            }
+            t.sizes = t
+                .paths
+                .iter()
+                .map(|p| fs::metadata(p).ok().map(|m| m.len()))
+                .collect();
+        }
+    }
+    if std::env::var_os("MIO_TOOL_REPORT").is_some() {
+        t.report = Report {
+            summary: "已计算 2 个文件".into(),
+            output: None,
+            rows: t
+                .paths
+                .iter()
+                .map(|path| Record {
+                    path: path.clone(),
+                    status: "",
+                    issue: false,
+                    hashes: Some(["9f2c41d0b7a6e5c8".repeat(4), "41ab90e2c7f1d3a5".repeat(4)]),
+                })
+                .collect(),
+            failed: false,
+        };
+    }
+}
+
 mod panel;
 pub(super) use panel::{panel, tabs};
 
-#[test]
-fn tool_file_sizes_follow_latest_selection() {
-    let ctx = mioui::Context::default();
-    let mut tools = Tools::default();
-    tools.set_paths(vec![PathBuf::from("Cargo.lock")], ctx.clone());
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-    tools.set_paths(vec![path.clone(), path.join("missing")], ctx.clone());
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    while tools.size_rx.is_some() && std::time::Instant::now() < end {
-        tools.poll();
-        std::thread::yield_now();
+mod access {
+    use super::*;
+    pub(in crate::app) struct ToolScreen<'a>(&'a mut Tools);
+    impl<'a> ToolScreen<'a> {
+        pub(super) fn bind(t: &'a mut Tools) -> Self {
+            Self(t)
+        }
     }
-    assert_eq!(
-        tools.sizes,
-        vec![Some(fs::metadata(path).unwrap().len()), None]
-    );
-    tools.set_paths(Vec::new(), ctx);
-    assert!(tools.sizes.is_empty());
+    impl ToolScreen<'_> {
+        pub(super) fn submit(&mut self, intent: ToolIntent, ctx: &mioui::Context) {
+            self.0.submit(intent, ctx)
+        }
+        pub(super) fn busy(&self) -> bool {
+            self.0.busy()
+        }
+        pub(super) fn comparing(&self) -> bool {
+            self.0.model.comparing()
+        }
+        pub(super) fn volume_kind(&self, index: usize) -> Option<convert::VolumeKind> {
+            self.0.model.volume_kind(index)
+        }
+        pub(super) fn can_start(&self) -> bool {
+            self.0.model.can_start()
+        }
+        pub(super) fn mode(&self) -> usize {
+            self.0.model.mode
+        }
+        pub(super) fn format(&self) -> usize {
+            self.0.model.format
+        }
+        pub(super) fn paths(&self) -> &[PathBuf] {
+            &self.0.model.paths
+        }
+        pub(super) fn sizes(&self) -> &[Option<u64>] {
+            &self.0.model.sizes
+        }
+        pub(super) fn report(&self) -> &Report {
+            &self.0.model.report
+        }
+        pub(super) fn destination(&self) -> Option<PathBuf> {
+            self.0.model.destination()
+        }
+        pub(super) fn expected_mut(&mut self) -> &mut String {
+            &mut self.0.model.expected
+        }
+        pub(super) fn password(&mut self) -> (&mut String, &mut bool) {
+            (&mut self.0.model.password, &mut self.0.reveal_password)
+        }
+        pub(super) fn reveal_result(&mut self) -> bool {
+            std::mem::take(&mut self.0.reveal_result)
+        }
+        pub(super) fn progress(&self) -> Option<crate::app::boundary::ProgressView> {
+            self.0.model.progress()
+        }
+        #[cfg(feature = "shot")]
+        pub(super) fn sample(&mut self) {
+            super::sample(&mut self.0.model)
+        }
+        #[cfg(feature = "shot")]
+        pub(super) fn fixture_mode(&mut self) {
+            if let Ok(v) = std::env::var("MIO_TOOL_MODE") {
+                self.0.model.mode = v.parse::<usize>().unwrap_or_default().min(4);
+            }
+        }
+    }
 }
-
-#[test]
-fn switching_verification_modes_retains_only_compatible_files() {
-    let ctx = mioui::Context::default();
-    let mut tools = Tools {
-        paths: vec!["input.zip".into()],
-        expected: "test".into(),
-        ..Default::default()
-    };
-    tools.switch(1, &ctx);
-    assert_eq!(tools.paths.len(), 1);
-    assert!(tools.expected.is_empty());
-    tools.switch(2, &ctx);
-    assert!(tools.paths.is_empty());
-    tools.paths.push("SHA256SUMS.txt".into());
-    tools.switch(3, &ctx);
-    assert!(tools.paths.is_empty());
-}
+pub(super) use access::ToolScreen;

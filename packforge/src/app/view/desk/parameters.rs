@@ -1,79 +1,5 @@
 //! 输出格式、压缩参数和保存位置。
 use super::*;
-fn profile(f: Format, n: usize) -> (Algo, i32) {
-    match f {
-        Format::Sfx | Format::Zip => (Algo::Deflate, [1, 5, 9][n]),
-        Format::SevenZ => (Algo::Xz, [1, 5, 9][n]),
-        _ => [(Algo::Lz4, 0), (Algo::Zstd, 3), (Algo::Xz, 9)][n],
-    }
-}
-fn preset(app: &mut App, n: usize) {
-    let (a, l) = profile(app.opt.format, n);
-    if !matches!(app.opt.format, Format::Sfx | Format::Zip | Format::SevenZ) {
-        app.set_algo(a);
-    }
-    app.opt.level = l;
-}
-fn parameters(o: &crate::app::Opt) -> String {
-    format!(
-        "{},{},{},{},{},{},{},{},{}",
-        o.algo.id(),
-        o.level,
-        o.threads,
-        o.block_mb,
-        o.verify as u8,
-        o.vol_mb,
-        o.solid as u8,
-        o.dict_mb,
-        o.codec
-    )
-}
-
-fn apply_parameters(app: &mut App, data: &str) -> bool {
-    let Ok(values) = data
-        .split(',')
-        .map(str::parse::<u32>)
-        .collect::<Result<Vec<_>, _>>()
-    else {
-        return false;
-    };
-    let [id, l, t, b, v, vol, s, d, ..] = values[..] else {
-        return false;
-    };
-    let Some(a) = u8::try_from(id).ok().and_then(Algo::from_id) else {
-        return false;
-    };
-    let o = &mut app.opt;
-    let f = o.format;
-    o.codec = values.get(8).copied().unwrap_or(0);
-    o.algo = a;
-    o.level = l.min(i32::MAX as u32) as i32;
-    o.threads = (t as usize).clamp(1, app.sys.hw.logical.max(1));
-    o.block_mb = b.clamp(1, 16);
-    o.verify = v == 1;
-    o.vol_mb = vol.min(f.vol_max_mb());
-    o.solid = s == 1;
-    o.dict_mb = d.clamp(1, 1536);
-    app.set_format(f);
-    true
-}
-
-pub(super) fn switch_format(app: &mut App, f: Format) {
-    // 当前格式随主配置保存，离开时另存一份，切换回来时恢复。
-    app.ui
-        .prefs
-        .last_options
-        .insert(app.opt.format.code().into(), parameters(&app.opt));
-    app.opt.codec = 0;
-    app.opt.vol_mb = 0;
-    app.set_format(f);
-    if let Some(data) = app.ui.prefs.last_options.get(f.code()).cloned() {
-        if apply_parameters(app, &data) {
-            return;
-        }
-    }
-    preset(app, 1);
-}
 
 use widgets::{field_note, form_field};
 
@@ -108,23 +34,9 @@ fn preference_row(ui: &mut Ui, p: &Pal, active: Option<usize>, suggest: bool) ->
         chosen
     }
 }
-fn formats(app: &mut App, ui: &mut Ui, p: &Pal) {
-    let mut f = app.opt.format;
-    let fixed = matches!(f, Format::Sfx | Format::Zip | Format::SevenZ);
-    let active = (0..3).find(|&i| {
-        let (algo, level) = profile(f, i);
-        level == app.opt.level && (fixed || algo == app.opt.algo)
-    });
-    let suggest_fast = !app.list().is_empty()
-        && app.list().iter().take(40).all(|v| {
-            v.extension().is_some_and(|e| {
-                matches!(
-                    e.to_string_lossy().to_ascii_lowercase().as_str(),
-                    "mp4" | "jpeg" | "jpg" | "7z" | "zip" | "png" | "webp" | "mkv" | "mp3"
-                )
-            })
-        })
-        && !(f == Format::Tar && app.opt.algo == Algo::Store);
+fn formats(app: &mut Screen, ui: &mut Ui, p: &Pal) {
+    let mut f = app.opt().format;
+    let (active, suggest_fast) = app.profile_hint();
     let (_, chosen) = widgets::field_pair(
         ui,
         widgets::FieldPair::FormatPreset,
@@ -149,25 +61,12 @@ fn formats(app: &mut App, ui: &mut Ui, p: &Pal) {
         },
         |ui| preference_row(ui, p, active, suggest_fast),
     );
-    let format_changed = f != app.opt.format;
-    if format_changed {
-        if !matches!(f, Format::Sfx | Format::Zip | Format::SevenZ)
-            && (app.desk.encrypt || !app.pw.comp_pw.is_empty() || !app.pw.comp_pw2.is_empty())
-        {
-            app.desk.pending = Some(f);
-        } else {
-            switch_format(app, f);
-        }
-    }
-    let f = app.opt.format;
-    if f == Format::Raw
-        && (app.list().len() > 1 || app.list().first().is_some_and(|v| v.is_dir()))
+    app.choose_profile(f, chosen);
+    let f = app.opt().format;
+    if app.needs_container()
         && widgets::inline_link(ui, p, "多项或文件夹建议使用 ZIP，点击切换").clicked()
     {
-        switch_format(app, Format::Zip);
-    }
-    if let Some(i) = chosen.filter(|_| !format_changed) {
-        preset(app, i);
+        app.choose_profile(Format::Zip, None);
     }
     let note = match f {
         Format::Sfx => "EXE 适用于 Windows x64",
@@ -178,80 +77,61 @@ fn formats(app: &mut App, ui: &mut Ui, p: &Pal) {
         field_note(ui, p, note)
     });
 }
-fn encryption(app: &mut App, ui: &mut Ui, p: &Pal) {
-    let f = app.opt.format;
-    if matches!(f, Format::Zip | Format::SevenZ | Format::Sfx) {
-        let mut en = app.desk.encrypt
-            || !app.pw.comp_pw.is_empty()
-            || !app.pw.comp_pw2.is_empty()
-            || (f == Format::SevenZ && app.opt.head_encrypt);
-        if widgets::switch_row(ui, p, &mut en, "文件加密   ·   AES-256") && !en {
-            clear_pw(app);
+fn encryption(app: &mut Screen, ui: &mut Ui, p: &Pal) {
+    if let Some(mut en) = app.encryption() {
+        if widgets::switch_row(ui, p, &mut en, "文件加密   ·   AES-256") {
+            app.set_encryption(en);
         }
-        app.desk.encrypt = en;
         widgets::reveal_area(ui, "password", en, |ui| {
             widgets::field_caption(ui, p, "密码");
-            widgets::password_field(
-                ui,
-                p,
-                &mut app.pw.comp_pw,
-                &mut app.pw.comp_show_pw,
-                "输入密码",
-            );
+            let pw = app.pw_mut();
+            widgets::password_field(ui, p, &mut pw.comp_pw, &mut pw.comp_show_pw, "输入密码");
             widgets::field_caption(ui, p, "确认密码");
             widgets::line_edit(
                 ui,
                 p,
-                TextEdit::singleline(&mut app.pw.comp_pw2)
-                    .password(!app.pw.comp_show_pw)
+                TextEdit::singleline(&mut pw.comp_pw2)
+                    .password(!pw.comp_show_pw)
                     .hint_text("确认密码")
                     .margin(theme::FIELD_PAD)
                     .desired_width(f32::INFINITY),
             );
 
+            widgets::reveal_area(ui, "head-encrypt", app.opt().solid_and_names(), |ui| {
+                widgets::check(ui, p, &mut app.opt_mut().head_encrypt, "同时加密文件名");
+            });
             widgets::reveal_area(
                 ui,
-                "head-encrypt",
-                f == Format::SevenZ
-                    || (f == Format::Sfx && app.opt.codec == 2 && app.opt.level > 0),
+                "mismatch",
+                app.pw().comp_pw != app.pw().comp_pw2,
                 |ui| {
-                    widgets::check(ui, p, &mut app.opt.head_encrypt, "同时加密文件名");
+                    ui.add(
+                        mioui::Label::new(T::new("两次输入的密码不一致").size(12.).color(p.err))
+                            .truncate(),
+                    );
                 },
             );
-            widgets::reveal_area(ui, "mismatch", app.pw.comp_pw != app.pw.comp_pw2, |ui| {
-                ui.add(
-                    mioui::Label::new(T::new("两次输入的密码不一致").size(12.).color(p.err))
-                        .truncate(),
-                );
-            });
         });
     }
 }
 
-fn advanced_section(app: &mut App, ui: &mut Ui, p: &Pal) {
-    let mut open = app.ui.prefs.advanced
+fn advanced_section(app: &mut Screen, ui: &mut Ui, p: &Pal) {
+    let mut open = app.ui().prefs.advanced
         || cfg!(feature = "shot") && std::env::var_os("MIO_ADVANCED").is_some();
-    let title = if app.opt.format == Format::Sfx {
+    let title = if app.opt().format == Format::Sfx {
         "高级与自解压设置"
-    } else if app.opt.format == Format::Raw {
+    } else if app.opt().format == Format::Raw {
         "高级设置"
     } else {
         "高级设置与分卷"
     };
     widgets::disclosure(ui, p, title, &mut open, |ui| advanced(app, ui, p));
-    app.ui.prefs.advanced = open;
-    if !open && app.opt.vol_mb != 0 && !matches!(app.opt.format, Format::Raw | Format::Sfx) {
-        caption(ui, p, format!("已开启分卷，每卷 {} MB", app.opt.vol_mb));
+    app.ui_mut().prefs.advanced = open;
+    if !open && app.opt().vol_mb != 0 && !matches!(app.opt().format, Format::Raw | Format::Sfx) {
+        caption(ui, p, format!("已开启分卷，每卷 {} MB", app.opt().vol_mb));
     }
 }
 
-pub(super) fn clear_pw(app: &mut App) {
-    app.pw.comp_pw.clear();
-    app.pw.comp_pw2.clear();
-    app.pw.comp_show_pw = false;
-    app.opt.head_encrypt = false;
-    app.desk.encrypt = false;
-}
 mod advanced;
 use advanced::advanced;
 
@@ -343,11 +223,16 @@ fn rail_keeps_position_across_presets_and_accepts_keyboard_and_double_click() {
 }
 
 /// 使用一个选择框表达互斥的目标目录策略，输入路径或浏览会切换到自定义目录。
-fn output_folder(app: &mut App, ui: &mut Ui, p: &Pal) {
-    let batch = app.ui.page == Page::Extract && app.list().len() > 1;
-    if app.quick {
+fn output_folder(app: &mut Screen, ui: &mut Ui, p: &Pal) {
+    let batch = app.ui().page == Page::Extract && app.list().len() > 1;
+    if app.quick() {
         if batch {
-            widgets::switch_row(ui, p, &mut app.desk.per_source, "使用各压缩包所在目录");
+            widgets::switch_row(
+                ui,
+                p,
+                &mut app.desk_mut().per_source,
+                "使用各压缩包所在目录",
+            );
         }
     } else {
         let source = if app.list().len() > 1 {
@@ -356,10 +241,10 @@ fn output_folder(app: &mut App, ui: &mut Ui, p: &Pal) {
             "源文件所在目录"
         };
         let choices = [(0, source), (1, "自定义目录"), (2, "各压缩包所在目录")];
-        let mut selected = if batch && app.desk.per_source {
+        let mut selected = if batch && app.desk().per_source {
             2
         } else {
-            usize::from(!app.opt.same_dir)
+            usize::from(!app.opt().same_dir)
         };
         form_field(
             ui,
@@ -377,14 +262,14 @@ fn output_folder(app: &mut App, ui: &mut Ui, p: &Pal) {
             },
         );
         if batch {
-            app.desk.per_source = selected == 2;
+            app.desk_mut().per_source = selected == 2;
         }
         if selected != 2 {
-            app.opt.same_dir = selected == 0;
+            app.opt_mut().same_dir = selected == 0;
         }
     }
-    let visible = !(batch && app.desk.per_source) && (app.quick || !app.opt.same_dir);
-    if app.quick && !batch {
+    let visible = !(batch && app.desk().per_source) && (app.quick() || !app.opt().same_dir);
+    if app.quick() && !batch {
         output_address(app, ui, p);
     } else {
         widgets::reveal_area(ui, "custom-output", visible, |ui| {
@@ -393,18 +278,18 @@ fn output_folder(app: &mut App, ui: &mut Ui, p: &Pal) {
     }
 }
 
-fn output_address(app: &mut App, ui: &mut Ui, p: &Pal) {
-    let mut value = if app.quick {
-        app.taskwin.qout.clone()
+fn output_address(app: &mut Screen, ui: &mut Ui, p: &Pal) {
+    let mut value = if app.quick() {
+        app.taskwin().qout.clone()
     } else {
-        app.opt.out_dir.clone()
+        app.opt().out_dir.clone()
     };
     let original = value.clone();
     let origin = ui.id().with("previous-output");
     let hint = app.resolve_out().display().to_string();
     let mut address =
         |ui: &mut Ui| widgets::address(ui, p, &mut value, &hint, false, theme::ui(13.));
-    let state = if app.quick {
+    let state = if app.quick() {
         form_field(ui, p, "保存位置", "", address)
     } else {
         ui.add_space(widgets::controls::LABEL_GAP - ui.spacing().item_spacing.y);
@@ -415,11 +300,11 @@ fn output_address(app: &mut App, ui: &mut Ui, p: &Pal) {
     }
     if state == widgets::Address::Cancelled {
         if let Some((same_dir, old)) = ui.data_mut(|d| d.remove_temp::<(bool, String)>(origin)) {
-            if app.quick {
-                app.taskwin.qout = old;
+            if app.quick() {
+                app.taskwin_mut().qout = old;
             } else {
-                app.opt.same_dir = same_dir;
-                app.opt.out_dir = old;
+                app.opt_mut().same_dir = same_dir;
+                app.opt_mut().out_dir = old;
             }
         }
         return;
@@ -428,11 +313,11 @@ fn output_address(app: &mut App, ui: &mut Ui, p: &Pal) {
         ui.data_mut(|d| {
             d.get_temp_mut_or_insert_with(origin, || {
                 (
-                    app.opt.same_dir,
-                    if app.quick {
+                    app.opt().same_dir,
+                    if app.quick() {
                         original.clone()
                     } else {
-                        app.opt.out_dir.clone()
+                        app.opt().out_dir.clone()
                     },
                 )
             });
@@ -441,20 +326,20 @@ fn output_address(app: &mut App, ui: &mut Ui, p: &Pal) {
         ui.data_mut(|d| d.remove::<(bool, String)>(origin));
     }
     if value != original {
-        if app.quick {
-            app.taskwin.qout = value;
+        if app.quick() {
+            app.taskwin_mut().qout = value;
         } else {
-            app.opt.out_dir = value;
-            app.opt.same_dir = false;
+            app.opt_mut().out_dir = value;
+            app.opt_mut().same_dir = false;
         }
     }
 }
 
-pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
-    let ext = app.ui.page == Page::Extract;
+pub(super) fn options(app: &mut Screen, ui: &mut Ui, p: &Pal) {
+    let ext = app.ui().page == Page::Extract;
     // 表单共享控件列和说明文字基线。
     widgets::controls::form_spacing(ui);
-    let gap = widgets::inspector_gap(ui.ctx().screen_rect().height(), app.quick);
+    let gap = widgets::inspector_gap(ui.ctx().screen_rect().height(), app.quick());
     ui.spacing_mut().item_spacing.y = gap;
     if !ext {
         ui.push_id("compression-settings", |ui| formats(app, ui, p));
@@ -469,7 +354,7 @@ pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
                 let field = widgets::line_edit(
                     ui,
                     p,
-                    TextEdit::singleline(&mut app.opt.out_name)
+                    TextEdit::singleline(&mut app.opt_mut().out_name)
                         .id_salt("output-name")
                         .hint_text(&name)
                         .margin(theme::FIELD_PAD)
@@ -481,6 +366,7 @@ pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
             },
         );
     } else {
+        let desk = app.desk_mut();
         widgets::field_pair(
             ui,
             widgets::FieldPair::Equal,
@@ -490,7 +376,7 @@ pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
                         ui,
                         p,
                         "route",
-                        &mut app.desk.extraction,
+                        &mut desk.extraction,
                         &[
                             (Route::Direct, "保留目录结构"),
                             (Route::Folders, "同名文件夹"),
@@ -505,7 +391,7 @@ pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
                         ui,
                         p,
                         "conflict",
-                        &mut app.desk.conflict,
+                        &mut desk.conflict,
                         &[
                             (None, "询问我"),
                             (Some(ConflictAct::Skip), "跳过"),
@@ -515,9 +401,9 @@ pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
                 })
             },
         );
-        let route = if app.desk.extraction.smart() {
+        let route = if app.desk().extraction.smart() {
             "智能解压仅在有多项内容时新建文件夹"
-        } else if app.desk.extraction.creates_folder() {
+        } else if app.desk().extraction.creates_folder() {
             "每个归档新建同名文件夹，重名时编号"
         } else {
             "保留内部目录，直接解压到保存位置"
@@ -529,18 +415,18 @@ pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
         widgets::reveal_area(
             ui,
             "overwrite",
-            app.desk.conflict == Some(ConflictAct::Overwrite),
+            app.desk().conflict == Some(ConflictAct::Overwrite),
             |ui| {
                 widgets::check(
                     ui,
                     p,
-                    &mut app.desk.remember_overwrite,
+                    &mut app.desk_mut().remember_overwrite,
                     "以后也直接覆盖同名文件",
                 );
                 widgets::warning(
                     ui,
                     p,
-                    if app.desk.remember_overwrite {
+                    if app.desk().remember_overwrite {
                         "后续解压将直接覆盖同名文件，不再询问。"
                     } else {
                         "仅本次任务直接覆盖同名文件。"
@@ -548,8 +434,8 @@ pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
                 );
             },
         );
-        if app.desk.conflict != Some(ConflictAct::Overwrite) {
-            app.desk.remember_overwrite = false;
+        if app.desk().conflict != Some(ConflictAct::Overwrite) {
+            app.desk_mut().remember_overwrite = false;
         }
     }
     ui.push_id("output", |ui| output_folder(app, ui, p));
@@ -560,56 +446,36 @@ pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
             ui.label(T::new("解压密码").font(theme::ui(13.)).color(p.text2));
             ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
                 if widgets::inline_link(ui, p, "密码库").clicked() {
-                    app.pw.picker = true;
-                    app.ui.pw_session += 1;
+                    app.pw_mut().picker = true;
+                    app.ui_mut().pw_session += 1;
                 }
                 if let [src] = app.list().as_slice() {
-                    if let Some(entry) = app.pw.vault.matching_archive(src) {
+                    if let Some(entry) = app.matching_archive(src) {
                         if widgets::inline_link(ui, p, "填入匹配密码")
-                            .on_hover_text(&entry.note)
+                            .on_hover_text(entry.note)
                             .clicked()
                         {
-                            let pw = entry.password.clone();
-                            let note = entry.note.clone();
-                            match app.pw.vault.touch(&pw) {
-                                Ok(()) => {
-                                    app.pw.save_note = note;
-                                    app.pw.password = pw;
-                                }
-                                Err(e) => app.toast(e, true),
-                            }
+                            app.fill_entry(entry.id, false);
                         }
                     }
                 }
             });
         });
         ui.add_space(widgets::controls::LABEL_GAP - ui.spacing().item_spacing.y);
-        widgets::password_field(
-            ui,
-            p,
-            &mut app.pw.password,
-            &mut app.pw.show_pw,
-            "未加密时留空",
-        );
+        let pw = app.pw_mut();
+        widgets::password_field(ui, p, &mut pw.password, &mut pw.show_pw, "未加密时留空");
         ui.add_space(3. - ui.spacing().item_spacing.y);
         ui.horizontal_wrapped(|ui| {
-            if widgets::check(ui, p, &mut app.pw.save_pw, "记住密码").changed()
-                && app.pw.save_pw
-                && app.pw.save_note.is_empty()
-            {
-                app.pw.save_note = app
-                    .list()
-                    .first()
-                    .map(|v| engine::archive::base_stem(v))
-                    .unwrap_or_default();
+            if widgets::check(ui, p, &mut app.pw_mut().save_pw, "记住密码").changed() {
+                app.password_save_changed();
             }
         });
-        widgets::reveal_area(ui, "save-password", app.pw.save_pw, |ui| {
+        widgets::reveal_area(ui, "save-password", app.pw().save_pw, |ui| {
             widgets::field_caption(ui, p, "密码备注（必填）");
             widgets::line_edit(
                 ui,
                 p,
-                TextEdit::singleline(&mut app.pw.save_note)
+                TextEdit::singleline(&mut app.pw_mut().save_note)
                     .hint_text("保存备注（必填）")
                     .margin(theme::FIELD_PAD)
                     .desired_width(f32::INFINITY),
@@ -621,13 +487,10 @@ pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
         ui.add_space(7. - ui.spacing().item_spacing.y);
         encryption(app, ui, p);
     }
-    if !ext
-        && matches!(app.opt.format, Format::Zip | Format::SevenZ | Format::Sfx)
-        && !app.desk.encrypt
-    {
+    if !ext && app.encryption() == Some(false) {
         ui.add_space(4. - ui.spacing().item_spacing.y);
     }
-    widgets::switch_row(ui, p, &mut app.opt.open_after, "完成后打开文件夹");
+    widgets::switch_row(ui, p, &mut app.opt_mut().open_after, "完成后打开文件夹");
     if !ext {
         widgets::form_divider(ui, p);
         ui.add_space(7. - ui.spacing().item_spacing.y);

@@ -1,9 +1,15 @@
 use super::*;
 
-pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_width: f32) {
+pub(super) fn draw_content(
+    app: &mut ArchiveScreen,
+    sk: &mut Sk,
+    p: &Pal,
+    r: Rect,
+    target_width: f32,
+) {
     // 头加密 7z：给一个原地解锁卡，输入密码后立即重试目录读取
     widgets::work_area(sk.ui.ctx(), r);
-    let locked = match &app.pv.data {
+    let locked = match app.data() {
         preview::Preview::Locked { wrong } => Some(*wrong),
         _ => None,
     };
@@ -19,19 +25,14 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
             ui.label(mioui::RichText::new("目录已加密").font(theme::semibold(16.)));
         });
         let field = widgets::form_field(ui, p, "解压密码", "", |ui| {
-            widgets::password_field(
-                ui,
-                p,
-                &mut app.pw.password,
-                &mut app.pw.show_pw,
-                "输入密码以查看目录",
-            )
+            let (password, show) = app.password();
+            widgets::password_field(ui, p, password, show, "输入密码以查看目录")
         });
         if wrong {
             widgets::warning(ui, p, "密码不正确，请重新输入。");
         }
         let enter = field.lost_focus() && ui.input(|i| i.key_pressed(mioui::Key::Enter));
-        let ready = !app.pw.password.is_empty();
+        let ready = app.has_password();
         let clicked = ui
             .allocate_ui_with_layout(
                 Vec2::new(width, 34.),
@@ -40,17 +41,11 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
             )
             .inner;
         if ready && (clicked || enter) {
-            app.pv.data = preview::Preview::List {
-                items: Vec::new(),
-                files: 0,
-                bytes: 0,
-                more: false,
-            };
-            enter_dir(app, app.pv.dir.clone());
+            app.unlock();
         }
         return;
     }
-    if let preview::Preview::Info { lines, note } = &app.pv.data {
+    if let preview::Preview::Info { lines, note } = app.data() {
         let h = if lines.is_empty() {
             (wrap_lines(sk.ui, note, &theme::ui(12.), 416.).len() as f32 * 20. + 48.)
                 .clamp(76., 230.)
@@ -106,33 +101,32 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
         return;
     }
 
-    if app.pv.hits.is_some() {
+    if app.hits().is_some() {
         search_results(app, sk, p, r);
         return;
     }
 
     // Keep this page alive while handling navigation. Do not copy every
     // loaded filename on every hover or animation tick.
-    let dirs = app.pv.subdirs.clone();
-    let files = app.pv.rows.clone();
+    let dirs = app.subdirs().clone();
+    let files = app.rows().clone();
 
     // 面包屑
     let crumb = Rect::from_min_size(r.min, Vec2::new(r.width(), CRUMB_H));
     let cy = crumb.center().y;
     let up = Rect::from_center_size(Pos2::new(crumb.left() + 28., cy), Vec2::splat(28.));
-    if !app.pv.dir.is_empty() {
+    if !app.dir().is_empty() {
         if sk
             .icon_action(up, mioui::Id::new("up-dir"), Ic::ArrowUp, p.accent)
             .on_hover_text("上一级目录")
             .clicked()
         {
             let dir = app
-                .pv
-                .dir
+                .dir()
                 .rsplit_once('/')
                 .map(|d| d.0.to_owned())
                 .unwrap_or_default();
-            enter_dir(app, dir);
+            app.enter(dir);
             return;
         }
     } else {
@@ -148,25 +142,25 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
         switch,
         32.,
         2,
-        usize::from(app.pv.grid),
+        usize::from(app.grid()),
     );
-    if seg_cell(sk, first, Ic::List, !app.pv.grid, "列表视图") {
-        app.pv.grid = false;
+    if seg_cell(sk, first, Ic::List, !app.grid(), "列表视图") {
+        *app.grid_mut() = false;
     }
     if seg_cell(
         sk,
         first.translate(Vec2::new(32., 0.)),
         Ic::Grid,
-        app.pv.grid,
+        app.grid(),
         "网格视图",
     ) {
-        app.pv.grid = true;
+        *app.grid_mut() = true;
     }
     let path_area = Rect::from_min_max(
         crumb.min + Vec2::new(40., 0.),
         crumb.max - Vec2::new(84., 0.),
     );
-    if app.pv.dir.is_empty() {
+    if app.dir().is_empty() {
         let count = dirs.len() + files.len();
         let text = format!("归档根目录   ·   {count} 项");
         sk.painter().text(
@@ -176,8 +170,8 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
             theme::ui(13.),
             p.text2,
         );
-    } else if let Some(dir) = widgets::breadcrumbs(sk.ui, p, path_area, &app.pv.name, &app.pv.dir) {
-        enter_dir(app, dir);
+    } else if let Some(dir) = widgets::breadcrumbs(sk.ui, p, path_area, app.name(), app.dir()) {
+        app.enter(dir);
         return;
     }
     let list = Rect::from_min_max(Pos2::new(r.left(), r.top() + CRUMB_H), r.max);
@@ -185,18 +179,18 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
     let mut stage = widgets::stage(
         &mut box_ui,
         "archive-content",
-        (&app.pv.path, &app.pv.dir, app.pv.grid),
-        widgets::Route::Directory(app.pv.dir.split('/').filter(|s| !s.is_empty()).count()),
+        (app.path(), app.dir(), app.grid()),
+        widgets::Route::Directory(app.dir().split('/').filter(|s| !s.is_empty()).count()),
     );
     let list = stage.max_rect();
-    stage.set_display_cache(Some(&app.pv.entry_labels));
+    stage.set_display_cache(Some(app.entry_labels()));
     let sk = &mut Sk::new(&mut stage, sk.pal, sk.o, sk.k);
     if dirs.is_empty() && files.is_empty() {
         sk.text(
             list.center().x,
             list.center().y,
             Align2::CENTER_CENTER,
-            if app.pv.dir_rx.is_some() {
+            if app.directory_loading() {
                 "正在读取目录…"
             } else {
                 "这个文件夹是空的"
@@ -206,7 +200,7 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
         );
         return;
     }
-    let want_more = if app.pv.grid {
+    let want_more = if app.grid() {
         let clip = sk.ui.clip_rect();
         sk.ui.set_clip_rect(clip.intersect(list));
         let more = grid(app, sk, p, list, &dirs, &files, target_width);
@@ -216,14 +210,14 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
         table(app, sk, p, list, &dirs, &files)
     };
     // 看到底部才取下一页：内存里只保留看过的页
-    if want_more && app.pv.dir_more && app.pv.dir_rx.is_none() {
-        let off = app.pv.rows.len();
-        request_dir(app, off);
+    if want_more && app.dir_more() && !app.directory_loading() {
+        let off = app.rows().len();
+        app.request(off);
     }
 
     // 拖动文件悬停在窗口上：底部给一块虚线提示，说明拖进来是「加入暂存」
     let hovering = sk.ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
-    if hovering && app.pv.editable {
+    if hovering && app.editable() {
         let zone = Rect::from_min_size(
             Pos2::new(list.left() + 12.0, list.bottom() - 52.0),
             Vec2::new(list.width() - 24.0, 40.0),
@@ -243,10 +237,10 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
 
 /// 虚线框：mioui 只有实线描边，这里按 9 px 一段自己画。
 /// 搜索结果：整个归档的扁平列表（只列文件，单击选中、双击打开）。
-fn search_results(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
-    let count = app.pv.hits.as_ref().map_or(0, Vec::len);
+fn search_results(app: &mut ArchiveScreen, sk: &mut Sk, p: &Pal, r: Rect) {
+    let count = app.hits().as_ref().map_or(0, Vec::len);
     let head = Rect::from_min_size(r.min, Vec2::new(r.width(), CRUMB_H));
-    let q = app.pv.query.clone();
+    let q = app.query().clone();
     // 关键词可能很长：给右侧「清除」留 84，文字按剩余宽度收口
     sk.text_clip(
         head.left() + 16.0,
@@ -274,12 +268,9 @@ fn search_results(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         Vec2::new(56.0, 28.0),
     );
     if sk.button(cr, "清除", None, Btn::Ghost).clicked() {
-        app.pv.query.clear();
-        app.pv.filters = Default::default();
-        app.pv.search_token = Default::default();
-        app.pv.search_rx = None;
-        app.pv.sel.clear();
-        app.pv.hits = None;
+        app.query_mut().clear();
+        *app.filters_mut() = Default::default();
+        app.search(sk.ui.ctx());
         return;
     }
     let list = Rect::from_min_max(Pos2::new(r.left(), r.top() + CRUMB_H), r.max);
@@ -287,18 +278,18 @@ fn search_results(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
     let mut stage = widgets::stage(
         &mut box_ui,
         "archive-content",
-        (&app.pv.path, &app.pv.dir, app.pv.grid),
-        widgets::Route::Directory(app.pv.dir.split('/').filter(|s| !s.is_empty()).count()),
+        (app.path(), app.dir(), app.grid()),
+        widgets::Route::Directory(app.dir().split('/').filter(|s| !s.is_empty()).count()),
     );
     let list = stage.max_rect();
-    stage.set_display_cache(Some(&app.pv.entry_labels));
+    stage.set_display_cache(Some(app.entry_labels()));
     let sk = &mut Sk::new(&mut stage, sk.pal, sk.o, sk.k);
     if count == 0 {
         sk.text(
             list.center().x,
             list.center().y,
             Align2::CENTER_CENTER,
-            if app.pv.search_rx.is_some() {
+            if app.searching() {
                 "正在搜索…"
             } else {
                 "没有匹配的条目"
@@ -339,7 +330,7 @@ fn search_results(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
             .interact(cell, mioui::Id::new(("pv-sort", column)), Sense::click())
             .on_hover_cursor(mioui::CursorIcon::PointingHand)
             .on_hover_text("按此列排序，再次点击切换方向");
-        let f = &mut app.pv.filters;
+        let f = app.filters_mut();
         if f.order == column || resp.hovered() {
             let descending = if f.order == column {
                 f.reverse
@@ -357,7 +348,7 @@ fn search_results(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         }
         if resp.clicked() {
             f.sort_column(column);
-            start_search(app, &resp.ctx);
+            app.search(&resp.ctx);
             return;
         }
     }
@@ -373,7 +364,7 @@ fn search_results(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
     };
     for i in first..last {
         let row = row_at(i);
-        let Some(file) = app.pv.hits.as_ref().and_then(|v| v.get(i)) else {
+        let Some(file) = app.hits().as_ref().and_then(|v| v.get(i)) else {
             break;
         };
         let name = file.name.clone();

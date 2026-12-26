@@ -90,7 +90,7 @@ fn candidates() -> Vec<PathBuf> {
     #[cfg(debug_assertions)]
     v.push(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("native")
+            .join("../native")
             .join("x64")
             .join("7z.dll"),
     );

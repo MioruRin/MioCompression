@@ -1,7 +1,7 @@
 //! 输入清单、行内操作和多选。
 use super::*;
 
-fn toolbar(app: &mut App, ui: &mut Ui, p: &Pal, ext: bool, n: usize) {
+fn toolbar(app: &mut Screen, ui: &mut Ui, p: &Pal, ext: bool, n: usize) {
     let compact = ui.available_width() < 440.;
     ui.horizontal(|ui| {
         heading(
@@ -49,7 +49,7 @@ fn toolbar(app: &mut App, ui: &mut Ui, p: &Pal, ext: bool, n: usize) {
     });
 }
 
-fn selection_bar(app: &mut App, ui: &mut Ui, p: &Pal, n: usize) {
+fn selection_bar(app: &mut Screen, ui: &mut Ui, p: &Pal, n: usize) {
     let chosen = app.edit().selected.len();
     let undo = app.edit().undo_count();
     let wide = ui.available_width() >= 460.;
@@ -62,7 +62,7 @@ fn selection_bar(app: &mut App, ui: &mut Ui, p: &Pal, n: usize) {
             caption(
                 ui,
                 p,
-                if app.ui.page == Page::Extract {
+                if app.ui().page == Page::Extract {
                     "源归档"
                 } else {
                     "待压缩文件"
@@ -116,9 +116,9 @@ fn selection_bar(app: &mut App, ui: &mut Ui, p: &Pal, n: usize) {
     });
 }
 
-pub(super) fn files(app: &mut App, ui: &mut Ui, p: &Pal, ext: bool) {
+pub(super) fn files(app: &mut Screen, ui: &mut Ui, p: &Pal, ext: bool) {
     let n = app.list().len();
-    ui.set_display_cache(Some(&app.ui.page_labels));
+    ui.set_display_cache(Some(&app.ui().page_labels));
     toolbar(app, ui, p, ext, n);
     let n = app.list().len();
     let mut scene = widgets::stage(
@@ -183,9 +183,9 @@ pub(super) fn action_width(width: f32) -> f32 {
     }
 }
 pub(super) const ROW_ACTIONS_W: f32 = 78.;
-pub(super) fn rows(app: &mut App, ui: &mut Ui, p: &Pal) {
+pub(super) fn rows(app: &mut Screen, ui: &mut Ui, p: &Pal) {
     // 快捷窗口会直接调用行列表，离开列表后不向表单传播。
-    ui.set_display_cache(Some(&app.ui.page_labels));
+    ui.set_display_cache(Some(&app.ui().page_labels));
     let n = app.list().len();
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.;
@@ -195,7 +195,7 @@ pub(super) fn rows(app: &mut App, ui: &mut Ui, p: &Pal) {
             .auto_shrink([false, true])
             .show_rows(
                 ui,
-                if app.quick {
+                if app.quick() {
                     widgets::FILE_ROW_H
                 } else {
                     widgets::SOURCE_H
@@ -217,7 +217,7 @@ pub(super) fn rows(app: &mut App, ui: &mut Ui, p: &Pal) {
             );
     });
 }
-fn row(app: &mut App, ui: &mut Ui, p: &Pal, i: usize, placement: widgets::Placement) {
+fn row(app: &mut Screen, ui: &mut Ui, p: &Pal, i: usize, placement: widgets::Placement) {
     let path = app.list()[i].clone();
     let (name, kind) = app.input_label(&path);
     let kind = if kind.is_empty() {
@@ -225,14 +225,12 @@ fn row(app: &mut App, ui: &mut Ui, p: &Pal, i: usize, placement: widgets::Placem
     } else {
         kind
     };
-    let folder = app.ui.page != Page::Extract && path.is_dir();
-    let arc = !folder
-        && (app.ui.page == Page::Extract
-            || matches!(preview::kind_of(&name, false), preview::Kind::Archive));
+    let folder = app.input_is_folder(&path);
+    let arc = app.input_is_archive(&path, &name);
 
     ui.push_id(mioui::Id::new(&path), |ui| {
         let w = ui.available_width();
-        let height = if app.quick {
+        let height = if app.quick() {
             widgets::FILE_ROW_H
         } else {
             widgets::SOURCE_H
@@ -241,8 +239,8 @@ fn row(app: &mut App, ui: &mut Ui, p: &Pal, i: usize, placement: widgets::Placem
         let actions = action_width(w);
         let narrow = actions < ROW_ACTIONS_W;
         let rect = placement.apply(ui, rect);
-        let selected = !app.quick && app.edit().selected.contains(&i);
-        let hot = if app.quick {
+        let selected = !app.quick() && app.edit().selected.contains(&i);
+        let hot = if app.quick() {
             1.
         } else {
             widgets::file_surface(ui, p, rect, selected)
@@ -259,7 +257,7 @@ fn row(app: &mut App, ui: &mut Ui, p: &Pal, i: usize, placement: widgets::Placem
             kind: &kind,
             size: &size,
         };
-        let cropped = if app.quick {
+        let cropped = if app.quick() {
             widgets::file_cells(ui, p, rect, actions, entry)
         } else {
             widgets::input_item(ui, p, rect.with_max_x(rect.right() - actions), entry, &path)
@@ -268,21 +266,21 @@ fn row(app: &mut App, ui: &mut Ui, p: &Pal, i: usize, placement: widgets::Placem
         let r = ui
             .interact(hit, ui.id().with("name"), Sense::click())
             .on_hover_cursor(mioui::CursorIcon::PointingHand);
-        let r = if cropped || !app.quick {
+        let r = if cropped || !app.quick() {
             r.on_hover_text(path.display().to_string())
         } else {
             r
         };
         widgets::focus_ring(ui, p, &r);
         let m = ui.input(|i| i.modifiers);
-        if !app.quick && r.clicked() {
+        if !app.quick() && r.clicked() {
             app.dispatch(ui.ctx(), Command::Select(i, m.command, m.shift));
         }
-        if (app.quick && r.clicked()) || (r.double_clicked() && !m.command && !m.shift) {
+        if (app.quick() && r.clicked()) || (r.double_clicked() && !m.command && !m.shift) {
             if arc {
-                previewwin::open(app, path.clone());
+                app.show_archive(path.clone());
             } else {
-                locate(&path);
+                app.file_intent(crate::app::FileIntent::Locate(path.clone()));
             }
         }
 
@@ -352,12 +350,18 @@ fn row(app: &mut App, ui: &mut Ui, p: &Pal, i: usize, placement: widgets::Placem
                 r.secondary_clicked(),
             ) {
                 match choice {
-                    Locate => locate(&path),
+                    Locate => app.file_intent(crate::app::FileIntent::Locate(path.clone())),
                     Remove => app.dispatch(ui.ctx(), Command::RemoveOne(i)),
-                    Browse => previewwin::open(app, path.clone()),
-                    Verify => app.start_verify(path.clone()),
-                    Extract => app.extract_archive_here(path.clone()),
-                    Repack => app.compress_now(ui.ctx(), vec![path.clone()]),
+                    Browse => app.show_archive(path.clone()),
+                    Verify => {
+                        app.task_intent(ui.ctx(), crate::app::TaskIntent::VerifyPath(path.clone()))
+                    }
+                    Extract => {
+                        app.task_intent(ui.ctx(), crate::app::TaskIntent::ExtractHere(path.clone()))
+                    }
+                    Repack => {
+                        app.task_intent(ui.ctx(), crate::app::TaskIntent::Repack(path.clone()))
+                    }
                 }
             }
         } else if widgets::file_action(
@@ -374,16 +378,7 @@ fn row(app: &mut App, ui: &mut Ui, p: &Pal, i: usize, placement: widgets::Placem
         )
         .clicked()
         {
-            locate(&path);
+            app.file_intent(crate::app::FileIntent::Locate(path.clone()));
         }
     });
-}
-fn locate(path: &std::path::Path) {
-    if path.is_dir() {
-        crate::sysdlg::reveal_dir(path);
-    } else {
-        let _ = std::process::Command::new("explorer.exe")
-            .arg(format!("/select,{}", path.display()))
-            .spawn();
-    }
 }

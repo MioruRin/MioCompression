@@ -1,127 +1,24 @@
 use super::*;
+mod query;
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Filters {
     pub expanded: bool,
-    min: u32,
-    max: u32,
-    days: u32,
-    ext: String,
-    pub(super) order: usize,
-    pub(super) reverse: bool,
+    pub criteria: Criteria,
 }
-fn suffix(s: &str) -> &str {
-    preview::base_of(s)
-        .rsplit_once('.')
-        .map_or("", |(_, ext)| ext)
-}
-impl Filters {
-    pub(super) fn sort_column(&mut self, column: usize) {
-        self.reverse = if self.order == column {
-            !self.reverse
-        } else {
-            matches!(column, 1 | 2)
-        };
-        self.order = column;
-    }
-
-    pub fn active(&self) -> bool {
-        self.min + self.max + self.days > 0
-            || !self.ext.is_empty()
-            || self.order != 0
-            || self.reverse
-    }
-    pub fn push(&self, hits: &mut Vec<preview::Item>, it: preview::Item) {
-        if it.is_dir
-            || it.size < u64::from(self.min) << 20
-            || (self.max != 0 && it.size > u64::from(self.max) << 20)
-        {
-            return;
-        }
-        let ext = self.ext.trim().trim_start_matches('.');
-        if !self.ext.is_empty() && suffix(&it.name).to_lowercase() != ext.to_lowercase() {
-            return;
-        }
-        if self.days != 0 {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs() as i64;
-            if it
-                .mtime
-                .is_none_or(|t| t < now - i64::from(self.days) * 86400)
-            {
-                return;
-            }
-        }
-        hits.push(it);
-        if hits.len() >= SEARCH_CAP * 2 {
-            self.finish(hits)
-        }
-    }
-    pub fn finish(&self, hits: &mut Vec<preview::Item>) {
-        hits.sort_by(|a, b| {
-            let c = match self.order {
-                1 => a.size.cmp(&b.size),
-                2 => a.mtime.cmp(&b.mtime),
-                3 => suffix(&a.name)
-                    .to_lowercase()
-                    .cmp(&suffix(&b.name).to_lowercase()),
-                _ => a.name.cmp(&b.name),
-            };
-            (if self.reverse { c.reverse() } else { c }).then(a.name.cmp(&b.name))
-        });
-        hits.truncate(SEARCH_CAP)
+impl std::ops::Deref for Filters {
+    type Target = Criteria;
+    fn deref(&self) -> &Self::Target {
+        &self.criteria
     }
 }
-#[derive(Default)]
-pub(super) struct Extensions {
-    values: Vec<String>,
-    search: String,
-    ready: bool,
-    partial: bool,
-    token: std::sync::Arc<()>,
-    rx: Option<Receiver<(Vec<String>, bool)>>,
+impl std::ops::DerefMut for Filters {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.criteria
+    }
 }
-
+pub(super) use query::Extensions;
 impl Extensions {
-    fn update(&mut self, path: PathBuf, pw: Option<String>, ctx: &mioui::Context) {
-        if self.ready {
-            return;
-        }
-        if let Some(rx) = &self.rx {
-            match rx.try_recv() {
-                Ok((values, complete)) => {
-                    self.values = values;
-                    self.partial = !complete;
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => return,
-                Err(_) => self.partial = true,
-            }
-            self.ready = true;
-            self.rx = None;
-            return;
-        }
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.rx = Some(rx);
-        let token = std::sync::Arc::downgrade(&self.token);
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let mut names = std::collections::BTreeSet::new();
-            let complete = loader::scan(path, pw, "", token, |item| {
-                names.insert(suffix(&item.name).to_lowercase());
-            });
-            let _ = tx.send((names.into_iter().collect(), complete));
-            ctx.request_repaint();
-        });
-    }
-
-    fn matches(&self) -> Vec<&String> {
-        let q = self.search.trim().trim_start_matches('.').to_lowercase();
-        self.values
-            .iter()
-            .filter(|s| s.contains(&q) || (s.is_empty() && "无扩展名".contains(&q)))
-            .collect()
-    }
+    // 扩展名列表由独立查询控制器加载。
     fn show(&mut self, ui: &mut mioui::Ui, p: &Pal, selected: &mut String) {
         let label = |s: &str| match s {
             "" => "全部类型".to_owned(),
@@ -198,8 +95,8 @@ impl Extensions {
     }
 }
 
-pub(super) fn bar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
-    let phase = widgets::panel_motion(ctx, "archive-filter-height", app.pv.filters.expanded);
+pub(super) fn bar(app: &mut ArchiveScreen, ctx: &mioui::Context, p: &Pal) {
+    let phase = widgets::panel_motion(ctx, "archive-filter-height", app.filter_state().expanded);
     if phase <= 0. {
         return;
     }
@@ -219,23 +116,16 @@ pub(super) fn bar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
             row.min.y = row.max.y - 32.;
             let ui = &mut ui.new_child(mioui::UiBuilder::new().max_rect(row));
             ui.shrink_clip_rect(bounds);
-            if !app.pv.filters.expanded {
+            if !app.filter_state().expanded {
                 ui.disable();
             }
             ui.multiply_opacity(phase);
-            if let Some(path) = app.pv.path.clone() {
-                app.pv.extensions.update(
-                    path,
-                    (!app.pw.password.is_empty()).then(|| app.pw.password.clone()),
-                    ctx,
-                );
-            }
-            let f = &mut app.pv.filters;
+            let (f, extensions) = app.filters(ctx);
             let before = f.clone();
             ui.spacing_mut().item_spacing =
                 mioui::vec2(if bounds.width() < 804. { 5. } else { 9. }, 6.);
             ui.horizontal(|ui| {
-                app.pv.extensions.show(ui, p, &mut f.ext);
+                extensions.show(ui, p, &mut f.ext);
                 ui.add_space(6.);
                 ui.label(
                     mioui::RichText::new("大小 (MiB)")
@@ -288,75 +178,23 @@ pub(super) fn bar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
                             expanded: true,
                             ..Default::default()
                         };
-                        app.pv.extensions.search.clear();
+                        extensions.search.clear();
                     }
                 });
             });
             if *f != before {
-                start_search(app, ctx);
+                app.search(ctx);
             }
         });
 }
-#[test]
-fn archive_extensions_include_nested_files_and_ignore_case() {
-    use std::io::Write;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("files.zip");
-    let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
-    for ext in [
-        "txt", "TXT", "zip", "doc", "csv", "wav", "mp3", "png", "pdf", "7z", "rs", "gz",
-    ] {
-        zip.start_file(
-            format!("nested/{ext}/file.{ext}"),
-            zip::write::SimpleFileOptions::default(),
-        )
-        .unwrap();
-        zip.write_all(b"x").unwrap();
-    }
-    zip.start_file("README", zip::write::SimpleFileOptions::default())
-        .unwrap();
-    zip.finish().unwrap();
-    let mut catalog = Extensions::default();
-    catalog.update(path.clone(), None, &mioui::Context::default());
-    let (values, complete) = catalog
-        .rx
-        .take()
-        .unwrap()
-        .recv_timeout(std::time::Duration::from_secs(5))
-        .unwrap();
-    assert!(complete);
-    assert_eq!(values.len(), 12);
-    assert_eq!(values[0], "");
-    catalog.values = values;
-    catalog.search = ".TX".into();
-    assert_eq!(catalog.matches().len(), 1);
-    for (key, n) in [(".txt", 2), (".", 1), ("", 13)] {
-        let f = Filters {
-            ext: key.to_owned(),
-            ..Default::default()
-        };
-        let mut hits = Vec::new();
-        assert!(loader::scan(
-            path.clone(),
-            None,
-            "",
-            std::sync::Arc::downgrade(&catalog.token),
-            |it| f.push(&mut hits, it)
-        ));
-        assert_eq!(hits.len(), n);
-    }
-}
-
 #[test]
 fn scrolling_extensions_reaches_last_type() {
     let ctx = mioui::Context::default();
     theme::install_fonts(&ctx);
     theme::apply_style(&ctx, &theme::pal(false));
-    let mut ext = Extensions {
-        ready: true,
-        values: (0..30).map(|i| format!("type{i:02}")).collect(),
-        ..Default::default()
-    };
+    let mut ext = Extensions::default();
+    ext.ready = true;
+    ext.values = (0..30).map(|i| format!("type{i:02}")).collect();
     let mut selected = String::new();
     let mut frame = |events| {
         let mut labels = Vec::new();
@@ -416,7 +254,7 @@ fn scrolling_extensions_reaches_last_type() {
 #[test]
 fn recursive_filter_top() {
     let mut hits = vec![];
-    let mut f = Filters {
+    let mut f = Criteria {
         ext: ".ZIP".into(),
         min: 1,
         max: 10000,
@@ -447,7 +285,7 @@ fn recursive_filter_top() {
 
 #[test]
 fn sort_column_keeps_size_and_type_filters() {
-    let mut f = Filters {
+    let mut f = Criteria {
         min: 4,
         ext: ".zip".into(),
         ..Default::default()

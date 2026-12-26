@@ -21,6 +21,8 @@ foreach ($f in @($exe, $dll)) {
     if (-not (Test-Path $f)) { throw "缺少构建产物：$f" }
 }
 
+& (Join-Path $PSScriptRoot "check-ui-package.ps1") -Binaries
+
 # Inno Setup 7 可能装在用户目录，也可能装在 Program Files
 $iscc = @(
     (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 7\ISCC.exe"),

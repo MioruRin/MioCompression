@@ -1,15 +1,13 @@
-//! Windows event and presentation adapter. No product state is held in the host.
+//! Desktop event and presentation adapter. No product state is held in the host.
+use crate::extensions::*;
 use crate::*;
-use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
+type Native = dyn HasWindowHandle;
+use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
 pub use render::Result;
 use std::{
     collections::HashMap,
     sync::Arc,
     time::{Duration, Instant},
-};
-use windows_sys::Win32::{
-    Foundation::{GlobalFree, HWND},
-    System::{DataExchange::*, Memory::*},
 };
 use winit::{
     application::ApplicationHandler,
@@ -17,31 +15,95 @@ use winit::{
     event::{Ime, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     keyboard::{Key as NativeKey, NamedKey},
-    window::{CursorIcon as Cursor, Icon, ResizeDirection as Resize, Window, WindowId},
+    window::{CursorIcon as Cursor, Icon, Window, WindowId},
 };
 pub type NativeWindow = Arc<dyn HasWindowHandle>;
 pub type Backend = std::rc::Rc<dyn render::Backend<NativeWindow>>;
 pub struct NativeOptions {
+    pub extensions: Extensions,
     pub viewport: ViewportBuilder,
     pub vsync: bool,
 }
 impl Default for NativeOptions {
     fn default() -> Self {
         Self {
+            extensions: Extensions::default(),
             viewport: ViewportBuilder::default(),
             vsync: true,
         }
     }
 }
 pub struct CreationContext<'a> {
+    pub extensions: &'a Extensions,
     pub context: Context,
     window: &'a Window,
 }
+impl CreationContext<'_> {
+    pub fn apply_material(&self, intent: WindowMaterial) -> MaterialResult {
+        self.extensions.apply::<Native>(self.window, intent)
+    }
+}
+/// Coalesced causes of the current pass, including input in child windows.
+/// No coordinates, key values, payloads or window identifiers are collected.
+#[derive(Default, Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WakeSources {
+    pub pointer: bool,
+    pub motion: bool,
+    pub leave: bool,
+    pub keyboard: bool,
+    pub files: bool,
+    pub window: bool,
+    pub focus: bool,
+    pub geometry: bool,
+    pub visibility: bool,
+    pub system: bool,
+    pub redraw: bool,
+    pub scheduled: bool,
+    pub feedback: bool,
+}
+impl WakeSources {
+    fn record(&mut self, event: &WindowEvent) {
+        self.focus |= matches!(event, WindowEvent::Focused(_));
+        self.geometry |= matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_));
+        self.visibility |= matches!(event, WindowEvent::Occluded(_));
+        self.system |= matches!(
+            event,
+            WindowEvent::ThemeChanged(_) | WindowEvent::ScaleFactorChanged { .. }
+        );
+        self.motion |= matches!(event, WindowEvent::CursorMoved { .. });
+        self.leave |= matches!(event, WindowEvent::CursorLeft { .. });
+        match event {
+            WindowEvent::CursorMoved { .. }
+            | WindowEvent::CursorLeft { .. }
+            | WindowEvent::MouseInput { .. }
+            | WindowEvent::MouseWheel { .. } => self.pointer = true,
+            WindowEvent::KeyboardInput { .. }
+            | WindowEvent::Ime(_)
+            | WindowEvent::ModifiersChanged(_) => self.keyboard = true,
+            WindowEvent::HoveredFile(_)
+            | WindowEvent::HoveredFileCancelled
+            | WindowEvent::DroppedFile(_) => self.files = true,
+            WindowEvent::RedrawRequested => self.redraw = true,
+            _ => self.window = true,
+        }
+    }
+}
 pub struct Frame {
+    pub wake_sources: WakeSources,
+    /// Last native delivery on the root window. None until an operation is sent.
+    pub window_status: Option<Delivery>,
+    pub ime_status: Option<Delivery>,
+    pub suppressed_input: u64,
+    extensions: std::rc::Rc<Extensions>,
+    pub appearance: Appearance,
     window: Arc<Window>,
     graphics: Backend,
 }
 impl Frame {
+    pub fn apply_material(&self, intent: WindowMaterial) -> MaterialResult {
+        self.extensions
+            .apply::<Native>(self.window.as_ref(), intent)
+    }
     pub fn graphics(&self) -> Arc<render::DeviceInfo> {
         self.graphics.info()
     }
@@ -69,79 +131,6 @@ pub trait App {
         v.panel_fill.to_normalized_gamma_f32()
     }
     fn on_exit(&mut self) {}
-}
-fn hwnd(window: &Window) -> HWND {
-    if let Ok(h) = window.window_handle() {
-        if let RawWindowHandle::Win32(h) = h.as_raw() {
-            return h.hwnd.get() as HWND;
-        }
-    }
-    std::ptr::null_mut()
-}
-static SYSTEM_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-unsafe extern "system" fn observe_settings(
-    window: HWND,
-    msg: u32,
-    w: usize,
-    l: isize,
-    id: usize,
-    _: usize,
-) -> isize {
-    use windows_sys::Win32::UI::{Shell::*, WindowsAndMessaging::*};
-    match msg {
-        WM_SETTINGCHANGE
-        | WM_THEMECHANGED
-        | WM_DISPLAYCHANGE
-        | WM_DWMCOLORIZATIONCOLORCHANGED
-        | WM_DWMCOMPOSITIONCHANGED => {
-            SYSTEM_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            windows_sys::Win32::Graphics::Gdi::InvalidateRect(window, std::ptr::null(), 0);
-        }
-        WM_NCDESTROY => {
-            RemoveWindowSubclass(window, Some(observe_settings), id);
-        }
-        _ => (),
-    }
-    DefSubclassProc(window, msg, w, l)
-}
-fn clipboard(window: &Window, write: Option<&str>) -> Option<String> {
-    // CF_UNICODETEXT transfers global memory to the system only on successful SetClipboardData.
-    unsafe {
-        if OpenClipboard(hwnd(window)) == 0 {
-            return None;
-        }
-        let mut read = None;
-        if let Some(text) = write {
-            let v: Vec<_> = text.encode_utf16().chain([0]).collect();
-            let h = GlobalAlloc(GMEM_MOVEABLE, v.len() * 2);
-            if !h.is_null() {
-                let dst = GlobalLock(h).cast::<u16>();
-                let mut ok = false;
-                if !dst.is_null() {
-                    std::ptr::copy_nonoverlapping(v.as_ptr(), dst, v.len());
-                    GlobalUnlock(h);
-                    ok = EmptyClipboard() != 0 && !SetClipboardData(13, h).is_null()
-                }
-                if !ok {
-                    GlobalFree(h);
-                }
-            }
-        } else {
-            let h = GetClipboardData(13);
-            if !h.is_null() {
-                let len = GlobalSize(h) / 2;
-                let p = GlobalLock(h).cast::<u16>();
-                if !p.is_null() {
-                    let s = std::slice::from_raw_parts(p, len);
-                    let end = s.iter().position(|c| *c == 0).unwrap_or(len);
-                    read = Some(String::from_utf16_lossy(&s[..end]));
-                    GlobalUnlock(h);
-                }
-            }
-        }
-        CloseClipboard();
-        read
-    }
 }
 fn cursor(v: CursorIcon) -> Cursor {
     match v {
@@ -202,6 +191,8 @@ struct WindowMetrics {
 }
 
 struct HostWindow {
+    extensions: std::rc::Rc<Extensions>,
+    appearance: Appearance,
     // Retire GPU resources before dropping the HWND.
     renderer: Box<dyn render::Target>,
     metrics: Option<WindowMetrics>,
@@ -212,14 +203,58 @@ struct HostWindow {
     input: RawInput,
     position: Pos2,
     occluded: bool,
-    epoch: u64,
+    epoch: Option<u64>,
+    observing: bool,
     last_cursor: Option<Cursor>,
-    ime: bool,
+    ime: Option<Rect>,
+    delivery: Option<Delivery>,
+    ime_status: Option<Delivery>,
+    pointer: PointerSample,
+    suppressed: u64,
     shown: bool,
     dirty: bool,
     restore: bool,
     ctx: Context,
     scale: f32,
+}
+impl Drop for HostWindow {
+    fn drop(&mut self) {
+        if let Some(actions) = self.extensions.get::<dyn WindowActions<Window>>() {
+            actions.closed(self.window.as_ref());
+        }
+    }
+}
+
+#[derive(Default)]
+struct PointerSample(Option<Pos2>);
+impl PointerSample {
+    fn changed(&mut self, position: Pos2) -> bool {
+        self.0.replace(position) != Some(position)
+    }
+    fn leave(&mut self) -> bool {
+        self.0.take().is_some()
+    }
+}
+fn apply_drop(input: &mut RawInput, value: DropInput) -> bool {
+    match value {
+        DropInput::Hover(file) => {
+            if input.hovered_files.iter().any(|v| v.path == file.path) {
+                return false;
+            }
+            input.hovered_files.push(file);
+        }
+        DropInput::Leave => {
+            if input.hovered_files.is_empty() {
+                return false;
+            }
+            input.hovered_files.clear();
+        }
+        DropInput::Drop(file) => {
+            input.hovered_files.clear();
+            input.dropped_files.push(file);
+        }
+    }
+    true
 }
 impl HostWindow {
     fn new(
@@ -227,6 +262,7 @@ impl HostWindow {
         b: &ViewportBuilder,
         ctx: Context,
         worker: &Backend,
+        extensions: &Extensions,
     ) -> Result<Self> {
         let size = b.inner_size.unwrap_or(vec2(800., 600.));
         let mut attrs = Window::default_attributes()
@@ -247,26 +283,25 @@ impl HostWindow {
                 .with_window_icon(Icon::from_rgba(icon.rgba.clone(), icon.width, icon.height).ok())
         }
         let window = Arc::new(events.create_window(attrs)?);
-        // Observe system notifications on the owning UI thread. No timer or
-        // application pointer is retained by the native subclass.
-        unsafe {
-            windows_sys::Win32::UI::Shell::SetWindowSubclass(
-                hwnd(&window),
-                Some(observe_settings),
-                1,
-                0,
-            );
-        }
+        let observing = extensions
+            .get::<dyn WindowEvents<Native>>()
+            .is_some_and(|events| events.observe(window.as_ref()));
+        ctx.enable_copy_feedback(true);
         let scale = window.scale_factor() as f32;
         ctx.set_pixels_per_point(scale);
         let monitor = window.current_monitor();
         let refresh_millihertz = monitor.as_ref().and_then(|m| m.refresh_rate_millihertz());
         let renderer = worker.attach(window.clone())?;
+        if let Some(actions) = extensions.get::<dyn WindowActions<Window>>() {
+            actions.opened(window.as_ref());
+        }
         ctx.0.compositor.store(
             renderer.supports_composition(),
             std::sync::atomic::Ordering::Relaxed,
         );
         Ok(Self {
+            extensions: std::rc::Rc::new(extensions.clone()),
+            appearance: Default::default(),
             metrics: None,
             monitor,
             refresh_millihertz,
@@ -276,9 +311,14 @@ impl HostWindow {
             input: RawInput::default(),
             position: Pos2::ZERO,
             occluded: false,
-            epoch: 0,
+            epoch: None,
+            observing,
             last_cursor: None,
-            ime: false,
+            ime: None,
+            delivery: None,
+            ime_status: None,
+            pointer: Default::default(),
+            suppressed: 0,
             shown: false,
             dirty: true,
             restore: true,
@@ -293,11 +333,15 @@ impl HostWindow {
         self.input.modifiers = raw.modifiers;
         self.input.hovered_files = raw.hovered_files.clone();
         raw.time = Some(time);
-        let epoch = SYSTEM_EPOCH.load(std::sync::atomic::Ordering::Relaxed);
+        let epoch = self
+            .extensions
+            .get::<dyn WindowEvents<Native>>()
+            .filter(|_| self.observing)
+            .map_or(0, |events| events.revision());
         // Geometry queries cross the OS boundary. Reuse them while animating
         // in a stationary window. A dormant host never wakes just to refresh.
         if let Some(metrics) = &self.metrics {
-            if self.epoch == epoch
+            if self.epoch == Some(epoch)
                 && !self.restore
                 && metrics.dpi == dpi
                 && self.refresh_checked.elapsed() < Duration::from_secs(2)
@@ -324,13 +368,20 @@ impl HostWindow {
             .outer_position()
             .ok()
             .map(|p| Rect::from_min_size(position(p), size(w.outer_size())));
-        raw.viewport.system_changed = self.epoch != epoch;
-        self.epoch = epoch;
+        raw.viewport.system_changed = self.epoch != Some(epoch);
+        self.epoch = Some(epoch);
+        if raw.viewport.system_changed || self.refresh_checked.elapsed() >= Duration::from_secs(2) {
+            let next = self.extensions.appearance();
+            raw.viewport.system_changed |= self.appearance != next;
+            self.appearance = next;
+        }
         let monitor = w.current_monitor();
-        if raw.viewport.system_changed
-            || self.monitor != monitor
-            || self.refresh_checked.elapsed() >= Duration::from_secs(2)
-        {
+        if refresh_needed(
+            &self.monitor,
+            &monitor,
+            raw.viewport.system_changed,
+            self.refresh_checked.elapsed(),
+        ) {
             self.refresh_millihertz = monitor.as_ref().and_then(|m| m.refresh_rate_millihertz());
             self.refresh_checked = Instant::now();
             self.monitor = monitor;
@@ -351,23 +402,51 @@ impl HostWindow {
         raw
     }
     fn event(&mut self, event: WindowEvent) -> bool {
+        let channel = match event {
+            WindowEvent::CursorMoved { .. }
+            | WindowEvent::CursorLeft { .. }
+            | WindowEvent::MouseInput { .. }
+            | WindowEvent::MouseWheel { .. } => Some(InputChannel::Pointer),
+            WindowEvent::KeyboardInput { .. }
+            | WindowEvent::ModifiersChanged(_)
+            | WindowEvent::Ime(_) => Some(InputChannel::Keyboard),
+            WindowEvent::HoveredFile(_)
+            | WindowEvent::HoveredFileCancelled
+            | WindowEvent::DroppedFile(_) => Some(InputChannel::Files),
+            _ => None,
+        };
+        if channel.is_some_and(|kind| !self.extensions.accepts(kind)) {
+            self.suppressed += 1;
+            return false;
+        }
         let input = &mut self.input;
         let modifiers = input.modifiers;
         let d = self.ctx.pixels_per_point();
         match event {
             WindowEvent::CloseRequested => input.viewport.closing = true,
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                if self.pointer.leave() {
+                    input.events.push(Event::PointerGone);
+                }
                 self.scale = scale_factor as f32;
                 self.ctx.set_pixels_per_point(self.scale)
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.position = pos2(position.x as f32, position.y as f32) / d;
+                if !self.pointer.changed(self.position) {
+                    return false;
+                }
                 if matches!(input.events.last(), Some(Event::PointerMoved(_))) {
                     input.events.pop();
                 }
                 input.events.push(Event::PointerMoved(self.position))
             }
-            WindowEvent::CursorLeft { .. } => input.events.push(Event::PointerGone),
+            WindowEvent::CursorLeft { .. } => {
+                if !self.pointer.leave() {
+                    return false;
+                }
+                input.events.push(Event::PointerGone)
+            }
             WindowEvent::MouseInput { state, button, .. } => {
                 let button = match button {
                     MouseButton::Left => PointerButton::Primary,
@@ -417,7 +496,11 @@ impl HostWindow {
                             Key::C => input.events.push(Event::Copy),
                             Key::X => input.events.push(Event::Cut),
                             Key::V => {
-                                if let Some(t) = clipboard(&self.window, None) {
+                                if let Some(t) = self
+                                    .extensions
+                                    .get::<dyn Clipboard<Native>>()
+                                    .and_then(|cb| cb.read(self.window.as_ref()))
+                                {
                                     input.events.push(Event::Paste(t))
                                 }
                             }
@@ -438,25 +521,46 @@ impl HostWindow {
                     }
                 }
             }
-            WindowEvent::Ime(Ime::Disabled) | WindowEvent::Focused(false) => {
+            WindowEvent::Focused(false) => {
+                if self.pointer.leave() {
+                    input.events.push(Event::PointerGone);
+                }
                 input.events.push(Event::Preedit(String::new()));
             }
-            WindowEvent::Ime(Ime::Commit(t)) => input.events.push(Event::Text(t)),
-            WindowEvent::Ime(Ime::Preedit(t, _)) => input.events.push(Event::Preedit(t)),
-            WindowEvent::HoveredFile(path) => {
-                input.hovered_files.push(DroppedFile { path: Some(path) })
+            WindowEvent::Ime(message) => {
+                let Some(value) = self
+                    .extensions
+                    .get::<dyn InputMethod<Window, Ime>>()
+                    .and_then(|ime| ime.translate(message))
+                else {
+                    return false;
+                };
+                input.events.push(match value {
+                    Composition::Commit(s) => Event::Text(s),
+                    Composition::Preedit(s) => Event::Preedit(s),
+                    Composition::End => Event::Preedit(String::new()),
+                });
             }
-            WindowEvent::HoveredFileCancelled => input.hovered_files.clear(),
-            WindowEvent::DroppedFile(path) => {
-                input.hovered_files.clear();
-                input.dropped_files.push(DroppedFile { path: Some(path) })
+            WindowEvent::HoveredFile(_)
+            | WindowEvent::HoveredFileCancelled
+            | WindowEvent::DroppedFile(_) => {
+                let Some(value) = self
+                    .extensions
+                    .get::<dyn FileDrop<Window, WindowEvent>>()
+                    .and_then(|provider| provider.translate(self.window.as_ref(), event))
+                else {
+                    return false;
+                };
+                if !apply_drop(input, value) {
+                    return false;
+                }
             }
             WindowEvent::Resized(_) => self.restore = true,
             WindowEvent::Occluded(v) => {
                 self.occluded = v;
                 self.restore = !v;
             }
-            WindowEvent::Focused(true) | WindowEvent::ThemeChanged(_) => self.epoch = 0,
+            WindowEvent::Focused(true) | WindowEvent::ThemeChanged(_) => self.epoch = None,
             WindowEvent::Moved(_) => self.metrics = None,
             _ => return false,
         }
@@ -465,49 +569,34 @@ impl HostWindow {
     fn finish(&mut self, output: FullOutput, clear: [f32; 4], mut close: bool) -> Result<bool> {
         let w = &self.window;
         if let Some(t) = output.copied_text {
-            clipboard(w, Some(&t));
+            let result = self.extensions.write_clipboard::<Native>(w.as_ref(), &t);
+            if let Some(id) = output.copy_id {
+                self.dirty = true;
+                self.ctx.report_copy(id, result);
+            }
         }
         let icon = cursor(output.cursor);
         if self.last_cursor != Some(icon) {
             w.set_cursor(icon);
             self.last_cursor = Some(icon);
         }
-        if self.ime != output.ime.is_some() {
-            self.ime = output.ime.is_some();
-            w.set_ime_allowed(self.ime)
-        }
-        if let Some(r) = output.ime {
-            w.set_ime_cursor_area(
-                LogicalPosition::new(r.left(), r.top()),
-                LogicalSize::new(r.width(), r.height()),
-            )
+        if self.ime != output.ime {
+            self.ime = output.ime;
+            self.ime_status = Some(
+                self.extensions
+                    .get::<dyn InputMethod<Window, Ime>>()
+                    .map_or(Delivery::Unsupported, |ime| ime.caret(w.as_ref(), self.ime)),
+            );
         }
         let mut capture = false;
         for cmd in output.commands {
             match cmd {
                 ViewportCommand::Close => close = true,
                 ViewportCommand::CancelClose => close = false,
-                ViewportCommand::Focus => w.focus_window(),
-                ViewportCommand::Title(t) => w.set_title(&t),
-                ViewportCommand::StartDrag => {
-                    let _ = w.drag_window();
-                }
-                ViewportCommand::Minimized(v) => w.set_minimized(v),
-                ViewportCommand::Maximized(v) => w.set_maximized(v),
-                ViewportCommand::BeginResize(dir) => {
-                    use viewport::ResizeDirection as D;
-                    let _ = w.drag_resize_window(match dir {
-                        D::East => Resize::East,
-                        D::West => Resize::West,
-                        D::North => Resize::North,
-                        D::South => Resize::South,
-                        D::NorthEast => Resize::NorthEast,
-                        D::NorthWest => Resize::NorthWest,
-                        D::SouthEast => Resize::SouthEast,
-                        D::SouthWest => Resize::SouthWest,
-                    });
-                }
                 ViewportCommand::Screenshot(_) => capture = true,
+                action => {
+                    self.delivery = Some(self.extensions.window_action(w.as_ref(), &action));
+                }
             }
         }
         if output.discard && self.shown {
@@ -565,6 +654,7 @@ struct Host {
     rebuilds: u64,
     pending: bool,
     requested: bool,
+    sources: WakeSources,
     proxy: EventLoopProxy<()>,
     error: Option<Box<dyn std::error::Error>>,
 }
@@ -577,10 +667,17 @@ impl Host {
         self.ctx.0.schedule.lock().unwrap().wake = Some(Arc::new(move || {
             let _ = proxy.send_event(());
         }));
-        let root = HostWindow::new(e, &self.opts.viewport, self.ctx.clone(), &self.worker)?;
+        let root = HostWindow::new(
+            e,
+            &self.opts.viewport,
+            self.ctx.clone(),
+            &self.worker,
+            &self.opts.extensions,
+        )?;
         self.app = Some(factory(&CreationContext {
             context: self.ctx.clone(),
             window: &root.window,
+            extensions: &self.opts.extensions,
         })?);
         self.windows.insert(ViewportId::ROOT, root);
         self.redraw(e)
@@ -628,6 +725,11 @@ impl Host {
                 }
             }
         }
+        let suppressed_input = self
+            .windows
+            .values_mut()
+            .map(|w| std::mem::take(&mut w.suppressed))
+            .sum();
         let Some(root) = self.windows.get_mut(&ViewportId::ROOT) else {
             return Ok(());
         };
@@ -635,7 +737,13 @@ impl Host {
         let close = raw.viewport.closing;
         app.raw_input_hook(ctx, &mut raw);
         let mut frame = Frame {
+            wake_sources: std::mem::take(&mut self.sources),
+            suppressed_input,
+            window_status: root.delivery,
+            ime_status: root.ime_status,
             window: root.window.clone(),
+            extensions: root.extensions.clone(),
+            appearance: root.appearance,
             graphics: self.worker.clone(),
         };
         let out = ctx.run(raw, |c| app.update(c, &mut frame));
@@ -658,6 +766,7 @@ impl Host {
                     &c.builder,
                     c.context.clone(),
                     &self.worker,
+                    &self.opts.extensions,
                 )?);
                 ctx.request_repaint()
             }
@@ -715,10 +824,10 @@ impl ApplicationHandler<()> for Host {
         }
     }
     fn user_event(&mut self, _: &ActiveEventLoop, _: ()) {
-        // A background request may be delayed. Let about_to_wait honor its deadline.
-        // Child requests use their own scheduler and must also reach the root.
-        if self.ctx.0.schedule.lock().unwrap().deadline.is_none() {
-            self.pending = true
+        // The proxy is only a notification. Both root and child requests set
+        // a deadline before posting. Late notifications cannot create work.
+        if self.ctx.0.schedule.lock().unwrap().deadline.is_some() {
+            self.sources.feedback = true;
         }
     }
     fn window_event(&mut self, e: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
@@ -726,6 +835,9 @@ impl ApplicationHandler<()> for Host {
             return;
         };
         if matches!(event, WindowEvent::RedrawRequested) {
+            if key != ViewportId::ROOT || !self.requested {
+                self.sources.record(&event);
+            }
             if key == ViewportId::ROOT {
                 if !self.requested {
                     win.restore = true;
@@ -738,9 +850,14 @@ impl ApplicationHandler<()> for Host {
                 win.restore = true;
                 self.pending = true;
             }
-        } else if win.event(event) {
-            win.dirty = true;
-            self.pending = true;
+        } else {
+            let mut sources = self.sources;
+            sources.record(&event);
+            if win.event(event) {
+                self.sources = sources;
+                win.dirty = true;
+                self.pending = true;
+            }
         }
     }
     fn about_to_wait(&mut self, e: &ActiveEventLoop) {
@@ -774,6 +891,7 @@ impl ApplicationHandler<()> for Host {
                 slot = Some(target);
             }
             if t <= now {
+                self.sources.scheduled = s.deadline.is_some_and(|deadline| deadline <= now);
                 s.deadline = None;
                 self.slot = slot;
                 self.requested = true;
@@ -823,6 +941,7 @@ pub fn run_native(
         rebuilds: 0,
         pending: false,
         requested: false,
+        sources: WakeSources::default(),
         proxy: events.create_proxy(),
         error: None,
     };
@@ -831,4 +950,59 @@ pub fn run_native(
         return Err(err);
     }
     Ok(())
+}
+
+#[test]
+fn stationary_motion_is_quiet_but_reentry_and_real_changes_are_not() {
+    let mut cursor = PointerSample::default();
+    assert!(cursor.changed(Pos2::ZERO));
+    for _ in 0..39 {
+        assert!(!cursor.changed(Pos2::ZERO));
+    }
+    assert!(cursor.changed(pos2(0.125, 0.)));
+    assert!(cursor.leave());
+    for _ in 0..39 {
+        assert!(!cursor.leave());
+    }
+    assert!(cursor.changed(pos2(0.125, 0.)));
+}
+#[test]
+fn file_hover_is_idempotent_and_drop_is_preserved() {
+    let mut input = RawInput::default();
+    let file = || DroppedFile {
+        path: Some("sample".into()),
+    };
+    assert!(apply_drop(&mut input, DropInput::Hover(file())));
+    assert!(!apply_drop(&mut input, DropInput::Hover(file())));
+    assert!(apply_drop(&mut input, DropInput::Drop(file())));
+    assert!(input.hovered_files.is_empty());
+    assert_eq!(input.dropped_files.len(), 1);
+    assert!(!apply_drop(&mut input, DropInput::Leave));
+}
+
+fn refresh_needed<T: Eq>(old: &Option<T>, new: &Option<T>, settings: bool, age: Duration) -> bool {
+    old != new || settings || age >= Duration::from_secs(2)
+}
+#[test]
+fn monitor_transition_invalidates_immediately_even_before_next_refresh() {
+    let a = Some(1);
+    let b = Some(2);
+    assert!(!refresh_needed(&a, &a, false, Duration::ZERO));
+    assert!(refresh_needed(&a, &b, false, Duration::ZERO));
+    assert!(refresh_needed(&b, &None, false, Duration::ZERO));
+    assert!(refresh_needed(&None, &a, false, Duration::ZERO));
+    assert!(refresh_needed(&a, &a, true, Duration::ZERO));
+    assert!(refresh_needed(&a, &a, false, Duration::from_secs(2)));
+    assert!(FrameRate::DISPLAY.interval(Some(160000)) < FrameRate::DISPLAY.interval(Some(60000)));
+}
+
+#[test]
+fn wake_labels_distinguish_focus_from_visibility_and_repaint() {
+    let mut wake = WakeSources::default();
+    wake.record(&WindowEvent::Focused(false));
+    assert!(wake.window && wake.focus && !wake.visibility && !wake.redraw);
+    wake.record(&WindowEvent::Occluded(true));
+    wake.record(&WindowEvent::RedrawRequested);
+    assert!(wake.focus && wake.visibility && wake.redraw);
+    assert!(!wake.system && !wake.geometry && !wake.scheduled && !wake.pointer);
 }

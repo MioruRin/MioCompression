@@ -121,12 +121,12 @@ fn preview_card(
     enabled && response.clicked()
 }
 
-fn mode_cards(app: &mut App, sk: &mut Sk) {
+fn mode_cards(app: &mut Screen, sk: &mut Sk) {
     let p = *sk.pal;
-    let current = if app.ui.prefs.follow_dark {
+    let current = if app.ui().prefs.follow_dark {
         2
     } else {
-        usize::from(app.ui.dark)
+        usize::from(app.ui().dark)
     };
     for (i, name) in ["浅色", "深色", "跟随系统"].into_iter().enumerate() {
         let r = sk.rect(i as f32 * 338., 46., 324., 134.);
@@ -146,12 +146,11 @@ fn mode_cards(app: &mut App, sk: &mut Sk) {
             thumbnail(paint, thumb, i);
         });
         if clicked && !active {
-            app.ui.prefs.follow_dark = i == 2;
+            app.ui_mut().prefs.follow_dark = i == 2;
             let dark = if i == 2 {
-                app.ui.sys_dark = crate::syscolor::dark().or(app.ui.sys_dark);
-                app.ui.sys_dark.unwrap_or(app.ui.dark)
+                app.ui().sys_dark.unwrap_or(app.ui().dark)
             } else {
-                app.ui.prefs.dark = i == 1;
+                app.ui_mut().prefs.dark = i == 1;
                 i == 1
             };
             app.fade_to(dark, sk.ui.ctx());
@@ -159,10 +158,10 @@ fn mode_cards(app: &mut App, sk: &mut Sk) {
     }
 }
 
-fn archive_cards(app: &mut App, sk: &mut Sk, top: f32) {
+fn archive_cards(app: &mut Screen, sk: &mut Sk, top: f32) {
     use crate::icons::Family;
-    let busy = app.ui.assoc_job.is_some() || !app.ui.assoc_queue.is_empty();
-    let active = app.ui.pending_icons.unwrap_or(app.ui.prefs.file_icons);
+    let busy = app.integrating();
+    let active = app.ui().pending_icons.unwrap_or(app.ui().prefs.file_icons);
     let p = *sk.pal;
     sk.text(
         0.,
@@ -176,7 +175,7 @@ fn archive_cards(app: &mut App, sk: &mut Sk, top: f32) {
         DW,
         top + 16.,
         Align2::RIGHT_CENTER,
-        if app.ui.pending_icons.is_some() {
+        if app.ui().pending_icons.is_some() {
             "正在更新图标…"
         } else {
             "用于 Windows 中已关联的文件"
@@ -201,8 +200,7 @@ fn archive_cards(app: &mut App, sk: &mut Sk, top: f32) {
                     let texture = ctx
                         .data(|d| d.get_temp::<mioui::TextureHandle>(key))
                         .or_else(|| {
-                            let png = family.png(ext, 96)?;
-                            let data = image::load_from_memory(png).ok()?.into_rgba8();
+                            let data = family.rgba(ext, 96)?;
                             let img = mioui::ColorImage::from_rgba_unmultiplied([96, 96], &data);
                             let tex = ctx.load_texture(
                                 format!("{}-{ext}", family.key()),
@@ -226,7 +224,7 @@ fn archive_cards(app: &mut App, sk: &mut Sk, top: f32) {
             },
         );
         if clicked {
-            app.queue_assoc(crate::assoc::Op::FileIcons(family));
+            app.choose_icons(family);
             ctx.request_repaint();
         }
     }
@@ -261,7 +259,7 @@ fn toggle_row(
     )
 }
 
-pub(super) fn appearance(app: &mut App, sk: &mut Sk) -> f32 {
+pub(super) fn appearance(app: &mut Screen, sk: &mut Sk) -> f32 {
     let p = *sk.pal;
     sk.text(
         0.,
@@ -272,8 +270,8 @@ pub(super) fn appearance(app: &mut App, sk: &mut Sk) -> f32 {
         p.text,
     );
     mode_cards(app, sk);
-    let accent = app.ui.prefs.colors.system_accent;
-    let enabled = app.ui.prefs.colors.enabled;
+    let accent = app.ui().prefs.colors.system_accent;
+    let enabled = app.ui().prefs.colors.enabled;
     let short = sk.w(DW) < 808.;
     let phase = widgets::motion(
         sk.ui.ctx(),
@@ -300,18 +298,18 @@ pub(super) fn appearance(app: &mut App, sk: &mut Sk) -> f32 {
         widgets::ChoicePreference {
             icon: Ic::Layers,
             label: "窗口材质",
-            note: app.ui.backdrop.note(),
+            note: app.ui().backdrop.note(),
             options: &["纯色", "Mica", "Mica Alt"],
             selected: materials
                 .iter()
-                .position(|m| *m == app.ui.prefs.window_material)
+                .position(|m| *m == app.ui().prefs.window_material)
                 .unwrap_or_default(),
         },
     ) {
-        app.ui.prefs.window_material = materials[index];
+        app.ui_mut().prefs.window_material = materials[index];
         sk.ui.ctx().request_repaint();
     }
-    let enabled_motion = app.ui.prefs.animations;
+    let enabled_motion = app.ui().prefs.animations;
     if toggle_row(
         sk,
         start + 64.,
@@ -320,10 +318,10 @@ pub(super) fn appearance(app: &mut App, sk: &mut Sk) -> f32 {
         enabled_motion,
         None,
     ) {
-        app.ui.prefs.animations = !enabled_motion;
+        app.ui_mut().prefs.animations = !enabled_motion;
         sk.ui.ctx().request_repaint();
     }
-    let hint = if app.ui.sys_accent.is_none() {
+    let hint = if app.ui().sys_accent.is_none() {
         "暂时无法读取系统颜色，使用当前配色"
     } else if enabled {
         "开启后，系统强调色优先用于主按钮、开关与选中标记"
@@ -336,11 +334,10 @@ pub(super) fn appearance(app: &mut App, sk: &mut Sk) -> f32 {
         "使用 Windows 强调色",
         hint,
         accent,
-        app.ui.sys_accent,
+        app.ui().sys_accent,
     ) {
         app.begin_theme_change(sk.ui.ctx());
-        app.ui.sys_accent = crate::syscolor::accent().or(app.ui.sys_accent);
-        app.ui.prefs.colors.system_accent = !accent;
+        app.ui_mut().prefs.colors.system_accent = !accent;
     }
     let changed = toggle_row(
         sk,
@@ -352,7 +349,7 @@ pub(super) fn appearance(app: &mut App, sk: &mut Sk) -> f32 {
     );
     if changed {
         app.begin_theme_change(sk.ui.ctx());
-        app.ui.prefs.colors.enabled = !enabled;
+        app.ui_mut().prefs.colors.enabled = !enabled;
     }
     if phase > 0. {
         let r = sk.rect(0., top + 64., DW, h - 64.);
@@ -384,15 +381,15 @@ pub(super) fn appearance(app: &mut App, sk: &mut Sk) -> f32 {
         sk.ui,
         sk.ui.id().with("custom-colors"),
         changed && !enabled,
-        app.ui.prefs.colors.enabled,
+        app.ui().prefs.colors.enabled,
         phase,
         target,
     );
     top + h + TAIL_DY
 }
-fn custom(app: &mut App, sk: &mut Sk, top: f32, short: bool) {
+fn custom(app: &mut Screen, sk: &mut Sk, top: f32, short: bool) {
     let p = *sk.pal;
-    let dark = app.ui.dark;
+    let dark = app.ui().dark;
     let id = mioui::Id::new("palette-scope");
     let mut index = sk.ui.data(|d| d.get_temp::<usize>(id)).unwrap_or(0);
     let strip = sk.rect(PAD_X, top + 70., DW - PAD_X * 2., 34.);
@@ -415,7 +412,8 @@ fn custom(app: &mut App, sk: &mut Sk, top: f32, short: bool) {
     sk.ui.data_mut(|d| d.insert_temp(id, index));
     let scope = theme::SCOPES[index].0;
     let key = theme::scope_key(dark, scope);
-    let colors = &mut app.ui.prefs.colors;
+    let accent = app.ui().sys_accent;
+    let colors = &mut app.ui_mut().prefs.colors;
     let local = colors.overrides.contains_key(&key);
     let mode = if dark { "深色" } else { "浅色" };
     let note = if index == 0 {
@@ -513,11 +511,7 @@ fn custom(app: &mut App, sk: &mut Sk, top: f32, short: bool) {
     } else {
         sk.rect(500., top + 157., DW - 500. - PAD_X, 183.)
     };
-    sample(
-        sk,
-        preview,
-        &colors.effective(dark, scope, app.ui.sys_accent),
-    );
+    sample(sk, preview, &colors.effective(dark, scope, accent));
     sk.text(
         PAD_X,
         top + if short { 537. } else { 369. },

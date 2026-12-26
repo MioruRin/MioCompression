@@ -120,3 +120,6 @@ pub trait Backend<W> {
         Statistics::default()
     }
 }
+
+#[cfg(feature = "render-stream")]
+pub mod stream;

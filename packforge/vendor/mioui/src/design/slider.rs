@@ -15,18 +15,54 @@ pub fn numeric_slider<N: crate::math::Numeric>(
     recommended: N,
     help: &str,
 ) -> Rect {
-    let caption = controls::field_title(ui, p, title, theme::ui(13.));
+    labeled(
+        ui,
+        p,
+        value,
+        range,
+        recommended,
+        SliderLabel {
+            title,
+            help,
+            unit: "",
+            touch: false,
+        },
+    )
+}
+pub(super) struct SliderLabel<'a> {
+    pub title: &'a str,
+    pub help: &'a str,
+    pub unit: &'a str,
+    pub touch: bool,
+}
+pub(super) fn labeled<N: crate::math::Numeric>(
+    ui: &mut Ui,
+    p: &Pal,
+    value: &mut N,
+    range: std::ops::RangeInclusive<N>,
+    recommended: N,
+    label: SliderLabel<'_>,
+) -> Rect {
+    let SliderLabel {
+        title,
+        help,
+        unit,
+        touch,
+    } = label;
+    let inset = if touch { 10. } else { 6. };
+    let caption = controls::field_title(ui, p, title, theme::ui(if touch { 15. } else { 13. }));
     let header = caption.rect;
     let height = ui.ctx().touch_target().max(24.);
     let (r, hit) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
     caption.on_hover_text(help);
-    let a = r.left() + 6.;
-    let b = r.right() - 6.;
-    let y = r.center().y;
+    let a = r.left() + inset;
+    let b = r.right() - inset;
     let lo = range.start().to_f64();
     let span = range.end().to_f64() - lo;
-    if hit.clicked() || hit.drag_started() {
+    if (!touch && (hit.clicked() || hit.drag_started()))
+        || (touch && hit.clicked() && hit.interact_pointer_pos().is_none())
+    {
         hit.request_focus();
     }
     if hit.has_focus() {
@@ -53,6 +89,26 @@ pub fn numeric_slider<N: crate::math::Numeric>(
     }
     hit.widget_info(|| crate::WidgetInfo::slider(ui.is_enabled(), value.to_f64(), title));
     let t = ((value.to_f64() - lo) / span.max(1.)).clamp(0., 1.) as f32;
+    paint_track(ui, p, r, &hit, t, inset);
+    hit.on_hover_cursor(crate::CursorIcon::PointingHand)
+        .on_hover_text(format!(
+            "左右方向键微调，双击恢复推荐值 {}",
+            recommended.to_f64()
+        ));
+    ui.painter().text(
+        header.right_center(),
+        Align2::RIGHT_CENTER,
+        format!("{:.0}{unit}", value.to_f64()),
+        theme::semibold(if touch { 14. } else { 13. }),
+        p.text,
+    );
+    r
+}
+
+pub(super) fn paint_track(ui: &Ui, p: &Pal, r: Rect, hit: &Response, t: f32, inset: f32) {
+    let a = r.left() + inset;
+    let b = r.right() - inset;
+    let y = r.center().y;
     let c = Pos2::new(a + t * (b - a), y);
     let painter = ui.painter();
     painter.line_segment(
@@ -72,7 +128,7 @@ pub fn numeric_slider<N: crate::math::Numeric>(
         hit.is_pointer_button_down_on(),
         Motion::Press,
     );
-    let radius = 6.5 + hover - press;
+    let radius = (if inset > 6. { 9. } else { 6.5 }) + hover - press;
     painter.circle_filled(c + vec2(0., 1.), radius + 0.5, p.shadow);
     painter.circle_filled(c, radius, p.card);
     painter.circle_stroke(
@@ -80,7 +136,11 @@ pub fn numeric_slider<N: crate::math::Numeric>(
         radius,
         Stroke::new(controls::hairline_width(ui), p.border),
     );
-    painter.circle_filled(c, 3.75 + hover - press, p.accent);
+    painter.circle_filled(
+        c,
+        (if inset > 6. { 5.5 } else { 3.75 }) + hover - press,
+        p.accent,
+    );
     if hit.has_focus() {
         painter.rect_stroke(
             r,
@@ -89,17 +149,4 @@ pub fn numeric_slider<N: crate::math::Numeric>(
             crate::StrokeKind::Inside,
         );
     }
-    hit.on_hover_cursor(crate::CursorIcon::PointingHand)
-        .on_hover_text(format!(
-            "左右方向键微调，双击恢复推荐值 {}",
-            recommended.to_f64()
-        ));
-    ui.painter().text(
-        header.right_center(),
-        Align2::RIGHT_CENTER,
-        format!("{:.0}", value.to_f64()),
-        theme::semibold(13.),
-        p.text,
-    );
-    r
 }

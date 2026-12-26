@@ -4,21 +4,15 @@ use super::*;
 // 右：预览栏
 // ---------------------------------------------------------------------------
 
-pub(super) fn draw_panel(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
-    let Some(name) = app
-        .pv
-        .sel
-        .first()
-        .filter(|_| app.pv.sel.len() == 1)
-        .cloned()
-    else {
+pub(super) fn draw_panel(app: &mut ArchiveScreen, sk: &mut Sk, p: &Pal, r: Rect) {
+    let Some(name) = app.sel().first().filter(|_| app.sel().len() == 1).cloned() else {
         let cy = r.center().y - 20.0;
         widgets::preview_paper(sk.ui, p, r);
         sk.text(
             r.center().x,
             cy + 56.0,
             Align2::CENTER_CENTER,
-            if app.pv.sel.is_empty() {
+            if app.sel().is_empty() {
                 "选择一个文件查看预览"
             } else {
                 "多选时不显示预览"
@@ -29,12 +23,11 @@ pub(super) fn draw_panel(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         return;
     };
     let found = app
-        .pv
         .visible_items()
         .iter()
         .find(|it| it.name == name)
         .map(|it| (it.is_dir, it.size, it.mtime))
-        .or_else(|| app.pv.subdirs.contains(&name).then_some((true, 0u64, None)));
+        .or_else(|| app.subdirs().contains(&name).then_some((true, 0u64, None)));
     let Some((is_dir, size, mtime)) = found else {
         return;
     };
@@ -48,7 +41,7 @@ pub(super) fn draw_panel(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
     } else if let Some(t) = picture.as_ref() {
         let sz = t.size_vec2();
         sz.y * (width / sz.x.max(1.)).min(1.)
-    } else if let Some(Peek::Text { text, truncated }) = app.pv.peek.as_ref() {
+    } else if let Some(Peek::Text { text, truncated }) = app.peek().as_ref() {
         // Long items already need scrolling; shape short samples at their actual wrap width.
         if text.len() > 1600 {
             limit
@@ -78,7 +71,7 @@ pub(super) fn draw_panel(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         widgets::object(&sk.painter(), p, stage.center(), 64., Ic::Folder);
     } else if let Some(t) = picture {
         fit_image_cap(sk, stage, &t, 1.);
-    } else if let Some(Peek::Text { text, truncated }) = app.pv.peek.as_ref() {
+    } else if let Some(Peek::Text { text, truncated }) = app.peek().as_ref() {
         // 文本单独给一张卡片底：它需要边界，图片不需要
         sk.fill(stage, theme::RADIUS as f32, p.card);
         sk.stroke(
@@ -108,7 +101,7 @@ pub(super) fn draw_panel(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
                 stage.center().x,
                 stage.bottom() - 14.0,
                 Align2::CENTER_CENTER,
-                if app.pv.peek.is_none() {
+                if app.peek().is_none() {
                     "正在读取…"
                 } else {
                     "双击可用系统程序打开"
@@ -137,7 +130,7 @@ pub(super) fn draw_panel(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         y += 20.0;
     }
     y += 6.0;
-    if let Some(m) = staged_mark(app, &name) {
+    if let Some(m) = app.staged_mark(&name) {
         let pr = Rect::from_min_size(Pos2::new(r.left() + pad, y - 9.0), Vec2::new(112.0, 18.0));
         sk.fill(pr, theme::RADIUS as f32, theme::alpha(p.warn, 42));
         sk.text(

@@ -1,0 +1,19 @@
+[package]
+name = "mio-sfx-service"
+version = "1.0.1"
+edition = "2021"
+publish = false
+
+[lib]
+path = "../src/service.rs"
+
+[features]
+shot = []
+
+[dependencies]
+mio-file-ports = { path = "../../file-ports" }
+tempfile="3.27"
+anyhow="1"
+sha2="0.10"
+zip={version="2",default-features=false,features=["deflate","zstd","aes-crypto"]}
+sevenz-rust2={version="0.27",default-features=false,features=["aes256"]}

@@ -23,7 +23,7 @@ impl Columns {
 }
 
 pub(super) fn table(
-    app: &mut App,
+    app: &mut ArchiveScreen,
     sk: &mut Sk,
     p: &Pal,
     r: Rect,
@@ -45,7 +45,7 @@ pub(super) fn table(
     paint_header(sk, p, header, r);
     let s = sk.sub(r);
     let mut sp = sp;
-    if let Some(i) = app.pv.reveal_row.take() {
+    if let Some(i) = app.reveal_row_mut().take() {
         sp.off = (i as f32 * ROW_H - r.height() * 0.3).clamp(0., sp.max);
     }
     let off = sp.off;
@@ -53,7 +53,7 @@ pub(super) fn table(
     let last = (((off + r.height()) / ROW_H).ceil() as usize + 1).min(n);
     let places = widgets::flow(
         s.ui,
-        ("entries", &app.pv.path, &app.pv.dir),
+        ("entries", app.path(), app.dir()),
         n,
         (first..last).map(|i| {
             (
@@ -143,7 +143,7 @@ pub(super) fn paint_header(sk: &Sk, p: &Pal, header: Rect, r: Rect) {
 }
 
 pub(super) fn paint_entry(
-    app: &App,
+    app: &ArchiveScreen,
     s: &Sk,
     p: &Pal,
     row: Rect,
@@ -152,7 +152,7 @@ pub(super) fn paint_entry(
     resp: &mioui::Response,
 ) {
     let is_dir = file.is_none();
-    let display = if app.pv.hits.is_some() {
+    let display = if app.hits().is_some() {
         name
     } else {
         preview::base_of(name)
@@ -174,7 +174,7 @@ pub(super) fn paint_entry(
     }
     s.text(cols.name, cy, Align2::LEFT_CENTER, &shown, font, p.text);
     // 暂存标记压在最上面：待删除的名字划一道，一眼看得出哪些改动还没落地
-    let mark = staged_mark(app, name);
+    let mark = app.staged_mark(name);
     if mark.is_some() {
         let tw = s.measure(&shown, &theme::ui(13.0));
         s.ui.painter().line_segment(

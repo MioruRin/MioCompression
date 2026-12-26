@@ -305,7 +305,7 @@ pub fn digest_row(ui: &mut Ui, p: &Pal, label: &str, value: &str) {
         .allocate_exact_size(Vec2::new(ui.available_width(), layout.0), Sense::hover())
         .0;
     let key = ui.id().with(("digest", label, value));
-    let ack = acknowledged(ui, key, false);
+    let ack = mioui::motion::copy_acknowledged(ui, key);
     let start = rect.left_center();
     let (title, body) = if layout.1 {
         (start, start + mioui::vec2(82., 0.))
@@ -331,8 +331,7 @@ pub fn digest_row(ui: &mut Ui, p: &Pal, label: &str, value: &str) {
     )
     .clicked()
     {
-        ui.ctx().copy_text(value.to_owned());
-        acknowledged(ui, key, true);
+        ui.ctx().request_copy(key, value.to_owned());
     }
     ui.painter().text(
         title,

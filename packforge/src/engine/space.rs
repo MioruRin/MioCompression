@@ -1,7 +1,6 @@
 //! 按实际落盘目录检查当前用户可用的空间。网络盘无法查询时仍允许写入。
-use std::os::windows::ffi::OsStrExt;
+
 use std::path::Path;
-use windows_sys::Win32::UI::Shell::SHGetDiskFreeSpaceExW;
 
 pub(super) fn available(dir: &Path) -> Option<u64> {
     let dir = if dir.as_os_str().is_empty() {
@@ -10,20 +9,8 @@ pub(super) fn available(dir: &Path) -> Option<u64> {
         dir
     };
     let parent = dir.ancestors().find(|p| p.is_dir())?;
-    let path: Vec<u16> = parent.as_os_str().encode_wide().chain([0]).collect();
-    let mut bytes = 0;
-    // SAFETY: path 末尾有 NUL，bytes 在整个调用期间可写，其余两项不需要。
-    let ok = unsafe {
-        SHGetDiskFreeSpaceExW(
-            path.as_ptr(),
-            &mut bytes,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        )
-    };
-    (ok != 0).then_some(bytes)
+    crate::platform::archive::system().available(parent)
 }
-
 fn compare(dir: &Path, need: u64, free: Option<u64>, stage: &str) -> anyhow::Result<()> {
     if let Some(free) = free.filter(|n| *n < need) {
         anyhow::bail!(

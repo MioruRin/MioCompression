@@ -1,6 +1,6 @@
 //! 同名冲突：后台线程 ↔ 界面的询问闸门
 //!
-//! 后台线程撞到同名文件时在这里排队，界面每帧取一次请求并回传决定。
+//! 后台线程撞到同名文件时串行排队，协调器按请求通知转交用户决定。
 //!
 //! 不用「先跳过再补写」那种无状态方案：用户要的是**当场决定**，
 //! 而且「剩余文件同样处理」必须让后续文件不再打断。
@@ -86,6 +86,8 @@ pub struct Conflicts {
     inner: Mutex<ConflictInner>,
     cv: Condvar,
     hook: Mutex<Option<ConflictHook>>,
+    wake: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
+    dialog: Mutex<()>,
 }
 
 impl Conflicts {
@@ -103,6 +105,8 @@ impl Conflicts {
             }),
             cv: Condvar::new(),
             hook: Mutex::new(None),
+            wake: Default::default(),
+            dialog: Mutex::new(()),
         })
     }
 
@@ -111,6 +115,10 @@ impl Conflicts {
         let g = Self::new();
         g.set_policy(Some(act));
         g
+    }
+
+    pub(crate) fn on_request(&self, wake: impl Fn() + Send + Sync + 'static) {
+        let _ = self.wake.set(Box::new(wake));
     }
 
     pub fn set_policy(&self, act: Option<ConflictAct>) {
@@ -124,6 +132,10 @@ impl Conflicts {
 
     /// 后台线程调用：登记请求并阻塞，直到界面给出决定（或任务被取消）。
     pub fn ask(&self, req: ConflictReq, prog: &Progress) -> ConflictAct {
+        let _single = self.dialog.lock().unwrap();
+        if prog.cancelled() {
+            return ConflictAct::Cancel;
+        }
         let (policy, hook) = {
             let g = self.inner.lock().unwrap();
             if let Some(a) = g.remembered {
@@ -149,6 +161,9 @@ impl Conflicts {
         let prev = prog.phase();
         prog.set_phase("等待确认同名文件…");
         g.req = Some(req);
+        if let Some(wake) = self.wake.get() {
+            wake();
+        }
         self.cv.notify_all();
 
         let mut act = ConflictAct::Cancel;
@@ -174,12 +189,12 @@ impl Conflicts {
         act
     }
 
-    /// 界面每帧调用：取出待处理的冲突（没有则为 None）。
+    /// 取出待处理的冲突（没有则为 None）。
     pub fn take(&self) -> Option<ConflictReq> {
         self.inner.lock().unwrap().req.clone()
     }
 
-    /// 界面回传决定。`apply_all` 为真时本次任务余下的冲突都按同一方式处理。
+    /// 调用方回传决定。`apply_all` 为真时本次任务余下的冲突都按同一方式处理。
     pub fn answer(&self, act: ConflictAct, apply_all: bool) {
         let mut g = self.inner.lock().unwrap();
         g.req = None;

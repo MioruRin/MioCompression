@@ -14,7 +14,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -326,12 +326,25 @@ impl Report {
         compress: bool,
         prog: &Progress,
     ) -> Option<(ConflictAct, bool)> {
-        let _ = write_atomic(
-            &self.ask_path(),
+        let prompt = self.ask_path();
+        write_atomic(
+            &prompt,
             format!("{id}{SEP}{}{SEP}{}", compress as u8, path.to_string_lossy()).as_bytes(),
-        );
+        )
+        .ok()?;
+        // Retire the current prompt on both answer and cancellation.
+        struct PendingPrompt(PathBuf);
+        impl Drop for PendingPrompt {
+            fn drop(&mut self) {
+                let _ = fs::remove_file(&self.0);
+            }
+        }
+        let _prompt = PendingPrompt(prompt);
         let ans = self.ans_path();
         loop {
+            if prog.cancelled() || self.cancelled() {
+                return None;
+            }
             if let Ok(s) = fs::read_to_string(&ans) {
                 if let Some((i, a, all)) = parse_ans(&s) {
                     if i == id {
@@ -339,9 +352,6 @@ impl Report {
                         return Some((a, all != 0));
                     }
                 }
-            }
-            if prog.cancelled() {
-                return None;
             }
             std::thread::sleep(Duration::from_millis(80));
         }
@@ -445,26 +455,27 @@ impl Report {
     }
 
     /// 父进程读子进程挂起的冲突请求：`(id, 路径, 是否压缩输出)`
-    pub fn take_ask(&self) -> Option<(u64, PathBuf, bool)> {
+    pub fn next_ask(&self, previous: u64) -> Option<(u64, PathBuf, bool)> {
         let s = fs::read_to_string(self.ask_path()).ok()?;
         let f: Vec<&str> = s.trim_end().split(SEP).collect();
         if f.len() < 3 {
             return None;
         }
-        Some((f[0].parse().ok()?, PathBuf::from(f[2]), f[1] == "1"))
+        let id = f[0].parse().ok()?;
+        (id > previous).then(|| (id, PathBuf::from(f[2]), f[1] == "1"))
     }
 
     /// 父进程回传决定
-    pub fn answer(&self, id: u64, act: ConflictAct, all: bool) {
+    pub fn answer(&self, id: u64, act: ConflictAct, all: bool) -> std::io::Result<()> {
         let a = match act {
             ConflictAct::Overwrite => 0,
             ConflictAct::Skip => 1,
             ConflictAct::Cancel => 2,
         };
-        let _ = write_atomic(
+        write_atomic(
             &self.ans_path(),
             format!("{id}{SEP}{a}{SEP}{}", all as u8).as_bytes(),
-        );
+        )
     }
 
     /// 父进程要求取消
@@ -559,11 +570,21 @@ pub fn run_job_file(job_path: &Path, report_path: &Path) -> bool {
     {
         let rep = report.clone();
         let slot = prog_slot.clone();
-        let next = Arc::new(AtomicU64::new(1));
+        // The two files carry one question at a time, even for parallel jobs.
+        // A queued conflict can arrive before Conflicts has recorded "apply to all".
+        let channel = std::sync::Mutex::new((0u64, None));
         conflicts.set_hook(Some(Arc::new(move |req| {
-            let id = next.fetch_add(1, Ordering::Relaxed);
+            let mut state = channel.lock().ok()?;
+            if let Some(act) = state.1 {
+                return Some((act, true));
+            }
+            state.0 += 1;
             let prog = slot.get().cloned().unwrap_or_else(Progress::new);
-            rep.ask(id, &req.path, req.compress, &prog)
+            let answer = rep.ask(state.0, &req.path, req.compress, &prog);
+            if let Some((act, true)) = answer {
+                state.1 = Some(act);
+            }
+            answer
         })));
     }
 
@@ -659,6 +680,30 @@ mod spec_tests {
         let p = std::env::temp_dir().join(format!("mio-spec-{tag}-{}.job", std::process::id()));
         let _ = fs::remove_file(&p);
         p
+    }
+
+    #[test]
+    fn a_conflict_is_not_shown_again_after_answer_or_cancel() {
+        let dir = tempfile::tempdir().unwrap();
+        let rep = Report::new(dir.path().join("test.state"));
+        let target = dir.path().join("new file.txt");
+        let prog = Progress::new();
+        fs::write(rep.ask_path(), format!("7{SEP}0{SEP}{}", target.display())).unwrap();
+        assert!(rep.next_ask(6).is_some());
+        assert!(rep.next_ask(7).is_none());
+        rep.answer(7, ConflictAct::Skip, true).unwrap();
+        assert_eq!(
+            rep.ask(7, &target, false, &prog),
+            Some((ConflictAct::Skip, true))
+        );
+        assert!(rep.next_ask(0).is_none());
+        rep.cancel();
+        assert!(rep.ask(8, &target, false, &prog).is_none());
+        assert!(!rep.ask_path().exists());
+        let unavailable = Report::new(dir.path().join("file/state"));
+        fs::write(dir.path().join("file"), "").unwrap();
+        assert!(unavailable.answer(1, ConflictAct::Skip, false).is_err());
+        assert!(unavailable.ask(1, &target, false, &prog).is_none());
     }
 
     #[test]

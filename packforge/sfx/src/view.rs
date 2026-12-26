@@ -1,11 +1,11 @@
 use super::{
     controls::{self, Pal},
     fields,
-    job::blocker,
     unpack::Outcome,
-    App, Choice,
+    workflow::{Intent, Panel},
+    Choice,
 };
-use mioui::{Align, Color32, FontId, Label, RichText, Ui, Vec2, ViewportCommand};
+use mioui::{Align, Color32, FontId, Label, RichText, Ui, Vec2};
 
 fn link(ui: &mut Ui, p: &Pal, label: &str, danger: bool) -> bool {
     let color = if danger { p.err } else { p.text2 };
@@ -109,23 +109,21 @@ fn option(ui: &mut Ui, p: &Pal, label: &str, field: impl FnOnce(&mut Ui)) {
     field(ui);
 }
 
-impl App {
-    fn close(&mut self, ctx: &mioui::Context) {
-        if self.job.busy() {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.job.cancel();
-        } else {
-            ctx.send_viewport_cmd(ViewportCommand::Close);
-        }
-    }
+pub(super) struct Screen<'a> {
+    pub(super) model: Panel<'a>,
+    pub(super) caption: &'a str,
+    pub(super) logo: &'a mioui::TextureHandle,
+    pub(super) reveal: &'a mut bool,
+}
 
+impl Screen<'_> {
     fn footer(&mut self, ui: &mut Ui, p: &Pal) {
         ui.with_layout(mioui::Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 20.;
-            if let Some((_, replace, _)) = &self.job.pending {
+            if let Some((_, replace)) = self.model.state.prompt {
                 let answer = if primary(ui, p, "保留两份") {
                     Some(Choice::Both)
-                } else if *replace && link(ui, p, "覆盖", true) {
+                } else if replace && link(ui, p, "覆盖", true) {
                     Some(Choice::Overwrite)
                 } else if link(ui, p, "跳过", false) {
                     Some(Choice::Skip)
@@ -135,30 +133,25 @@ impl App {
                     None
                 };
                 if let Some(choice) = answer {
-                    self.job.answer(choice);
+                    self.model.submit(Intent::Answer(choice));
                 }
-            } else if matches!(self.job.outcome, Outcome::Completed(_)) {
+            } else if matches!(self.model.state.outcome, Outcome::Completed(_)) {
                 if primary(ui, p, "完成") {
-                    self.close(ui.ctx());
+                    self.model.submit(Intent::Close);
                 }
-                if link(ui, p, "打开文件夹", false)
-                    && std::process::Command::new("explorer.exe")
-                        .arg(self.dest.trim())
-                        .spawn()
-                        .is_err()
-                {
-                    self.job.status = "无法打开文件夹，请复制路径后在资源管理器中打开".into();
+                if link(ui, p, "打开文件夹", false) {
+                    self.model.submit(Intent::Reveal);
                 }
-            } else if self.job.busy() {
-                if self.job.stopping() {
+            } else if self.model.state.busy {
+                if self.model.state.stopping {
                     caption(ui, p, "正在取消…");
-                } else if self.job.progress >= 0.98 {
+                } else if self.model.state.saving {
                     caption(ui, p, "正在保存，请稍候");
                 } else if link(ui, p, "取消解压", true) {
-                    self.job.cancel();
+                    self.model.submit(Intent::Cancel);
                 }
             } else {
-                let reason = blocker(&self.dest, self.encrypted, &self.pw);
+                let reason = self.model.blocked();
                 let enabled = reason.is_none();
                 let start = controls::start_button(
                     ui,
@@ -174,16 +167,11 @@ impl App {
                 let key = !ui.memory(|m| m.any_popup_open())
                     && ui.input_mut(|i| i.consume_key(mioui::Modifiers::CTRL, mioui::Key::Enter));
                 if enabled && (pressed || key) {
-                    self.reveal = false;
-                    self.job.start(
-                        self.path.clone(),
-                        self.dest.trim().into(),
-                        std::mem::take(&mut self.pw),
-                        self.mode,
-                    );
+                    *self.reveal = false;
+                    self.model.submit(Intent::Start);
                 }
                 if link(ui, p, "取消", false) {
-                    self.close(ui.ctx());
+                    self.model.submit(Intent::Close);
                 }
                 if enabled {
                     ui.with_layout(mioui::Layout::left_to_right(Align::Center), |ui| {
@@ -202,14 +190,14 @@ impl App {
         ui.spacing_mut().item_spacing = Vec2::new(12., 8.);
         ui.spacing_mut().interact_size.y = controls::CONTROL_H;
         let room = ui.clip_rect().height();
-        if let Some((path, replace, _)) = &self.job.pending {
+        if let Some((path, replace)) = self.model.state.prompt {
             ui.add_space(((room - 196.) * 0.36).clamp(0., 36.));
             task_title(
                 ui,
                 p,
                 controls::icons::Ic::Warn,
                 p.warn,
-                if *replace {
+                if replace {
                     "同名文件已存在"
                 } else {
                     "文件和文件夹重名"
@@ -227,7 +215,7 @@ impl App {
             caption(
                 ui,
                 p,
-                if *replace {
+                if replace {
                     "保留两份会给新文件自动编号。覆盖会替换已有文件。"
                 } else {
                     "无法直接覆盖。保留两份会给新项目自动编号。"
@@ -236,22 +224,27 @@ impl App {
             controls::check_cell(
                 ui,
                 p,
-                &mut self.job.all,
+                self.model.all,
                 "剩余同名文件按同样方式处理",
                 206.,
                 FontId::proportional(13.),
             );
             return;
         }
-        let filename = self.path.file_name().unwrap_or_default().to_string_lossy();
-        if self.job.busy() || matches!(self.job.outcome, Outcome::Completed(_)) {
+        let filename = self
+            .model
+            .path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy();
+        if self.model.state.busy || matches!(self.model.state.outcome, Outcome::Completed(_)) {
             ui.add_space(((room - 196.) * 0.46).clamp(0., 64.));
-            let complete = matches!(self.job.outcome, Outcome::Completed(_));
-            let title = match self.job.outcome {
+            let complete = matches!(self.model.state.outcome, Outcome::Completed(_));
+            let title = match self.model.state.outcome {
                 Outcome::Completed(0) => "解压完成".into(),
                 Outcome::Completed(n) => format!("解压完成，跳过 {n} 项"),
-                _ if self.job.stopping() => "正在取消…".into(),
-                _ => self.job.status.clone(),
+                _ if self.model.state.stopping => "正在取消…".into(),
+                _ => self.model.state.status.to_owned(),
             };
             let (ic, color) = if complete {
                 (controls::icons::Ic::Check, p.ok)
@@ -265,7 +258,7 @@ impl App {
                 color,
                 &title,
                 Some(&filename),
-                (!complete).then_some(self.job.progress),
+                (!complete).then_some(self.model.state.progress),
             );
             ui.add_space(6.);
             if complete {
@@ -283,7 +276,7 @@ impl App {
                     Vec2::new(ui.available_width(), 6.),
                     mioui::Sense::hover(),
                 );
-                controls::progress(ui, r, p, self.job.progress, true);
+                controls::progress(ui, r, p, self.model.state.progress, true);
             }
             ui.add_space(6.);
             ui.horizontal(|ui| {
@@ -294,20 +287,19 @@ impl App {
                         p,
                         controls::icons::Ic::Folder,
                         "解压位置",
-                        self.dest.trim(),
+                        self.model.dest.trim(),
                     );
                 });
                 ui.with_layout(mioui::Layout::right_to_left(Align::Center), |ui| {
                     let key = ui.id().with("copy-destination");
-                    let copied = controls::motion::acknowledged(ui, key, false);
+                    let copied = mioui::motion::copy_acknowledged(ui, key);
                     if link(ui, p, if copied { "已复制" } else { "复制路径" }, false) {
-                        controls::motion::acknowledged(ui, key, true);
-                        ui.ctx().copy_text(self.dest.trim().into());
+                        ui.ctx().request_copy(key, self.model.dest.trim().into());
                     }
                 });
             });
-            if complete && !self.job.status.is_empty() {
-                caption(ui, p, &self.job.status);
+            if complete && !self.model.state.status.is_empty() {
+                caption(ui, p, self.model.state.status);
             }
             return;
         }
@@ -326,28 +318,23 @@ impl App {
             if controls::address(
                 ui,
                 p,
-                &mut self.dest,
+                self.model.dest,
                 "输入完整路径或浏览文件夹",
                 false,
                 FontId::proportional(13.),
             ) == controls::Address::Browse
             {
-                if let Some(dir) = rfd::FileDialog::new()
-                    .set_title("选择解压位置")
-                    .pick_folder()
-                {
-                    self.dest = dir.display().to_string();
-                }
+                self.model.submit(Intent::Browse);
             }
         });
-        if let Some(message) = blocker(&self.dest, false, "") {
+        if let Some(message) = self.model.destination_problem() {
             ui.add_space(controls::NOTE_GAP - ui.spacing().item_spacing.y);
             ui.add(Label::new(RichText::new(message).size(12.).color(p.warn)).wrap());
         }
         option(ui, p, "同名文件", |ui| {
-            fields::conflict(ui, p, &mut self.mode)
+            fields::conflict(ui, p, self.model.mode)
         });
-        let note = match self.mode {
+        let note = match *self.model.mode {
             Some(Choice::Overwrite) => Some(("同名文件将被覆盖，已有文件夹会合并。", p.warn)),
             Some(Choice::Both) => Some(("同名文件会自动编号，已有文件夹会合并。", p.text3)),
             Some(Choice::Skip) => Some(("跳过同名文件，已有文件夹会合并。", p.text3)),
@@ -357,19 +344,19 @@ impl App {
             ui.add_space(controls::NOTE_GAP - ui.spacing().item_spacing.y);
             ui.add(Label::new(RichText::new(text).size(12.).color(c)).wrap());
         }
-        if self.encrypted {
+        if self.model.encrypted {
             option(ui, p, "解压密码", |ui| {
                 controls::password(
                     ui,
                     p,
-                    &mut self.pw,
-                    &mut self.reveal,
+                    self.model.pw,
+                    self.reveal,
                     "输入解压密码",
                     FontId::proportional(13.),
                 );
             });
         }
-        let (hint, color) = match &self.job.outcome {
+        let (hint, color) = match self.model.state.outcome {
             Outcome::Failed(msg) => (format!("解压失败，{msg}"), p.err),
             Outcome::Cancelled => ("已取消，可以重新开始。".into(), p.text2),
             _ => return,
@@ -379,22 +366,8 @@ impl App {
     }
 }
 
-impl mioui::desktop::App for App {
-    fn update(&mut self, ctx: &mioui::Context, _: &mut mioui::desktop::Frame) {
-        #[cfg(feature = "shot")]
-        if crate::capture::capture(ctx) {
-            return;
-        }
-        controls::motion::configure(ctx, true);
-        self.job.poll();
-        #[cfg(feature = "shot")]
-        self.job.sample();
-        if self.job.busy() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(60));
-            if ctx.input(|i| i.viewport().close_requested()) {
-                self.close(ctx);
-            }
-        }
+impl Screen<'_> {
+    pub(super) fn draw(&mut self, ctx: &mioui::Context) {
         let dark = ctx.system_theme() == Some(mioui::Theme::Dark);
         #[cfg(feature = "shot")]
         let dark = std::env::var("MIO_THEME").map_or(dark, |t| t == "dark");
@@ -409,12 +382,12 @@ impl mioui::desktop::App for App {
         visuals.widgets.inactive.bg_fill = p.card;
         visuals.widgets.inactive.bg_stroke = mioui::Stroke::new(1_f32, p.border);
         ctx.set_visuals(visuals);
-        let sub = if self.job.pending.is_some() {
+        let sub = if self.model.state.prompt.is_some() {
             "等待确认"
-        } else if self.job.busy() {
+        } else if self.model.state.busy {
             "解压中"
         } else {
-            match self.job.outcome {
+            match self.model.state.outcome {
                 Outcome::Ready => "自解压",
                 Outcome::Completed(_) => "已完成",
                 Outcome::Cancelled => "已取消",
@@ -453,7 +426,7 @@ impl mioui::desktop::App for App {
                 hit.clicked()
             },
         ) {
-            self.close(ctx);
+            self.model.submit(Intent::Close);
         }
         controls::task_footer(ctx, controls::FOOTER, &p, |ui| self.footer(ui, &p));
         controls::task_panel(ctx, &p, |ui| {

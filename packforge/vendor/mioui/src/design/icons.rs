@@ -151,7 +151,7 @@ impl Geometry {
 }
 #[test]
 fn icon_masters_have_valid_geometry() {
-    assert_eq!(ALL.len(), 58);
+    assert_eq!(ALL.len(), if cfg!(feature = "mobile") { 63 } else { 58 });
     for ic in ALL {
         assert!(!ic.paths().is_empty());
         for path in ic.paths() {

@@ -1,0 +1,17 @@
+[package]
+name = "mio-platform"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+default = []
+file-drop = ["mioui-windows/file-drop"]
+file-drag = ["mioui-windows/file-drag"]
+backdrop = ["mioui-windows/backdrop"]
+
+[dependencies]
+mio-file-ports = { path = "../file-ports" }
+mioui = {path="../vendor/mioui", version="=0.1.0", default-features=false, features=["windows-d2d"]}
+mioui-windows = {path="../vendor/mioui/extensions/windows",version="=0.1.0",default-features=false}
+rfd = "0.15"

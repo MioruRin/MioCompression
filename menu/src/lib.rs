@@ -17,6 +17,8 @@
 // 与 Rust crate 的 snake_case 建议冲突，这里明确豁免。
 #![allow(non_snake_case)]
 
+#[path = "../../packforge/shared/archive_types.rs"]
+pub mod archive_types;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::sync::OnceLock;
@@ -82,6 +84,16 @@ impl Mode {
         }
     }
 
+    fn accepts(self, items: Option<&IShellItemArray>, paths: &[String]) -> bool {
+        match self {
+            Self::Root | Self::Compress => !paths.is_empty(),
+            Self::Open => {
+                paths.len() == 1
+                    && items.is_some_and(|a| unsafe { a.GetCount() }.ok() == Some(1))
+                    && is_archive(items, &paths[0])
+            }
+        }
+    }
     fn title(self) -> &'static str {
         match self {
             Self::Root => "使用 MioCompression 操作",
@@ -207,10 +219,7 @@ impl IExplorerCommand_Impl for MenuCommand_Impl {
         // （zip 再压一层），输出名由主程序避开同名，见 `out_file_name`；
         // 「打开（解压）」只给归档。
         let paths = selected_paths(items);
-        let show = match self.mode {
-            Mode::Root | Mode::Compress => !paths.is_empty(),
-            Mode::Open => paths.len() == 1 && is_archive(&paths[0]),
-        };
+        let show = self.mode.accepts(items, &paths);
         Ok(if show {
             ECS_ENABLED.0 as u32
         } else {
@@ -223,15 +232,23 @@ impl IExplorerCommand_Impl for MenuCommand_Impl {
         if matches!(self.mode, Mode::Root) {
             return Ok(());
         }
-        let Some(exe) = exe_path().filter(|p| !p.is_empty()) else {
-            return Ok(());
-        };
+        let paths = selected_paths(items);
+        if !self.mode.accepts(items, &paths) {
+            return Err(E_INVALIDARG.into());
+        }
+        let exe = exe_path()
+            .filter(|p| !p.is_empty())
+            .ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?;
         let mut cmd = std::process::Command::new(exe.as_str());
         cmd.arg(self.mode.arg());
-        for p in selected_paths(items) {
+        for p in paths {
             cmd.arg(p);
         }
-        let _ = cmd.spawn();
+        cmd.spawn().map_err(|e| {
+            windows::core::Error::from(windows::core::HRESULT::from_win32(
+                e.raw_os_error().unwrap_or(1) as u32,
+            ))
+        })?;
         Ok(())
     }
 
@@ -317,16 +334,25 @@ impl IEnumExplorerCommand_Impl for SubEnum_Impl {
     }
 }
 
-/// 归档扩展名：只有这些才配「打开（解压）」。
-fn is_archive(p: &str) -> bool {
-    const ARCHIVES: &[&str] = &[
-        "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "zst", "lz4", "csa", "br",
-    ];
-    std::path::Path::new(p)
+/// Only ask the Shell for the item type after checking the extension.
+/// A ZIP can be a virtual folder, while FILESYSANCESTOR denotes a filesystem container.
+fn is_archive(items: Option<&IShellItemArray>, path: &str) -> bool {
+    use windows::Win32::{
+        System::SystemServices::SFGAO_FILESYSANCESTOR, UI::Shell::SIATTRIBFLAGS_AND,
+    };
+    if !std::path::Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
-        .map(|e| ARCHIVES.contains(&e.to_ascii_lowercase().as_str()))
-        .unwrap_or(false)
+        .is_some_and(archive_types::is_archive_extension)
+    {
+        return false;
+    }
+    items
+        .and_then(|list| unsafe {
+            list.GetAttributes(SIATTRIBFLAGS_AND, SFGAO_FILESYSANCESTOR)
+                .ok()
+        })
+        .is_some_and(|attrs| !attrs.contains(SFGAO_FILESYSANCESTOR))
 }
 
 #[implement(IClassFactory)]

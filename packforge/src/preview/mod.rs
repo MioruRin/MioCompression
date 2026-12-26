@@ -8,7 +8,7 @@
 //! 格式判定走 `engine::archive::sniff`（魔数优先），和真正解压时是同一套判断：
 //! 改错扩展名的归档不会出现「预览能列、解压打不开」的错位。
 
-pub(crate) const UNKNOWN_FORMAT: &str = "无法识别的归档格式";
+pub const UNKNOWN_FORMAT: &str = "无法识别的归档格式";
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -446,9 +446,7 @@ pub fn kind_of(name: &str, is_dir: bool) -> Kind {
         | "h" | "cpp" | "hpp" | "java" | "go" | "sh" | "bat" | "ps1" => Kind::Text,
         "mp4" | "mkv" | "avi" | "mov" | "wmv" | "flv" | "webm" => Kind::Video,
         "mp3" | "flac" | "wav" | "m4a" | "ogg" | "aac" => Kind::Audio,
-        "zip" | "rar" | "7z" | "csa" | "tar" | "gz" | "xz" | "bz2" | "zst" | "lz4" | "iso"
-        | "img" | "cab" | "lzh" | "lha" | "cpio" | "deb" | "udeb" | "rpm" | "wim" | "swm"
-        | "esd" => Kind::Archive,
+        ext if crate::archive_types::is_archive_extension(ext) => Kind::Archive,
         _ => Kind::File,
     }
 }
@@ -457,28 +455,13 @@ pub fn kind_of(name: &str, is_dir: bool) -> Kind {
 // 时间：归档里三种时间格式，统一折成 Unix 秒
 // ---------------------------------------------------------------------------
 
-use std::sync::OnceLock;
-
 /// 本地时区相对 UTC 的偏移（秒，东八区 = +28800）。
 ///
 /// ZIP 的 DOS 时间、RAR 的时间都存的是**本地挂钟**，7z 存的是真 UTC；
 /// 折成同一个基准后再按本地时间显示，三家的「修改时间」才都是用户看到的钟点。
 pub fn local_offset() -> i64 {
-    static OFF: OnceLock<i64> = OnceLock::new();
-    *OFF.get_or_init(|| unsafe {
-        use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
-        let mut tz: TIME_ZONE_INFORMATION = std::mem::zeroed();
-        // Bias 是「本地时间 + Bias = UTC」，取反才是我要的方向
-        let bias = GetTimeZoneInformation(&mut tz);
-        if bias == u32::MAX {
-            0
-        } else {
-            // 只算标准时段的 Bias：夏令时那套需要看 SYSTEMTIME，国内用不到
-            -(tz.Bias as i64) * 60
-        }
-    })
+    crate::platform::archive::system().local_offset()
 }
-
 /// 年月日 → 距 1970-01-01 的天数（Howard Hinnant 的 days_from_civil）。
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };

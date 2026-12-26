@@ -4,6 +4,12 @@ use crate::*;
 
 #[derive(Clone, Copy, PartialEq, Hash)]
 pub enum Paper {
+    #[cfg(feature = "mobile")]
+    Film,
+    #[cfg(feature = "mobile")]
+    SavedFilm,
+    #[cfg(feature = "mobile")]
+    Timeline,
     Folder,
     Preview,
     Unknown,
@@ -210,6 +216,48 @@ fn draw(paint: &Painter, p: &Pal, center: Pos2, scale: f32, kind: Paper, hover: 
             hook.extend([local(1.2, 1.6), local(0., 3.0), local(0., 4.2)]);
             paint.add(Shape::line(hook, Stroke::new(3.3 * scale, rim)));
             paint.circle_filled(local(0., 10.), 1.9 * scale, rim);
+        }
+        #[cfg(feature = "mobile")]
+        Paper::Film | Paper::SavedFilm | Paper::Timeline => {
+            // A short contact sheet. Match the light, paper edges and shadow of Preview.
+            draw_sheet(-11., -0.15, -5., blush, false);
+            let card = panel(-49., -29., 101., 66.);
+            shadow(card, 4, 8, tone(19., 52.) as u8);
+            bevel(paint, card, 7. * scale, 0., paper, front, edge);
+            let tint = mix(front, ink, tone(0.12, 0.32));
+            let print = mix(front, ink, tone(0.52, 0.84));
+            let cut = mix(front, ink, tone(0.29, 0.63));
+            for i in 0..9 {
+                let x = -41. + i as f32 * 10.;
+                for y in [-24., 29.] {
+                    paint.rect_filled(panel(x, y, 5., 3.), 1, cut);
+                }
+            }
+            paint.rect_filled(panel(-41., -16., 85., 40.), 4, tint);
+            if kind == Paper::Timeline {
+                paint.circle_stroke(at(1., 4.), 12. * scale, Stroke::new(2.1 * scale, print));
+                paint.add(Shape::line(
+                    vec![at(1., -3.), at(1., 4.), at(6., 7.)],
+                    Stroke::new(2. * scale, print),
+                ));
+            } else {
+                paint.add(Shape::convex_polygon(
+                    vec![at(-5., -6.), at(11., 4.), at(-5., 14.)],
+                    print,
+                    Stroke::NONE,
+                ));
+                if kind == Paper::SavedFilm {
+                    let flag = mix(blush, ink, 0.10);
+                    paint.rect_filled(panel(24., -29., 13., 17.), 0, flag);
+                    for (a, b) in [(24., 30.5), (37., 30.5)] {
+                        paint.add(Shape::convex_polygon(
+                            vec![at(a, -12.), at(b, -12.), at(a, -6.)],
+                            flag,
+                            Stroke::NONE,
+                        ));
+                    }
+                }
+            }
         }
         Paper::Preview => {
             draw_sheet(-10., -0.16, -3., blush, false);

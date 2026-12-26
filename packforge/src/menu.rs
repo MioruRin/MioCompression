@@ -210,8 +210,7 @@ fn decode_ps(bytes: &[u8]) -> String {
     if let Ok(s) = std::str::from_utf8(bytes) {
         return s.trim().to_string();
     }
-    crate::winfx::decode_oem(bytes)
-        .unwrap_or_else(|| String::from_utf8_lossy(bytes).trim().to_string())
+    decode_oem(bytes).unwrap_or_else(|| String::from_utf8_lossy(bytes).trim().to_string())
 }
 
 fn app_dir(exe: &Path) -> PathBuf {
@@ -304,6 +303,9 @@ fn ensure_classic_verbs(exe: &Path, icon: &Path) -> Result<()> {
         .create_subkey("Software\\Classes")
         .context("打开 Software\\Classes 失败")?
         .0;
+    write_classic_verbs(&classes, exe, icon)
+}
+pub(crate) fn write_classic_verbs(classes: &RegKey, exe: &Path, icon: &Path) -> Result<()> {
     let exe_s = exe.display().to_string();
     let icon_s = if icon.is_file() {
         icon.display().to_string()
@@ -536,4 +538,38 @@ pub fn uninstall_blocking() -> Result<String> {
     remove_stale_pref();
     crate::assoc::notify_shell();
     Ok("右键菜单已卸载；若菜单仍在，请重启资源管理器。".into())
+}
+
+/// 字节流按系统 OEM 代码页解成文本。PowerShell 的输出不是 UTF-8（报错信息是 GBK），
+/// 按 UTF-8 解不开时走这里。
+fn decode_oem(bytes: &[u8]) -> Option<String> {
+    use windows_sys::Win32::Globalization::{GetOEMCP, MultiByteToWideChar};
+    // SAFETY: 纯计算，指针与长度都来自同一个切片
+    unsafe {
+        let cp = GetOEMCP();
+        let n = MultiByteToWideChar(
+            cp,
+            0,
+            bytes.as_ptr(),
+            bytes.len() as i32,
+            std::ptr::null_mut(),
+            0,
+        );
+        if n <= 0 {
+            return None;
+        }
+        let mut buf = vec![0u16; n as usize];
+        if MultiByteToWideChar(
+            cp,
+            0,
+            bytes.as_ptr(),
+            bytes.len() as i32,
+            buf.as_mut_ptr(),
+            n,
+        ) != n
+        {
+            return None;
+        }
+        String::from_utf16(&buf).ok()
+    }
 }

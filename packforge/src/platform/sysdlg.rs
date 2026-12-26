@@ -102,22 +102,3 @@ pub fn pick_folder(owner: isize, start: &Path) -> Option<PathBuf> {
     d = owned(owner, d);
     d.pick_folder()
 }
-
-/// 用系统默认程序打开一个文件（预览窗口里双击文件的落点）。
-pub fn open_path(path: &Path) {
-    // explorer 对文件就是「按关联打开」，对目录是「在资源管理器里打开」，
-    // 比 ShellExecuteW 少一层 COM 初始化
-    let _ = std::process::Command::new("explorer").arg(path).spawn();
-}
-
-/// 在资源管理器里定位到某个目录（任务完成后「打开所在文件夹」）。
-pub fn reveal_dir(path: &Path) {
-    let target = if path.is_dir() {
-        path.to_path_buf()
-    } else {
-        path.parent()
-            .map(|p| p.to_path_buf())
-            .unwrap_or_else(|| path.to_path_buf())
-    };
-    let _ = std::process::Command::new("explorer").arg(target).spawn();
-}

@@ -147,7 +147,7 @@ fn video_thumb(path: &Path, item: &Item, password: Option<&str>) -> Peek {
     .is_ok();
     let peek = if ok {
         entry_file(&dir, &item.name)
-            .and_then(|f| crate::shellthumb::thumbnail(&f, VID_SIDE))
+            .and_then(|f| crate::platform::archive::system().thumbnail(&f, VID_SIDE))
             .map_or(Peek::Meta, |(rgba, w, h)| Peek::Image { rgba, w, h })
     } else {
         Peek::Meta
@@ -351,7 +351,7 @@ fn decode_any(b: &[u8]) -> Option<String> {
     if let Ok(s) = std::str::from_utf8(b) {
         return Some(s.to_string());
     }
-    gb18030(b)
+    crate::platform::archive::system().gb18030(b)
 }
 
 fn utf16_to_string(b: &[u8], le: bool) -> String {
@@ -368,39 +368,6 @@ fn utf16_to_string(b: &[u8], le: bool) -> String {
         })
         .collect();
     String::from_utf16_lossy(&units)
-}
-
-/// GB18030 兜底：国内归档里的 .txt / .nfo 大多是这一档。
-fn gb18030(b: &[u8]) -> Option<String> {
-    use windows_sys::Win32::Globalization::MultiByteToWideChar;
-    const CP_GB18030: u32 = 54936;
-    unsafe {
-        let n = MultiByteToWideChar(
-            CP_GB18030,
-            0,
-            b.as_ptr(),
-            b.len() as i32,
-            std::ptr::null_mut(),
-            0,
-        );
-        if n <= 0 {
-            return None;
-        }
-        let mut out = vec![0u16; n as usize];
-        let k = MultiByteToWideChar(
-            CP_GB18030,
-            0,
-            b.as_ptr(),
-            b.len() as i32,
-            out.as_mut_ptr(),
-            n,
-        );
-        if k <= 0 {
-            return None;
-        }
-        out.truncate(k as usize);
-        Some(String::from_utf16_lossy(&out))
-    }
 }
 
 #[cfg(test)]

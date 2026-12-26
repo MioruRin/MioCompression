@@ -250,7 +250,13 @@ fn vault_roundtrip(dir: &Path) -> bool {
             .any(|e| e.password == pw && e.note == note);
     // 删除后应消失
     let mut v2 = reloaded;
-    let removed = v2.remove(pw);
+    let removed = v2
+        .entries
+        .iter()
+        .find(|e| e.password == pw)
+        .map(|e| e.id)
+        .ok_or_else(|| "missing test record".to_owned())
+        .and_then(|id| v2.remove(id));
     kept &= !Vault::load().contains(pw);
     // 文件确实落在测试目录里
     let on_disk = Vault::path().starts_with(&fake) && Vault::path().exists();

@@ -119,7 +119,7 @@ impl Memory {
     fn allowed(&self, l: LayerId) -> bool {
         self.modal.is_none_or(|m| l.order > m.order || l == m)
     }
-    fn begin(&mut self, i: &InputState) {
+    fn begin(&mut self, i: &InputState, touch: bool) {
         self.modal = self.next_modal.take();
         self.scroll_target = None;
         std::mem::swap(&mut self.hits, &mut self.previous);
@@ -134,6 +134,9 @@ impl Memory {
             self.focus = None
         }
         let p = i.pointer;
+        if i.events.iter().any(|e| matches!(e, Event::Activate(_))) {
+            self.focus = None;
+        }
         if p.pressed {
             let h = self
                 .previous
@@ -154,7 +157,12 @@ impl Memory {
             let ids: Vec<_> = self
                 .previous
                 .iter()
-                .filter(|h| h.sense.focus && h.flags.enabled && self.allowed(h.layer))
+                .filter(|h| {
+                    h.sense.focus
+                        && h.flags.enabled
+                        && (!touch || h.clip.is_positive())
+                        && self.allowed(h.layer)
+                })
                 .map(|h| h.id)
                 .collect();
             let n = ids.len();
@@ -197,6 +205,7 @@ pub struct FullOutput {
     pub commands: Vec<ViewportCommand>,
     pub cursor: CursorIcon,
     pub copied_text: Option<String>,
+    pub copy_id: Option<Id>,
     pub ime: Option<Rect>,
     pub semantics: Vec<(Id, Rect, WidgetInfo)>,
 }
@@ -221,6 +230,8 @@ struct Textures(HashMap<TextureId, Weak<ColorImage>>);
 #[derive(Default)]
 pub(crate) struct State {
     pub compositor: std::sync::atomic::AtomicBool,
+    pub copy_feedback: std::sync::atomic::AtomicBool,
+    copy_report: Mutex<Option<(u64, Id, extensions::CopyResult)>>,
     input: RwLock<InputState>,
     pub schedule: Mutex<Schedule>,
     data: Mutex<Data>,
@@ -285,6 +296,7 @@ impl Context {
                 matches!(
                     v,
                     Event::PointerButton { .. }
+                        | Event::Activate(_)
                         | Event::Key { pressed: true, .. }
                         | Event::Text(_)
                         | Event::Paste(_)
@@ -295,11 +307,16 @@ impl Context {
         if followup {
             self.request_repaint()
         }
-        self.input(|i| self.memory_mut(|m| m.begin(i)));
+        let touch = cfg!(feature = "mobile") && self.touch_target() > 0.;
+        self.input(|i| self.memory_mut(|m| m.begin(i, touch)));
         if let Some(tip) = self.0.tip.lock().unwrap().as_mut() {
             tip.2.clear()
         }
         render(self);
+        // System Back may be the last event. Commit the change of modal owner on the next pass.
+        if touch && self.memory(|m| m.modal != m.next_modal) {
+            self.request_repaint();
+        }
         self.draw_tip();
         // Discard transient text (including password and IME events) after dispatch.
         self.input_mut(|i| {
@@ -528,7 +545,35 @@ impl Context {
         self.0.output.lock().unwrap().commands.push(cmd)
     }
     pub fn copy_text(&self, s: String) {
-        self.0.output.lock().unwrap().copied_text = Some(s)
+        self.queue_copy(None, s)
+    }
+    /// Request feedback for the next pass. As with copy_text, the last write in a pass wins.
+    pub fn request_copy(&self, id: Id, text: String) {
+        self.queue_copy(Some(id), text)
+    }
+    fn queue_copy(&self, id: Option<Id>, text: String) {
+        let mut out = self.0.output.lock().unwrap();
+        out.copy_id = id;
+        out.copied_text = Some(text);
+    }
+    /// A host that implements feedback must report every tracked write, including failures.
+    pub fn enable_copy_feedback(&self, enabled: bool) {
+        self.0.copy_feedback.store(enabled, Ordering::Relaxed)
+    }
+    pub fn report_copy(&self, id: Id, result: extensions::CopyResult) {
+        *self.0.copy_report.lock().unwrap() = Some((self.cumulative_pass_nr() + 1, id, result));
+        self.request_repaint();
+    }
+    /// Only the originating widget can consume this receipt on the following pass.
+    pub fn take_copy_result(&self, id: Id) -> Option<extensions::CopyResult> {
+        let mut last = self.0.copy_report.lock().unwrap();
+        let (pass, key, result) = (*last)?;
+        if pass == self.cumulative_pass_nr() && id == key {
+            *last = None;
+            Some(result)
+        } else {
+            None
+        }
     }
     pub(crate) fn ime(&self, r: Rect) {
         self.0.output.lock().unwrap().ime = Some(r)
@@ -666,10 +711,13 @@ impl Context {
     ) -> Response {
         #[cfg(feature = "profiling")]
         let _phase = crate::profile::span(crate::profile::Phase::Hit);
-        let (p, enter) = self.input(|i| {
+        let (p, enter, activate) = self.input(|i| {
             (
                 i.pointer,
                 i.key_pressed(Key::Enter) || i.key_pressed(Key::Space),
+                i.events
+                    .iter()
+                    .any(|e| matches!(e, Event::Activate(key) if *key==id)),
             )
         });
         self.memory_mut(|m| {
@@ -693,6 +741,7 @@ impl Context {
                 hover,
                 active: active && p.down,
                 click: (click && p.button == PointerButton::Primary)
+                    || (activate && enabled && sense.clickable && clip.is_positive())
                     || (enabled
                         && sense.clickable
                         && enter

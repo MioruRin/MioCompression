@@ -1,9 +1,8 @@
 //! Responsive shared workspace for the main and Explorer windows.
 use super::*;
-use crate::app::{previewwin, Command};
-use crate::engine::{algo::Algo, conflicts::Route, ConflictAct};
+use crate::app::Command;
+use crate::engine::{conflicts::Route, ConflictAct};
 use mioui::{vec2, Frame, RichText as T, ScrollArea, TextEdit, Ui};
-use std::path::PathBuf;
 use widgets::human_bytes as bytes;
 
 mod archive;
@@ -15,122 +14,28 @@ use output::{output_status, start_action};
 mod files;
 mod parameters;
 use files::{files, rows};
-use parameters::{clear_pw, options, switch_format};
+use parameters::options;
 pub(in crate::app) mod volume;
-
-#[derive(Default)]
-pub(crate) struct Desk {
-    pub single: Option<(PathBuf, String)>,
-    pub encrypt: bool,
-    pub extraction: Route,
-    per_source: bool,
-    pub conflict: Option<ConflictAct>,
-    remember_overwrite: bool,
-    pub details: bool,
-    pub dropped: Vec<PathBuf>,
-    pub(super) vault_query: String,
-    pub(super) vault_delete: Option<vault::Delete>,
-    pub queue: crate::app::queue::Queue,
-    pub current: Option<PendingJob>,
-    pub failed: Option<FailedBatch>,
-    pub output: Option<PathBuf>,
-    pub close_prompt: bool,
-    pub quit: bool,
-    pub after_apply: bool,
-    query: String,
-    folder: String,
-    source: PathBuf,
-    pub(crate) directory_cache: Option<DirectoryCache>,
-    pending: Option<Format>,
-}
-pub(crate) struct DirectoryCache {
-    folder: String,
-    query: String,
-    nodes: Vec<((bool, String), u64)>,
-}
-
-use crate::app::queue::{FailedBatch, PendingJob};
-impl Desk {
-    pub fn from_prefs(p: &crate::prefs::Prefs) -> Self {
-        Self {
-            extraction: p.route.with_source(false),
-            per_source: p.route.per_source(),
-            conflict: p.conflict,
-            remember_overwrite: p.conflict == Some(ConflictAct::Overwrite),
-            encrypt: p.encrypt && matches!(p.format.as_str(), "zip" | "7z"),
-            ..Self::default()
-        }
-    }
-
-    pub(in crate::app) fn modal_open(&self) -> bool {
-        self.pending.is_some()
-            || !self.dropped.is_empty()
-            || self.vault_delete.is_some()
-            || self.close_prompt
-    }
-
-    pub fn route(&self, batch: bool) -> Route {
-        self.extraction.with_source(batch && self.per_source)
-    }
-
-    pub fn saved_conflict(&self) -> Option<ConflictAct> {
-        self.conflict
-            .filter(|act| *act != ConflictAct::Overwrite || self.remember_overwrite)
-    }
-}
-#[test]
-fn batch_location_is_independent_of_folder_choice() {
-    let mut desk = Desk::from_prefs(&crate::prefs::Prefs {
-        route: Route::Sources,
-        ..Default::default()
-    });
-    assert_eq!(desk.route(false), Route::Direct);
-    assert_eq!(desk.route(true), Route::Sources);
-    desk.extraction = Route::Folders;
-    assert_eq!(desk.route(false), Route::Folders);
-    assert_eq!(desk.route(true), Route::SourceFolders);
-}
-
-#[test]
-fn overwrite_requires_explicit_opt_in() {
-    let mut desk = Desk {
-        conflict: Some(ConflictAct::Overwrite),
-        ..Desk::default()
-    };
-    assert_eq!(desk.saved_conflict(), None);
-    desk.remember_overwrite = true;
-    let prefs = crate::prefs::Prefs {
-        conflict: desk.saved_conflict(),
-        route: Route::Direct,
-        encrypt: true,
-        ..Default::default()
-    };
-    let restored = Desk::from_prefs(&prefs);
-    assert_eq!(restored.saved_conflict(), Some(ConflictAct::Overwrite));
-    assert_eq!(restored.route(false), Route::Direct);
-    assert!(restored.encrypt);
-    desk.conflict = Some(ConflictAct::Skip);
-    desk.remember_overwrite = false;
-    assert_eq!(desk.saved_conflict(), Some(ConflictAct::Skip));
-}
 
 fn caption(ui: &mut Ui, p: &Pal, s: impl Into<String>) {
     widgets::description(ui, p, s);
 }
 /// 表单字段标签：比正文小一档、降为次要色，让右边的当前值成为视觉主体。
 use widgets::heading;
-pub(super) fn workspace(app: &mut App, ctx: &mioui::Context, p: &Pal, transition: PageTransition) {
-    let ext = app.ui.page == Page::Extract;
-    let desk = ext || app.ui.page == Page::Compress;
-    if ext {
-        app.ensure_preview(ctx);
-    }
+pub(super) fn workspace(
+    app: &mut Screen,
+    ctx: &mioui::Context,
+    p: &Pal,
+    transition: PageTransition,
+) {
+    let ext = app.ui().page == Page::Extract;
+    let desk = ext || app.ui().page == Page::Compress;
     let width = ctx.available_rect().width();
     let splitter = desk.then(|| {
         widgets::RightSplitter::new(
             ctx,
             "desk-options-resize",
-            &mut app.ui.prefs.options_width,
+            &mut app.ui_mut().prefs.options_width,
             (width * 0.382).clamp(337., 452.),
             337. ..=600.,
             360.,
@@ -201,18 +106,18 @@ pub(super) fn workspace(app: &mut App, ctx: &mioui::Context, p: &Pal, transition
     dialogs(app, ctx, p);
 }
 
-fn settings_content(app: &mut App, root: &mut Ui, p: &Pal, transition: PageTransition) {
+fn settings_content(app: &mut Screen, root: &mut Ui, p: &Pal, transition: PageTransition) {
     let settings = matches!(
-        app.ui.page,
+        app.ui().page,
         Page::Settings | Page::Appearance | Page::Integrate | Page::About | Page::Engine
     );
     if settings {
-        root.set_display_cache(Some(&app.ui.page_labels));
+        root.set_display_cache(Some(&app.ui().page_labels));
     }
     let rect = root.max_rect();
     let inset = widgets::inset(rect.width());
     let mut body = rect.shrink2(vec2(inset, 0.));
-    let tools = app.ui.page == Page::Tools;
+    let tools = app.ui().page == Page::Tools;
     let limit = widgets::CONTENT_WIDTH;
     let top = widgets::top_inset(rect.height());
     let header = body
@@ -225,7 +130,7 @@ fn settings_content(app: &mut App, root: &mut Ui, p: &Pal, transition: PageTrans
     } else if tools {
         Some(("tools", crate::app::tools::tabs(app, &mut tabs, p)))
     } else {
-        if app.ui.page == Page::Vault {
+        if app.ui().page == Page::Vault {
             super::vault::vault_header(app, &mut tabs, p);
         } else {
             widgets::heading(&mut tabs, "任务队列");
@@ -269,8 +174,8 @@ fn settings_content(app: &mut App, root: &mut Ui, p: &Pal, transition: PageTrans
         ui.set_width(body.width());
         ui.spacing_mut().item_spacing.y = 10.;
         ui.add_space(widgets::PAGE_TOP as f32);
-        widgets::page_column(ui, limit, |ui| match app.ui.page {
-            Page::Queue => crate::app::queue::panel(app, ui),
+        widgets::page_column(ui, limit, |ui| match app.ui().page {
+            Page::Queue => super::queue_panel::panel(app, ui),
             Page::Tools => crate::app::tools::panel(app, ui, p),
             Page::Vault => vault(app, ui, p),
             Page::About => about(app, ui, p),
@@ -287,9 +192,9 @@ fn settings_content(app: &mut App, root: &mut Ui, p: &Pal, transition: PageTrans
         ui.add_space(24.);
     });
 }
-use super::extract::destination;
-pub(crate) fn dialogs(app: &mut App, ctx: &mioui::Context, p: &Pal) {
-    if let Some(next) = app.desk.pending {
+
+pub(crate) fn dialogs(app: &mut Screen, ctx: &mioui::Context, p: &Pal) {
+    if let Some(next) = app.pending_format() {
         let response = widgets::dialog(ctx, p, "clear-pw", "切换格式并清空密码？", |ui| {
             ui.label(format!(
                 "{} 不支持加密。切换后将清除本次密码。",
@@ -297,30 +202,29 @@ pub(crate) fn dialogs(app: &mut App, ctx: &mioui::Context, p: &Pal) {
             ));
             widgets::dialog_actions(ui, |ui| {
                 if widgets::button(ui, p, "保留原格式", None, true, true, 34.).clicked() {
-                    app.desk.pending = None;
+                    app.confirm_format(false);
                 }
                 if widgets::quiet_sized(ui, p, "清空并切换", true, 34.).clicked() {
-                    clear_pw(app);
-                    switch_format(app, next);
-                    app.desk.pending = None;
+                    app.confirm_format(true);
                 }
             });
         });
         if response.should_close() {
-            app.desk.pending = None;
+            app.confirm_format(false);
         }
     }
-    if !app.desk.dropped.is_empty() {
+    if !app.dropped().is_empty() {
+        use crate::app::inputs::DropIntent;
         let response = widgets::dialog(ctx, p, "choose-archive", "检测到压缩包", |ui| {
-            let single = app.desk.dropped.len() == 1;
+            let single = app.dropped().len() == 1;
             let subtitle = if single {
-                app.desk.dropped[0]
+                app.dropped()[0]
                     .file_name()
                     .unwrap_or_default()
                     .to_string_lossy()
                     .into_owned()
             } else {
-                format!("已拖入 {} 个文件", app.desk.dropped.len())
+                format!("已拖入 {} 个文件", app.dropped().len())
             };
             ui.add(mioui::Label::new(T::new(&subtitle).font(theme::ui(13.))).truncate())
                 .on_hover_text(&subtitle);
@@ -328,36 +232,38 @@ pub(crate) fn dialogs(app: &mut App, ctx: &mioui::Context, p: &Pal) {
                 && widgets::dialog_option(ui, p, Ic::Zip, "浏览归档", "查看压缩包内的文件和目录")
                     .clicked()
             {
-                let path = app.desk.dropped.remove(0);
-                previewwin::open(app, path);
+                app.resolve_drop(DropIntent::Browse);
             }
-            for (page, ic, label, detail) in [
-                (Page::Extract, Ic::Extract, "解压", "选择保存位置和解压方式"),
+            for (intent, ic, label, detail) in [
                 (
-                    Page::Compress,
+                    DropIntent::Extract,
+                    Ic::Extract,
+                    "解压",
+                    "选择保存位置和解压方式",
+                ),
+                (
+                    DropIntent::Repack,
                     Ic::Archive,
                     "再次压缩",
                     "将压缩包作为文件打包",
                 ),
             ] {
                 if widgets::dialog_option(ui, p, ic, label, detail).clicked() {
-                    app.ui.page = page;
-                    let list = std::mem::take(&mut app.desk.dropped);
-                    app.add_inputs(list);
+                    app.resolve_drop(intent);
                 }
             }
             ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
                 if widgets::button(ui, p, "取消", None, false, true, 34.).clicked() {
-                    app.desk.dropped.clear();
+                    app.resolve_drop(DropIntent::Dismiss);
                 }
             });
         });
         if response.should_close() {
-            app.desk.dropped.clear();
+            app.resolve_drop(DropIntent::Dismiss);
         }
     }
 }
-pub(crate) fn quick(app: &mut App, ui: &mut Ui, p: &Pal) {
+pub(crate) fn quick(app: &mut Screen, ui: &mut Ui, p: &Pal) {
     ui.spacing_mut().item_spacing.y = 8.;
     ui.spacing_mut().scroll.floating_allocated_width = 0.;
     ScrollArea::vertical()
@@ -371,7 +277,7 @@ pub(crate) fn quick(app: &mut App, ui: &mut Ui, p: &Pal) {
                 .first()
                 .map(|x| app.input_label(x).0)
                 .unwrap_or_default();
-            let browse = n == 1 && app.ui.page == Page::Extract;
+            let browse = n == 1 && app.ui().page == Page::Extract;
             let title = if n > 1 {
                 format!("{name} 等 {n} 项")
             } else {
@@ -381,12 +287,12 @@ pub(crate) fn quick(app: &mut App, ui: &mut Ui, p: &Pal) {
                 vec2(ui.available_width(), widgets::SOURCE_H),
                 Sense::hover(),
             );
-            let ic = if app.ui.page == Page::Extract {
+            let ic = if app.ui().page == Page::Extract {
                 Ic::Zip
             } else if n > 1 {
                 Ic::Folder
             } else {
-                widgets::file_icon(&name, app.list().first().is_some_and(|path| path.is_dir()))
+                widgets::file_icon(&name, app.first_input_is_folder())
             };
             let slot = if browse {
                 line.with_max_x(line.right() - 110.)
@@ -404,7 +310,7 @@ pub(crate) fn quick(app: &mut App, ui: &mut Ui, p: &Pal) {
                 if widgets::toolbar_action(&mut actions, p, Ic::OpenArchive, "浏览归档", false)
                     .clicked()
                 {
-                    previewwin::open(app, app.list()[0].clone());
+                    app.show_archive(app.list()[0].clone());
                 }
             }
             if n > 1 {

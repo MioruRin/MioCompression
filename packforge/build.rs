@@ -12,8 +12,14 @@ use std::process::Command;
 
 fn main() {
     for input in [
+        ".cargo/config.toml",
         "shared",
+        "platform/src",
+        "platform/Cargo.toml",
         "sfx/src",
+        "file-ports/src",
+        "file-ports/Cargo.toml",
+        "sfx/service/Cargo.toml",
         "vendor/mioui",
         "sfx/Cargo.toml",
         "sfx/Cargo.lock",
@@ -22,6 +28,10 @@ fn main() {
     }
     let status = Command::new(std::env::var_os("CARGO").unwrap())
         .args(["build", "--locked", "--release", "--target-dir", "target"])
+        // Always resolve the stub's flags from packforge/.cargo in the child.
+        // Invocations from the repository root otherwise override them with an
+        // empty encoded list and replace the shared release stub on disk.
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .env_remove("RUSTC_WORKSPACE_WRAPPER")
         .env_remove("CLIPPY_ARGS")
         .current_dir("sfx")

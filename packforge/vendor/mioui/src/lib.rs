@@ -1,4 +1,10 @@
 //! Portable UI logic. Native hosting and rasterization are optional.
+#[cfg(feature = "android-canvas")]
+pub mod canvas;
+#[cfg(feature = "native-surfaces")]
+mod surface;
+#[cfg(feature = "native-surfaces")]
+pub use surface::LocalBackdrop;
 mod context;
 mod controls;
 #[cfg(any(test, all(windows, feature = "windows-d2d")))]
@@ -18,12 +24,13 @@ pub mod profile;
 pub mod raster;
 pub mod render;
 mod retain;
+#[cfg(feature = "touch")]
+pub mod touch;
 pub use retain::*;
+pub mod extensions;
 mod selector;
 mod style;
 mod ui;
-#[cfg(windows)]
-pub mod windows;
 pub use context::*;
 pub use controls::*;
 pub use design::motion;

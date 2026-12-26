@@ -1,18 +1,6 @@
 use super::*;
 
-pub(in crate::app) fn parse(text: &str, format: Format) -> Option<u32> {
-    let text = text.trim();
-    if text.is_empty() {
-        return Some(0);
-    }
-    if !text.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    text.parse::<u32>()
-        .ok()
-        .filter(|&n| n <= format.vol_max_mb())
-}
-
+use crate::app::workspace::parse_volume as parse;
 pub(super) fn row(
     ui: &mut Ui,
     p: &Pal,

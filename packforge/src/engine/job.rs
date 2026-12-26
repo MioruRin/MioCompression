@@ -208,6 +208,25 @@ pub fn start(opts: JobOptions) -> Job {
 /// 用指定的冲突闸门启动任务。命令行 / 提权子进程传 `Conflicts::with_policy(..)`，
 /// 没有界面也不会卡在「等待确认」上。
 pub fn start_with(opts: JobOptions, conflicts: Arc<Conflicts>) -> Job {
+    start_notified(opts, conflicts, || {})
+}
+
+pub(crate) fn start_notified(
+    opts: JobOptions,
+    conflicts: Arc<Conflicts>,
+    finished: impl FnOnce() + Send + 'static,
+) -> Job {
+    struct Notify<F: FnOnce()>(Option<F>);
+    impl<F: FnOnce()> Drop for Notify<F> {
+        fn drop(&mut self) {
+            if let Some(f) = self.0.take() {
+                f();
+            }
+        }
+    }
+    // Also notify on worker panic or spawn failure. Drop the sender before
+    // the notification so an empty channel is distinguishable from a lost job.
+    let notify = Notify(Some(finished));
     let prog = Progress::new();
     let (tx, rx) = channel();
     let p2 = prog.clone();
@@ -215,8 +234,10 @@ pub fn start_with(opts: JobOptions, conflicts: Arc<Conflicts>) -> Job {
     let handle = std::thread::Builder::new()
         .name("miocompression-worker".into())
         .spawn(move || {
-            let summary = run_job(&opts, &p2, &tx, &c2, false);
-            let _ = tx.send(Event::Finished(summary.map_err(|e| Fail::classify(&e))));
+            let _finished = notify;
+            let events = tx;
+            let summary = run_job(&opts, &p2, &events, &c2, false);
+            let _ = events.send(Event::Finished(summary.map_err(|e| Fail::classify(&e))));
         })
         .ok();
     Job {
@@ -335,7 +356,9 @@ pub(super) fn run_job(
     } else {
         opts.level
     };
-    let mut in_bytes = 0u64;
+    // Input for output jobs is measured on disk. Verify reports the logical
+    // bytes it checked, excluding the separate pass over the container for hashing.
+    let mut in_bytes = in_total;
     let mut out_bytes = 0u64;
     let mut files = 0usize;
     // 任务输出目录：压缩和解压都是 opts.out_dir
@@ -729,7 +752,6 @@ pub(super) fn run_job(
         }
     }
 
-    in_bytes += in_total;
     prog.clear_current();
     prog.finish();
     Ok(Summary {

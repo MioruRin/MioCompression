@@ -6,13 +6,24 @@
 
 ## MioUI 接口与来源
 
+- [Windows 交付与实测](WINDOWS-R3.md)记录文件拖放、任务收尾、Shell 选择、文件关联及自解压构建的回归范围。
+
+- 产品只引入[选定的桌面文件](../packaging/mioui-desktop.inputs)。主程序选择插图、列表重排、滑块以及文件拖放和窗口材质。自解压只启用基础桌面与原生绘制，保留窗口、字体、外观、输入法、剪贴板等基础服务。两者分别构建，避免功能合并。
+
+
+- [当前边界和验证记录](ARCHITECTURE-V3.md)按入口列出调用关系。主窗与任务共用 [Screen](../packforge/src/app/boundary.rs)，归档使用 [ArchiveScreen](../packforge/src/app/previewwin/access.rs)，文件工具使用 [ToolScreen](../packforge/src/app/tools.rs)，自解压使用 [Panel](../packforge/sfx/src/workflow.rs)。[队列](../packforge/src/services/queue.rs)只按稳定标识处理 `QueueIntent`。密码库行只提供备注、使用次数、临时标识与显式查看的内容。
+- [桌面宿主](../packforge/vendor/mioui/src/desktop.rs)接收系统事件。窗口操作、输入法和拖入由 Windows 扩展转换，归档拖出通过单项 `FileDrag` 服务发送。扩展只接触已准备好的文件，取消、重试和文件寿命由业务层处理。
+
+- [职责边界与接入约定](MioUI%20职责边界与接入约定.md)规定 UI、操作控制器、业务后端和独立扩展的依赖方向。[架构对照](ARCHITECTURE.md)列出迁移清单与验证办法。主程序通过 `Command`、`TaskIntent`、`FileIntent`、归档 `Action`、`ToolIntent` 和系统集成 `Changes` 提交意图。自解压通过 `workflow::Intent` 提交，业务状态以回执为准。
+- [通用扩展契约](../packforge/vendor/mioui/src/extensions.rs)支持按类型注册、查找、替换、移除。复制使用 `request_copy` 与 `take_copy_result` 配对，行内按钮用 `copy_acknowledged`。产品专用服务见 [mio-platform](../packforge/platform/src/lib.rs) 和[主程序端口](../packforge/src/platform.rs)。
+
 - [迁移计划与验收记录](MIOUI-MIGRATION.md)跟踪跨窗口回归。独立库位于同级 `../MioUI`。在产品根目录运行 `./packaging/sync-mioui.ps1` 同步构建所需源码，加 `-Check` 只校验。产品和自解压锁定同一份 [0.1.0 快照](../packforge/vendor/mioui/Cargo.toml)，快照不单独编辑。
-- [Context](../packforge/vendor/mioui/src/context.rs) 管理输入、焦点和按需唤醒，`set_frame_rate` 设置刷新上限。[绘制接口](../packforge/vendor/mioui/src/render.rs) 提供硬件加速、设备、回退策略与帧统计。主程序和自解压分别在入口向[桌面宿主](../packforge/vendor/mioui/src/desktop.rs)注入[可选的 Windows 适配](../packforge/vendor/mioui/src/raster.rs)。截图文件由 [capture.rs](../packforge/shared/capture.rs) 写入。
+- [Context](../packforge/vendor/mioui/src/context.rs) 管理输入、焦点和按需唤醒，`set_frame_rate` 设置刷新上限。[绘制接口](../packforge/vendor/mioui/src/render.rs) 提供硬件加速、设备、回退策略与帧统计。[共享入口](../packforge/platform/src/lib.rs)为主程序和自解压统一向[桌面宿主](../packforge/vendor/mioui/src/desktop.rs)注入[可选的 Windows 适配](../packforge/vendor/mioui/src/raster.rs)。截图文件由 [capture.rs](../packforge/shared/capture.rs) 写入。
 - 仅测宽调用 [Painter::text_width](../packforge/vendor/mioui/src/paint.rs)。需要绘字或逐字定位时保留实际排版。窗口图标通过 [app_icon](../packforge/src/app/taskwin.rs) 共享。
 - [归档管理](../packforge/src/app/previewwin.rs) 和[已成功结束的任务](../packforge/src/app/taskwin.rs)在内容稳定后调用 `Context::retain_viewport`。主题、动画偏好、任务身份和行版本由应用判断。输入、系统通知、定时器和设备恢复由 MioUI 判断。异步回执、冲突、关窗确认和未完成的任务继续执行回调。
 - [性能与引擎](../packforge/src/app/view/engine_page.rs) 使用 `preference_menu`。加速与显卡下次启动生效，帧率变更即时生效。外观通知经系统事件失效。
 - [Feedback](../packforge/vendor/mioui/src/design/feedback.rs) 接收控件响应或稳定区域键，`SurfaceRole` 选取预览、列表项、命令、页签与模式。主窗和[归档文件](../packforge/src/app/previewwin/selection.rs)使用同一套选中和悬停绘制。行内按钮、菜单选项、导航指示分别复用共享反馈函数。
-- [材质策略](../packforge/src/material.rs) 结合 `window_material`、系统效果和自定义侧栏色决定实际背景。[Windows 适配](../packforge/vendor/mioui/src/windows.rs) 仅接收有效的本窗口句柄与材质意图。在 [paint.rs](../packforge/src/app/paint.rs) 应用和缓存系统结果。
+- [材质策略](../packforge/src/material.rs) 结合 `window_material`、系统效果和自定义侧栏色决定实际背景。[Windows 适配](../packforge/vendor/mioui/extensions/windows/src/material.rs) 仅接收有效的本窗口句柄与材质意图。在 [window_host.rs](../packforge/src/app/window_host.rs) 应用和缓存系统结果。
 
 - [表面高度和间距](../packforge/vendor/mioui/src/design/elevation.rs) 统一决定面色、边缘、光照和底栏空隙。窗口先划出共同内容区再分栏，页面只选择角色和密度。
 - [分层指令](../packforge/vendor/mioui/src/render.rs) 由宿主声明能力，页面、菜单、弹窗与提示使用同一时长和减少动画规则。Windows 适配进行独立合成。布局、滚动、输入和任务进度按需更新。
@@ -29,12 +40,12 @@
 | 文件清单 | `app/view/desk/files.rs`、`archive.rs` | 添加、选择、移除、内嵌归档浏览和按项解压 |
 | 参数与输出 | `app/view/desk/parameters.rs`、`parameters/advanced.rs`、`output.rs` | 组合格式、保存位置、加密、分卷和启动动作 |
 | 归档管理 | `app/previewwin.rs` | 目录树、文件表格、搜索、预览、暂存和写回 |
-| 任务队列 | `app/queue.rs`、`app/job.rs` | 查看进度、调整等待顺序、暂缓与继续、重试失败项 |
-| 文件工具 | `app/tools.rs`、`app/tools/panel.rs` | 后台任务、选择文件、哈希、清单、转换和分卷合并 |
+| 任务队列 | `services/queue.rs`、`services/tasks.rs`、`app/job.rs` | 查看进度、调整等待顺序、暂缓与继续、重试失败项 |
+| 文件工具 | `services/tools.rs`、`app/tools.rs`、`app/tools/panel.rs` | 后台任务、选择文件、哈希、清单、转换和分卷合并 |
 | 密码库 | `app/view/vault.rs` | 备注搜索、单项显示、填入、编辑和确认删除 |
 | 设置 | `app/view/desk/navigation.rs`、`app/view/engine_page.rs`、`app/view/about.rs` | 五个横向页签、常规偏好、快捷键、性能与引擎、关于 |
 | 外观 | `app/view/appearance.rs`、`appearance/picker.rs` | 模式和文件图标预览、系统强调色、动效偏好、自定义配色 |
-| 系统集成 | `app/view/integrate.rs`、`app/integrate.rs`、`assoc.rs`、`icons.rs` | 分组网格、注册与默认打开方式、关联任务队列、图标切换与失败处理 |
+| 系统集成 | `app/view/integrate.rs`、`app/integrate.rs`、`services/integration.rs`、`assoc.rs`、`icons.rs` | 分组网格、注册与默认打开方式、关联任务队列、图标切换与失败处理 |
 | 独立自解压 | `sfx/src/view.rs`、`fields.rs`、`job.rs`、`unpack.rs` | 显示与绑定、状态与取消、解压与冲突处理 |
 
 主程序路径相对 `packforge/src`，独立自解压路径相对 `packforge`。
@@ -44,10 +55,12 @@
 1. 鼠标、快捷键和清单工具栏调用 `App::dispatch`。快捷键列表由 `Command::shortcuts` 生成。输入框、弹层和对话框优先处理按键。长按按键不会重复提交任务。
 2. `app/picker.rs` 集中管理 `PendingPick`、窗口归属、异步对话框及返回值。选择器只发出请求，结果在 `apply_pick` 分发。
 3. `app/inputs.rs` 维护输入、体积和分卷缓存。`inputs/selection.rs` 维护选择锚点、范围选择和最近十次移除。压缩与解压独立保存清单及撤销记录，撤销只改内存清单。
-4. `App::start_blocker` 决定启动按钮和快捷键能否执行。输出预览使用 `view/extract.rs::destination` 和任务实际使用的输出目录。多选只影响清单编辑，开始任务会处理本页全部输入。
+4. `App::start_blocker` 决定启动按钮和快捷键能否执行。输出预览使用 `app/destination.rs::destination` 和任务实际使用的输出目录。多选只影响清单编辑，开始任务会处理本页全部输入。
 5. 归档窗口使用 `previewwin/actions.rs::Action` 分发工具栏、右键菜单和键盘操作。`selection.rs` 统一普通列表与搜索结果的多选。写回前可以撤销暂存，关闭窗口时会确认未应用的改动。
 6. 自解压器的 `Job` 接收进度和明确的结果类型。校验与解压阶段支持取消，开始最终保存后不再发出取消请求。只有解压成功才显示打开输出文件夹的入口。
 7. 外观页的 `preview_card` 复用实际图标帧。选择归档图标由 `queue_assoc` 提交 `Op::FileIcons`，登记、修改、失败恢复与通知由关联层负责。资源见[四套图标](../packforge/res/file-icons/)，偏好见[配置文件](CONFIG.md)。预览绘制不得写入系统关联。
+
+任务控制器通过 `Tasks::phase()` 读取提交、等待授权、运行和等待密码状态。`busy()` 保护同一快捷入口和关窗，`running()` 只驱动已启动任务的呈现。运行编号用于任务操作，请求编号只用于确认提交，两者不可混用。密码弹窗在所属窗口消费 Esc，通过 `dismiss_task_prompt` 通知服务。
 
 ## 共享控件
 

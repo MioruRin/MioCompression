@@ -6,19 +6,61 @@ mod selection;
 pub(super) use selection::{InputEdit, Remove};
 use std::collections::HashSet;
 
-pub(super) struct VolumeInfo {
-    label: String,
-    kind: String,
-    bytes: u64,
+#[derive(Clone, Copy)]
+pub(super) enum DropIntent {
+    Browse,
+    Extract,
+    Repack,
+    Dismiss,
 }
-
-pub(super) struct InputSize {
-    path: PathBuf,
-    size: u64,
-    volume: Option<VolumeInfo>,
-}
-
 impl App {
+    pub(super) fn resolve_drop(&mut self, intent: DropIntent) {
+        if self.work.dropped.is_empty() {
+            return;
+        }
+        match intent {
+            DropIntent::Dismiss => self.work.dropped.clear(),
+            DropIntent::Browse if self.work.dropped.len() == 1 => {
+                let path = self.work.dropped.remove(0);
+                previewwin::open(self, path);
+            }
+            DropIntent::Browse => (),
+            DropIntent::Extract | DropIntent::Repack => {
+                self.ui.page = if matches!(intent, DropIntent::Extract) {
+                    Page::Extract
+                } else {
+                    Page::Compress
+                };
+                let paths = std::mem::take(&mut self.work.dropped);
+                self.add_inputs(paths);
+            }
+        }
+    }
+}
+
+pub(super) use mio_services::inputs::{InputSize, VolumeInfo};
+impl App {
+    pub(super) fn input_is_folder(&self, p: &std::path::Path) -> bool {
+        self.ui.page != Page::Extract && self.files.folders.contains(p)
+    }
+    pub(super) fn first_input_is_folder(&self) -> bool {
+        self.list().first().is_some_and(|p| self.input_is_folder(p))
+    }
+    fn classify_inputs(&mut self, paths: &[PathBuf]) {
+        if self.ui.page == Page::Extract {
+            return;
+        }
+        for path in paths {
+            if let Some(kind) = mio_services::inputs::metadata(path) {
+                if kind.is_dir() {
+                    self.files.folders.insert(path.clone());
+                }
+                if kind.is_file() {
+                    self.files.input_files.insert(path.clone());
+                }
+            }
+        }
+    }
     pub(super) fn list(&self) -> &Vec<PathBuf> {
         if self.ui.page == Page::Extract {
             &self.files.ext_inputs
@@ -60,7 +102,7 @@ impl App {
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| p.display().to_string());
-        let kind = widgets::file_kind(&name, self.ui.page != Page::Extract && p.is_dir());
+        let kind = widgets::file_kind(&name, self.input_is_folder(p));
         (name, kind)
     }
 
@@ -78,32 +120,13 @@ impl App {
         let extract = self.ui.page == Page::Extract;
         let mut fresh: Vec<PathBuf> = Vec::new();
         for p in list {
-            if extract && !p.is_file() {
-                self.toast(
-                    if p.is_dir() {
-                        "已跳过文件夹。请在压缩页添加文件夹，或选择要解压的归档。"
-                    } else {
-                        "已跳过无法访问的文件"
-                    },
-                    true,
-                );
-                continue;
-            }
-            // 解压页上分卷归档按整组算一个归档：拖进来几个卷都只留一行，记主卷
-            // （`.zip` / `.001`），解压与预览都从它进
-            let p = if extract {
-                crate::engine::archive::volume_set(&p)
-                    .map(|v| v.main)
-                    .unwrap_or(p)
-            } else {
-                p
+            let p = match mio_services::inputs::accept(p, extract) {
+                Ok(p) => p,
+                Err(e) => {
+                    self.toast(e, true);
+                    continue;
+                }
             };
-            if extract
-                && matches!(crate::engine::archive::sniff(&p),Ok(d) if d.container==crate::engine::archive::Container::Unknown)
-            {
-                self.toast("已跳过无法识别的文件，请选择压缩包", true);
-                continue;
-            }
             let dst = if extract {
                 &mut self.files.ext_inputs
             } else {
@@ -115,14 +138,39 @@ impl App {
             }
         }
         if !fresh.is_empty() {
+            self.classify_inputs(&fresh);
             self.size_pending(fresh);
             self.invalidate_preview();
         }
     }
 
+    pub(super) fn unlock_preview(&mut self) {
+        if !self.pw.password.is_empty()
+            && matches!(
+                self.files.preview,
+                Some((_, preview::Preview::Locked { .. }))
+            )
+        {
+            self.invalidate_preview();
+            self.sys.wake.request_repaint();
+        }
+    }
+    pub(super) fn choose_entry_destination(&mut self, name: String) {
+        if self.busy() || self.pending.pick_job.is_some() {
+            self.toast("请先完成当前操作", true);
+            return;
+        }
+        if self.ui.page != Page::Extract
+            || self.list().as_slice() != std::slice::from_ref(&self.work.source)
+        {
+            return;
+        }
+        self.work.single = Some((self.work.source.clone(), name));
+        self.pick(PendingPick::SingleExtract);
+    }
     fn invalidate_preview(&mut self) {
         if self.ui.page == Page::Extract {
-            self.desk.directory_cache = None;
+            self.work.directory_cache = Default::default();
             self.files.preview = None;
             self.files.preview_rx = None;
         }
@@ -132,31 +180,8 @@ impl App {
         let tx = self.files.size_tx.clone();
         let ctx = self.files.size_ctx.clone();
         let extract = self.ui.page == Page::Extract;
-        std::thread::spawn(move || {
-            for path in paths {
-                let size = crate::engine::fsutil::tree_size(&path);
-                let volume = if extract {
-                    engine::archive::volume_set(&path).map(|v| VolumeInfo {
-                        label: v.label(),
-                        kind: v.kind(),
-                        bytes: v
-                            .parts
-                            .iter()
-                            .filter_map(|p| std::fs::metadata(p).ok())
-                            .map(|m| m.len())
-                            .sum(),
-                    })
-                } else {
-                    None
-                };
-                if tx.send(InputSize { path, size, volume }).is_err() {
-                    break;
-                }
-                ctx.request_repaint();
-            }
-        });
+        mio_services::inputs::measure(paths, extract, tx, super::wake(&ctx));
     }
-
     pub(super) fn poll_sizes(&mut self) {
         let Ok(first) = self.files.size_rx.try_recv() else {
             return;
@@ -181,6 +206,8 @@ impl App {
         let f = &mut self.files;
         let ext: HashSet<_> = f.ext_inputs.iter().collect();
         let comp: HashSet<_> = f.comp_inputs.iter().collect();
+        f.folders.retain(|p| comp.contains(p));
+        f.input_files.retain(|p| comp.contains(p));
         f.sizes.retain(|p, _| ext.contains(p) || comp.contains(p));
         f.volumes.retain(|p, _| ext.contains(p));
         self.invalidate_preview();
@@ -204,6 +231,7 @@ impl App {
             f.comp_edit.undo(&mut f.comp_inputs)
         };
         if !paths.is_empty() {
+            self.classify_inputs(&paths);
             self.size_pending(paths);
             self.invalidate_preview();
         }
@@ -248,29 +276,9 @@ impl App {
             .parent()
             .map(|d| d.to_path_buf())
             .unwrap_or_else(|| path.clone());
-        let pw = self.pw.password.as_str();
-        let opts = JobOptions {
-            mode: Mode::Extract,
-            format: self.opt.format,
-            algo: self.opt.algo,
-            level: self.opt.level,
-            block_mb: self.opt.block_mb,
-            sfx_icon: self.opt.sfx_icon.clone(),
-            sfx_title: self.opt.sfx_title.clone(),
-            sfx_desktop: self.opt.sfx_desktop,
-            codec: self.opt.codec,
-            volume_mb: self.opt.vol_mb,
-            head_encrypt: self.opt.head_encrypt,
-            solid: self.opt.solid,
-            dict_mb: self.opt.dict_mb,
-            threads: self.opt.threads.max(1),
-            verify: self.opt.verify,
-            inputs: vec![path],
-            out_dir: dest,
-            out_name: None,
-            password: (!pw.is_empty()).then(|| self.pw.password.clone()),
-            entries: None,
-        };
+        let opts = self
+            .opt
+            .job(Mode::Extract, vec![path], dest, None, &self.pw.password);
         let extraction = std::mem::take(&mut self.desk.extraction);
         let policy = self.desk.conflict.take();
         self.begin_job(opts, Mode::Extract);
@@ -289,7 +297,7 @@ impl App {
                     match rx.try_recv() {
                         Ok(m) => {
                             count += 1;
-                            self.desk.directory_cache = None;
+                            self.work.directory_cache = Default::default();
                             if data.absorb(m) {
                                 break;
                             }
@@ -322,12 +330,18 @@ impl App {
         let one = match (self.list().len(), self.list().first()) {
             (1, Some(p)) => p.clone(),
             _ => {
-                self.desk.directory_cache = None;
+                self.work.directory_cache = Default::default();
                 self.files.preview = None;
                 self.files.preview_rx = None;
                 return;
             }
         };
+        if self.work.source != one {
+            self.work.source = one.clone();
+            self.desk.folder.clear();
+            self.desk.query.clear();
+            self.work.directory_cache = Default::default();
+        }
         if matches!(&self.files.preview, Some((p, _)) if p == &one) {
             if self.files.preview_rx.is_some() {
                 ctx.request_repaint_after(std::time::Duration::from_millis(50));
@@ -335,11 +349,10 @@ impl App {
             return;
         }
         // 换了归档：先摆一个空列表，再让后台逐批填
-        let (tx, rx) = std::sync::mpsc::channel();
         let path = one.clone();
         let password = (!self.pw.password.is_empty()).then(|| self.pw.password.clone());
-        std::thread::spawn(move || preview::load_stream(path, password, tx));
-        self.desk.directory_cache = None;
+        let rx = mio_services::archives::listing(path, password, super::wake(ctx));
+        self.work.directory_cache = Default::default();
         self.files.preview = Some((
             one,
             preview::Preview::List {
@@ -353,6 +366,24 @@ impl App {
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
     }
 
+    // Hover classification is deliberately lexical. Check the filesystem only on commit.
+    pub(super) fn offers_archive_actions<'a>(
+        &self,
+        paths: impl IntoIterator<Item = Option<&'a std::path::Path>>,
+    ) -> bool {
+        if self.quick
+            || matches!(self.ui.page, Page::Tools | Page::Extract)
+            || !self.files.comp_inputs.is_empty()
+        {
+            return false;
+        }
+        let mut paths = paths.into_iter().peekable();
+        paths.peek().is_some()
+            && paths.all(|p| p.is_some_and(|p| is_archive_name(&p.to_string_lossy())))
+    }
+    pub(super) fn input_is_archive(&self, path: &std::path::Path, name: &str) -> bool {
+        !self.input_is_folder(path) && (self.ui.page == Page::Extract || is_archive_name(name))
+    }
     pub(super) fn take_dropped(&mut self, ctx: &mioui::Context) {
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
@@ -362,7 +393,7 @@ impl App {
                 .collect()
         });
         if !dropped.is_empty() {
-            if self.desk.modal_open()
+            if self.desk.modal_open(&self.work)
                 || self.ui.confirm_close
                 || self.pw.pw_edit.is_some()
                 || self.pw.picker
@@ -375,18 +406,11 @@ impl App {
                 }
                 return;
             }
-            if !self.quick
-                && self.ui.page != Page::Extract
-                && self.files.comp_inputs.is_empty()
-                && dropped.iter().all(|p| {
-                    matches!(
-                        preview::kind_of(&p.to_string_lossy(), false),
-                        preview::Kind::Archive
-                    ) && p.is_file()
-                })
+            if self.offers_archive_actions(dropped.iter().map(|path| Some(path.as_path())))
+                && dropped.iter().all(|path| path.is_file())
             {
                 self.ui.page = Page::Compress;
-                self.desk.dropped = dropped;
+                self.work.dropped = dropped;
                 return;
             }
             self.add_inputs(dropped);
@@ -396,4 +420,15 @@ impl App {
             }
         }
     }
+}
+
+fn is_archive_name(name: &str) -> bool {
+    matches!(preview::kind_of(name, false), preview::Kind::Archive)
+}
+#[test]
+fn archive_hover_and_list_use_the_same_classification() {
+    for name in ["资料.ZIP", "file.7z", "sample.tar"] {
+        assert!(is_archive_name(name) && is_archive_name(&format!("C:/dir/{name}")));
+    }
+    assert!(!is_archive_name("name.zip.txt"));
 }

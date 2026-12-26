@@ -41,21 +41,8 @@ pub const FLAG_HASH: u8 = 1 << 1;
 
 /// 按偏移写入：解码出的块乱序到达，各写各的区间，互不等待。
 fn write_at(f: &File, buf: &[u8], off: u64) -> std::io::Result<()> {
-    use std::os::windows::fs::FileExt;
-    let mut written = 0usize;
-    while written < buf.len() {
-        let n = f.seek_write(&buf[written..], off + written as u64)?;
-        if n == 0 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::WriteZero,
-                "写入 0 字节",
-            ));
-        }
-        written += n;
-    }
-    Ok(())
+    crate::platform::archive::system().write_at(f, buf, off)
 }
-
 pub struct CsaOptions {
     pub algo: Algo,
     pub level: i32,

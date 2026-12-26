@@ -34,13 +34,13 @@ fn keyboard(
     Some((i, TreeAction::Open))
 }
 
-pub(super) fn draw_side(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
-    let rows = tree_rows(&app.pv.dirs_all, &app.pv.expanded);
-    let active = visible_index(&rows, &app.pv.dir);
-    let id = sk.ui.id().with(("tree-focus", &app.pv.path));
+pub(super) fn draw_side(app: &mut ArchiveScreen, sk: &mut Sk, p: &Pal, r: Rect) {
+    let rows = tree_rows(app.dirs_all(), app.expanded());
+    let active = visible_index(&rows, app.dir());
+    let id = sk.ui.id().with(("tree-focus", app.path()));
     let focus = sk.ui.interact(r, id, Sense::focusable_noninteractive());
     let state = id.with("position");
-    let pos = (active, app.pv.dir.clone());
+    let pos = (active, app.dir().clone());
     let reveal = sk.ui.data_mut(|d| {
         let changed = d.get_temp::<(usize, String)>(state).as_ref() != Some(&pos);
         if changed {
@@ -49,7 +49,7 @@ pub(super) fn draw_side(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         changed.then_some(active)
     });
     let mut chosen = None;
-    if focus.has_focus() && app.pv.menu.is_none() && !sk.ui.memory(|m| m.any_popup_open()) {
+    if focus.has_focus() && app.menu_position().is_none() && !sk.ui.memory(|m| m.any_popup_open()) {
         sk.ui.memory_mut(|m| {
             m.set_focus_lock_filter(
                 id,
@@ -73,7 +73,7 @@ pub(super) fn draw_side(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
             .into_iter()
             .find(|&k| i.consume_key(mioui::Modifiers::NONE, k))
         }) {
-            chosen = keyboard(&rows, active, app.pv.expanded.contains(rows[active].0), key);
+            chosen = keyboard(&rows, active, app.expanded().contains(rows[active].0), key);
         }
     }
     // 根节点始终可达，滚动时只裁切子目录。
@@ -92,7 +92,7 @@ pub(super) fn draw_side(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         .collect::<Vec<_>>();
     let places = widgets::flow(
         sk.ui,
-        ("tree", &app.pv.path),
+        ("tree", app.path()),
         rows.len(),
         visible.iter().map(|(i, _)| (*i, rows[*i].0)),
     );
@@ -109,11 +109,11 @@ pub(super) fn draw_side(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
             path,
             depth,
             label: if depth == 0 {
-                &app.pv.name
+                app.name()
             } else {
                 preview::base_of(path)
             },
-            expanded: children.then(|| app.pv.expanded.contains(path)),
+            expanded: children.then(|| app.expanded().contains(path)),
             current: i == active,
             focused: i == active && focus.has_focus(),
         };
@@ -126,13 +126,13 @@ pub(super) fn draw_side(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         let path = rows[i].0.to_owned();
         match action {
             TreeAction::Toggle => {
-                if !app.pv.expanded.remove(&path) {
-                    app.pv.expanded.insert(path);
+                if !app.expanded_mut().remove(&path) {
+                    app.expanded_mut().insert(path);
                 }
             }
-            TreeAction::Open if app.pv.dir != path || app.pv.hits.is_some() => enter_dir(app, path),
+            TreeAction::Open if app.dir() != &path || app.hits().is_some() => app.enter(path),
             TreeAction::Open if rows[i].2 => {
-                app.pv.expanded.insert(path);
+                app.expanded_mut().insert(path);
                 sk.ui.data_mut(|d| d.remove::<(usize, String)>(state));
             }
             TreeAction::Open => {}

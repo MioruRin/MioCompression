@@ -259,7 +259,11 @@ pub fn mono(size: f32) -> FontId {
     FontId::new(size, FontFamily::Monospace)
 }
 
+#[cfg(test)]
 pub fn install_fonts(ctx: &Context) {
+    install_host_fonts(ctx, &mio_platform::extensions())
+}
+pub fn install_host_fonts(ctx: &Context, extensions: &mioui::extensions::Extensions) {
     let mut fonts = FontDefinitions::default();
 
     let add = |fonts: &mut FontDefinitions, key: &str, data: &'static [u8]| {
@@ -293,7 +297,7 @@ pub fn install_fonts(ctx: &Context) {
         FontFamily::Name("heading".into()),
         vec!["misans-sb".into(), "misans".into()],
     );
-    crate::widgets::controls::system_body(&mut fonts);
+    extensions.install_fonts(&mut fonts);
     let mut emphasis = vec!["misans".to_string(), "misans-sb".to_string()];
     if fonts.font_data.contains_key("seguisb.ttf") {
         emphasis.insert(0, "seguisb.ttf".into());

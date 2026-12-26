@@ -2,7 +2,7 @@
 
 [项目首页](README.md) · [配置与命令行](docs/CONFIG.md) · [变更记录](CHANGELOG.md)
 
-本指南对应 **MioCompression 1.0.0**。仓库包含主程序、独立自解压器与菜单组件三个 Rust 工程。`packforge` 生成桌面程序，`menu` 生成 Windows 11 资源管理器菜单 DLL。修改界面通常只需构建前者，验证安装和系统集成时需要两者。
+本指南对应 **MioCompression 1.0.1**。仓库包含主程序、独立自解压器、菜单组件及配套服务包。`packforge` 生成桌面程序，`menu` 生成 Windows 11 资源管理器菜单 DLL。修改界面通常只需构建前者，验证安装和系统集成时需要两者。
 
 ## 在 Windows 上构建
 
@@ -33,11 +33,11 @@ Pop-Location
 | 想修改的行为 | 首先查看 | 相关代码 |
 | --- | --- | --- |
 | 启动、命令行、窗口状态 | `main.rs`、`cli.rs` | `app/mod.rs`、`prefs.rs`、`winfx.rs` |
-| 导航和工作区布局 | `app/view/desk.rs`、`app/view/desk/navigation.rs` | `app/commands.rs`、`app/picker.rs`、`app/inputs.rs`、`app/view/extract.rs` |
-| 文件列表、压缩参数与队列 | `app/view/desk/files.rs`、`parameters.rs` | `app/queue.rs`、`app/job.rs` |
+| 导航和工作区布局 | `app/view/desk.rs`、`app/view/desk/navigation.rs` | `app/commands.rs`、`app/picker.rs`、`app/inputs.rs`、`app/destination.rs` |
+| 文件列表、压缩参数与队列 | `app/view/desk/files.rs`、`parameters.rs` | `services/queue.rs`、`services/tasks.rs`、`app/job.rs` |
 | 主题、动画和交互 | `theme.rs`、`widgets.rs` | `layout.rs`、`app/view/appearance.rs`、`syscolor.rs` |
 | 任务进度、冲突和密码追问 | `app/taskwin.rs`、`app/view/modals.rs` | `app/job.rs`、`engine/progress.rs`、`engine/conflicts.rs` |
-| 目录树、搜索、内容预览 | `app/previewwin.rs` | `preview/list.rs`、`preview/peek.rs`、`app/dragout.rs` |
+| 目录树、搜索、内容预览 | `app/previewwin.rs` | `preview/list.rs`、`preview/peek.rs`、`app/previewwin/transfer.rs` |
 | 暂存与写回 | `engine/rewrite.rs` | `app/previewwin.rs`、`engine/fsutil.rs` |
 | 密码库 | `app/view/vault.rs` | `vault.rs`、`prefs.rs` |
 | 文件关联、右键菜单 | `app/view/integrate.rs`、`app/integrate.rs` | `assoc.rs`、`menu.rs`、[菜单工程](menu/src/lib.rs) |
@@ -47,6 +47,8 @@ Pop-Location
 
 **0.9.0 R12 是长期设计基准。** 新增功能、页面、状态和独立窗口均须遵循[界面、交互与动效规范](docs/UI-SPEC.md)。先对照[定稿实图](docs/UI-SPEC.md#22-定稿实图)确定布局与交互层级，再从[界面与操作接口](docs/DESIGN.md)查找已有实现。组件缺少能力时先扩展共享层，保留页面间的行为一致性。
 
+按[长期职责约定](docs/MioUI%20职责边界与接入约定.md)开发，先看[依赖和迁移清单](docs/ARCHITECTURE.md)。在仓库根目录用 Python 3.11 以上执行 `python packaging/check-boundaries.py`。独立检出使用 `packforge/vendor/mioui.sha256` 校验源码，具备同级 MioUI 时还应执行 `./packaging/sync-mioui.ps1 -Check`。CI 与发布前检查覆盖新接入包 `packforge/platform`。配套回归包括主程序两种特性、自解压、共享平台包与菜单扩展。
+
 主程序从 `packforge/src/widgets.rs` 导入控件，基础色板、路径编辑、菜单和任务窗口控件由 [MioUI](docs/MIOUI-MIGRATION.md) 提供。通用库在同级 `../MioUI` 维护，通过 `./packaging/sync-mioui.ps1` 单向同步至 `packforge/vendor/mioui`，加 `-Check` 可检查一致性。主窗口命令见 `app/commands.rs`，选择器及返回值见 `app/picker.rs`，归档窗口操作见 `app/previewwin/actions.rs`。
 
 切换主题、窗口大小或 DPI 后，检查选中、禁用、焦点和滚动边界。涉及写入的操作还应检查取消、冲突、失败与重试。完成前按[新功能与页面验收清单](docs/UI-SPEC.md#104-新增功能与页面的完成条件)逐项复核。新增页面须补上对应规则、截图场景与交互测试。更新验收图时保留版本化定稿原图。
@@ -55,18 +57,18 @@ Pop-Location
 
 ## 任务如何运行
 
-1. `app/job.rs` 的 `start` 或 `start_verify` 整理输入，再由 `begin_job` 记录任务并提交。校验、解压和压缩各有独立模式。
-2. `engine/job.rs` 在工作线程上执行。`JobOptions` 传递格式、源路径、输出和参数，`Conflicts` 带入目录布局与同名文件决策。
-3. `Progress` 记录总量、当前文件和最近 600 行状态。界面根据版本号决定是否复制行快照。引擎缺少单文件总量时，界面只显示已知进度。
-4. 界面通过 `poll` 接收事件，完成后进入 `finish_ok` 或 `finish_fail`。等待队列驻留在内存中。当前任务结束后释放参数，失败重试仅使用本次任务所需的信息。
+1. 页面提交工作模式与输入草稿。[业务服务](docs/ARCHITECTURE-V3.md)负责参数约束、预检、队列、执行、冲突及失败恢复。
+2. 服务接收命令，普通任务完成或遇到冲突时主动唤醒协调器。等待队列按条件自动推进。文件关联也由独立串行工作线程执行。
+3. 宿主只消费通知和只读进度，按版本更新明细行，负责窗口、焦点、提示和打开系统界面。用户命令携带对应的任务或问题编号。
+4. 独立自解压的状态机与解包器在单独的 Cargo 包内运行。主程序装配时嵌入经验证的解压器，业务包可独立编译测试。
 
 | 工作线程正在执行 | 等待用户补充信息 |
 | --- | --- |
 | ![运行中的快捷任务窗口（0.3.3）](docs/images/quick-task-progress.png) | ![任务窗口内的密码弹窗（0.9.0）](docs/images/v0.9.0/password-dark.png) |
 
-**冲突与取消**　工作线程可以等待覆盖、跳过或取消的回答，界面线程应继续绘制并接收输入。关闭弹窗也要结束这次等待。取消通过进度对象传递，实际响应点取决于编码块和后端回调。检查临时输出是否清理，同时保护此前存在的目标文件。
+**冲突与取消**　工作线程可以等待覆盖、跳过或取消的回答，界面线程应继续绘制并接收输入。关闭弹窗也要结束这次等待。取消命令由服务按运行编号转交引擎，实际响应点取决于编码块和后端回调。检查临时输出是否清理，同时保护此前存在的目标文件。
 
-**权限不足**　`app/elevate.rs` 与 `engine/elevate.rs` 负责父子进程交接。父进程通过 `runas` 启动同一程序，子进程读取作业并回传进度。`--extract-job` 是历史入口名，实际模式来自作业。父窗口继续处理交互，已提权任务失败时避免再次请求提权。
+**权限不足**　`services/elevation.rs` 与 `engine/elevate.rs` 负责父子进程交接。父进程通过 `runas` 启动同一程序，子进程读取作业并回传进度。`--extract-job` 是历史入口名，实际模式来自作业。父窗口继续处理交互，已提权任务失败时避免再次请求提权。
 
 **批量解压**　检查四种 `Route`，尤其是不同源目录、同名归档和已存在的目标。当前解压循环遇到未处理错误可能提前返回。回归测试应验证已完成的输出、失败项与尚未处理的输入。
 
@@ -174,13 +176,15 @@ cargo build --manifest-path packforge/Cargo.toml --locked --release
 
 - ZIP 编辑须先写同目录临时文件。加密条目必须验证原密码，保留的加密内容与新增文件使用 AES-256 写入。混合归档保留原明文条目的状态。替换前回读全部输出，核对名称、大小、加密标志及内容。错误密码、校验失败和取消都不得替换原包。
 - 密码库的写操作必须在同一把跨进程文件锁内读取最新快照、按记录身份修改并原子替换。不能以旧窗口的行号修改新快照。写入失败时保留原状态并提示错误。达到 40 条时先从原记录中移除最久未使用的条目。
-- 提交前在两个工程运行 `cargo fmt --all -- --check` 和 `cargo clippy --locked --all-targets --all-features -- -D warnings`。主程序还需分别执行默认及 shot 特性的单元测试。
+- 提交前在两个工程运行 `cargo fmt -- --check` 和 `cargo clippy --locked --all-targets --all-features -- -D warnings`。主程序还需分别执行默认及 shot 特性的单元测试。仓库根目录执行 `./packaging/test-services.ps1`，独立检查三个无窗口业务包。
 
 ### 主题与测试
 
 按页面和当前明暗模式通过 `Colors::effective` 取得色板。`Colors::resolve` 优先使用页面覆盖值，随后查找全局值，最后采用预设。每组覆盖值包含四个颜色，分别控制页面、侧栏、主操作和标记。系统强调色启用且可用时优先作用于交互色。独立窗口按各自的页面范围取色。组件只消费 `Pal`，成功、警告、错误和关闭按钮的状态色独立于自定义项。详见[主题规则](docs/UI-SPEC.md#4-主题)。
 
 常规测试会访问 GitHub 检查更新。临时离线时可运行 `cargo test --locked --bins -- --skip live_api_reachable`，正式发布检查保留联网测试。
+
+新增业务规则、参数计算和任务流程应在独立业务包中实现，并提供无窗口测试。页面与宿主负责将用户操作映射为请求、适配窗口和展示结果。保持业务接口不依赖具体 UI 框架。修改任务交接时，在主程序构建后运行 `python packaging/test-quick-window.py` 复测快捷入口。
 
 ## 打包与发布
 
@@ -191,7 +195,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1
 Get-FileHash .\dist\MioCompression-Setup.exe, .\dist\MioCompression-Portable.zip
 ```
 
-1. 同步 `Cargo.toml`、`Cargo.lock` 和 `packaging/MioCompression.iss` 的主程序版本。`build.rs` 从 `CARGO_PKG_VERSION` 读取版本。检查图标、文件版本和 `--version`。
+1. 同步主程序与 `mio-services`、`mio-sfx-service`、`mio-file-ports` 的包版本及相关 `Cargo.lock`，同步 `packaging/MioCompression.iss` 的默认版本。命令行版本由 `mio-services` 提供。`build.rs` 从 `CARGO_PKG_VERSION` 读取版本。检查图标、文件版本和 `--version`。
 2. 运行 [CI](.github/workflows/ci.yml) 对应的主程序编译检查、单元测试及菜单编译检查。静态检查须零警告。
 3. 将便携包解到新的空目录，确认 `7z.dll`、`licenses`、`menu` 和 `res` 完整。运行 `.\MioCompression.exe --selftest | Out-Host` 与 `.\MioCompression.exe --jobtest | Out-Host` 并核对退出码。
 4. 在测试账户验证安装、升级、右键菜单、卸载和关联恢复。测试普通文件、长路径、加密归档、分卷及取消后的输出。

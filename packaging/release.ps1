@@ -27,10 +27,16 @@ try {
         if (!$head -or $remote -ne $head) { throw 'Push HEAD to main first' }
     }
     if (!$VerifyOnly) {
+        python "$PSScriptRoot/check-boundaries.py"
+        & "$PSScriptRoot/test-services.ps1"
+        cargo fmt --manifest-path packforge/platform/Cargo.toml -- --check
+        cargo fmt --manifest-path packforge/sfx/Cargo.toml -- --check
+        cargo test --manifest-path packforge/platform/Cargo.toml --locked --target-dir packforge/target
+        cargo test --manifest-path packforge/sfx/Cargo.toml --locked --all-features
         foreach ($crate in 'packforge','menu') {
             Push-Location $crate
             try {
-                cargo fmt --all -- --check
+                cargo fmt -- --check
                 cargo check --locked --all-targets --all-features
                 cargo clippy --locked --all-targets --all-features -- -D warnings
                 if ($crate -eq 'packforge') {

@@ -3,19 +3,16 @@ name="mio-sfx"
 version="0.1.0"
 edition="2021"
 [features]
-shot = ["dep:image","mioui/capture"]
+shot = ["dep:image","mioui/capture","mio-sfx-service/shot"]
 [dependencies]
-mioui = { path = "../vendor/mioui", version = "=0.1.0", default-features = false, features = ["windows-d2d"] }
+mio-platform = { path = "../platform", default-features = false }
+mioui = { path = "../vendor/mioui", version = "=0.1.0", default-features = false, features = ["desktop"] }
 image = { version="0.25", default-features=false, features=["png"], optional=true }
-rfd="0.15"
-tempfile="3.27"
-anyhow="1"
-sha2="0.10"
-zip={version="2",default-features=false,features=["deflate","zstd","aes-crypto"]}
-sevenz-rust2={version="0.27",default-features=false,features=["aes256"]}
+mio-sfx-service = { path = "service" }
 [profile.release]
 strip=true
 opt-level="s"
+lto="thin"
 panic="abort"
 
 [profile.dev.package.mioui]

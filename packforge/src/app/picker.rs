@@ -24,18 +24,18 @@ pub(crate) enum PendingPick {
 impl App {
     /// 请求打开系统对话框。真正的调用放在下一帧开头，避免在绘制中途弹模态窗口。
     pub(super) fn pick(&mut self, what: PendingPick) {
-        if self.ui.pick_job.is_none() && self.ui.pickq.is_none() {
-            self.ui.pickq = Some(what);
+        if self.pending.pick_job.is_none() && self.pending.pickq.is_none() {
+            self.pending.pickq = Some(what);
         }
     }
 
     /// 打开系统对话框并收结果。
     pub(super) fn run_pick(&mut self, ctx: &mioui::Context) {
-        if let Some((what, owner, rx)) = self.ui.pick_job.take() {
+        if let Some((what, owner, rx)) = self.pending.pick_job.take() {
             let picked = match rx.try_recv() {
                 Ok(picked) => Some(picked),
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    self.ui.pick_job = Some((what, owner, rx));
+                    self.pending.pick_job = Some((what, owner, rx));
                     return;
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
@@ -50,7 +50,7 @@ impl App {
             ctx.request_repaint();
             return;
         }
-        let Some(what) = self.ui.pickq.take() else {
+        let Some(what) = self.pending.pickq.take() else {
             return;
         };
         let Some(owner) = self.pick_owner(what) else {
@@ -100,29 +100,24 @@ impl App {
             "选择要压缩的文件"
         }
         .to_string();
+        use crate::platform::Selection;
+        let selection = match what {
+            PendingPick::SfxIcon => Selection::Icon,
+            PendingPick::AddInputs | PendingPick::PreviewAdd | PendingPick::ToolFiles(0 | 1) => {
+                Selection::Files
+            }
+            PendingPick::OpenArchive | PendingPick::PreviewOpen | PendingPick::ToolFiles(_) => {
+                Selection::File
+            }
+            _ => Selection::Folder,
+        };
+        let dialogs = self.sys.dialogs.clone();
         std::thread::spawn(move || {
-            let picked = match what {
-                PendingPick::SfxIcon => {
-                    sysdlg::Picked::Files(sysdlg::pick_icon(owner, &start).into_iter().collect())
-                }
-                PendingPick::AddInputs
-                | PendingPick::PreviewAdd
-                | PendingPick::ToolFiles(0 | 1) => {
-                    sysdlg::Picked::Files(sysdlg::pick_files(owner, &start, &title))
-                }
-                PendingPick::OpenArchive | PendingPick::PreviewOpen | PendingPick::ToolFiles(_) => {
-                    sysdlg::Picked::Files(
-                        sysdlg::pick_file(owner, &start, &title)
-                            .into_iter()
-                            .collect(),
-                    )
-                }
-                _ => sysdlg::Picked::Folder(sysdlg::pick_folder(owner, &start)),
-            };
+            let picked = dialogs.choose(selection, owner, &start, &title);
             let _ = tx.send(picked);
             ctx2.request_repaint();
         });
-        self.ui.pick_job = Some((what, owner, rx));
+        self.pending.pick_job = Some((what, owner, rx));
     }
 
     fn pick_owner(&self, what: PendingPick) -> Option<isize> {
@@ -142,10 +137,10 @@ impl App {
         &mut self,
         ctx: &mioui::Context,
         what: PendingPick,
-        picked: sysdlg::Picked,
+        picked: crate::platform::Picked,
     ) {
         match (what, picked) {
-            (PendingPick::AddInputs, sysdlg::Picked::Files(files)) => {
+            (PendingPick::AddInputs, crate::platform::Picked::Files(files)) => {
                 if !files.is_empty() {
                     self.add_inputs(files);
                     if self.ui.page != Page::Extract {
@@ -153,13 +148,13 @@ impl App {
                     }
                 }
             }
-            (PendingPick::AddFolders, sysdlg::Picked::Folder(Some(d))) => {
+            (PendingPick::AddFolders, crate::platform::Picked::Folder(Some(d))) => {
                 self.add_inputs(vec![d]);
                 if self.ui.page != Page::Extract {
                     self.ui.page = Page::Compress;
                 }
             }
-            (PendingPick::SfxIcon, sysdlg::Picked::Files(files)) => {
+            (PendingPick::SfxIcon, crate::platform::Picked::Files(files)) => {
                 if let Some(path) = files.first() {
                     let value = path.to_string_lossy().into_owned();
                     match crate::engine::sfx_icon::load(&value) {
@@ -168,7 +163,7 @@ impl App {
                     }
                 }
             }
-            (PendingPick::BrowseOut, sysdlg::Picked::Folder(Some(d))) => {
+            (PendingPick::BrowseOut, crate::platform::Picked::Folder(Some(d))) => {
                 if self.quick {
                     // 快捷模式选的位置只属于这次任务
                     self.taskwin.qout = d.display().to_string();
@@ -177,26 +172,26 @@ impl App {
                     self.opt.same_dir = false;
                 }
             }
-            (PendingPick::SingleExtract, sysdlg::Picked::Folder(folder)) => {
-                if let (Some((path, name)), Some(dest)) = (self.desk.single.take(), folder) {
+            (PendingPick::SingleExtract, crate::platform::Picked::Folder(folder)) => {
+                if let (Some((path, name)), Some(dest)) = (self.work.single.take(), folder) {
                     self.extract_selection(path, vec![name], dest);
                 }
             }
-            (PendingPick::PreviewExtract, sysdlg::Picked::Folder(Some(d))) => {
+            (PendingPick::PreviewExtract, crate::platform::Picked::Folder(Some(d))) => {
                 self.pv_extract(d);
             }
-            (PendingPick::ToolFiles(mode), sysdlg::Picked::Files(files)) => {
+            (PendingPick::ToolFiles(mode), crate::platform::Picked::Files(files)) => {
                 self.tools.accept_selection(mode, files, ctx);
             }
             (
                 PendingPick::OpenArchive | PendingPick::PreviewOpen,
-                sysdlg::Picked::Files(mut files),
+                crate::platform::Picked::Files(mut files),
             ) => {
                 if let Some(path) = files.pop() {
                     super::previewwin::open(self, path);
                 }
             }
-            (PendingPick::PreviewAdd, sysdlg::Picked::Files(files)) => {
+            (PendingPick::PreviewAdd, crate::platform::Picked::Files(files)) => {
                 super::previewwin::stage_adds(self, files);
             }
             _ => {}

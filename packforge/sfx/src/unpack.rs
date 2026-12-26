@@ -266,7 +266,7 @@ impl Work {
                 );
                 fs::rename(src, dst)?;
             } else {
-                move_new(&src, &dst)?;
+                mio_file_ports::move_new(&src, &dst)?;
             }
         }
         Ok(skipped)
@@ -280,11 +280,10 @@ pub enum Choice {
     Cancel,
 }
 fn existing(path: &Path) -> Result<Option<fs::Metadata>> {
-    use std::os::windows::fs::MetadataExt;
     match fs::symlink_metadata(path) {
         Ok(m) => {
             ensure!(
-                m.file_attributes() & 0x400 == 0,
+                !mio_file_ports::is_redirect(&m),
                 "不支持链接或重解析点：{}",
                 path.display()
             );
@@ -297,26 +296,6 @@ fn existing(path: &Path) -> Result<Option<fs::Metadata>> {
 pub fn check_parents(path: &Path) -> Result<()> {
     for p in path.ancestors().skip(1) {
         existing(p)?;
-    }
-    Ok(())
-}
-// MoveFileW fails if another process creates the target after conflict resolution.
-fn move_new(src: &Path, dest: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn MoveFileW(src: *const u16, dst: *const u16) -> i32;
-    }
-    let wide = |p: &Path| {
-        p.as_os_str()
-            .encode_wide()
-            .chain(Some(0))
-            .collect::<Vec<_>>()
-    };
-    let (src, dst) = (wide(src), wide(dest));
-    // SAFETY: both terminated UTF-16 buffers live until MoveFileW returns.
-    if unsafe { MoveFileW(src.as_ptr(), dst.as_ptr()) } == 0 {
-        return Err(io::Error::last_os_error());
     }
     Ok(())
 }

@@ -35,6 +35,12 @@ impl Family {
             .find(|s| s.key() == key)
             .unwrap_or_default()
     }
+    pub fn rgba(self, ext: &str, size: u32) -> Option<Vec<u8>> {
+        let img = image::load_from_memory(self.png(ext, size)?)
+            .ok()?
+            .into_rgba8();
+        (img.dimensions() == (size, size)).then(|| img.into_raw())
+    }
     pub fn png(self, ext: &str, size: u32) -> Option<&'static [u8]> {
         let ico = FILES.iter().find(|(name, _)| *name == ext)?.1[self as usize];
         let count = u16::from_le_bytes(ico.get(4..6)?.try_into().ok()?) as usize;
@@ -167,7 +173,7 @@ pub fn logo_rgba(size: u32) -> Vec<u8> {
 }
 
 pub fn run(out: &Path) -> anyhow::Result<()> {
-    let family = crate::prefs::Prefs::load().file_icons;
+    let family = crate::settings::file_icons();
     let icons = out.join("icons");
     let png = out.join("png");
     fs::create_dir_all(&icons)?;

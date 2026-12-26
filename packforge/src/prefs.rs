@@ -5,11 +5,11 @@
 //! 读失败、写失败都不该影响主流程：偏好丢了最多是恢复默认外观。
 
 use crate::engine::conflicts::{ConflictAct, Route};
+#[cfg(test)]
 use std::fs;
-use std::path::PathBuf;
 
 /// 配置格式版本。旧文件没有这一行，按 1 处理；更高版本直接回默认值。
-pub const SCHEMA_VERSION: u32 = 1;
+pub use mio_services::settings::SCHEMA_VERSION;
 
 #[derive(Clone, PartialEq)]
 pub struct Prefs {
@@ -134,31 +134,11 @@ impl Default for Prefs {
 }
 
 impl Prefs {
-    fn path() -> Option<PathBuf> {
-        let appdata = std::env::var("APPDATA").ok()?;
-        let dir = PathBuf::from(appdata).join("MioCompression");
-        let _ = fs::create_dir_all(&dir);
-        Some(dir.join("ui.cfg"))
-    }
-
     pub fn load() -> Self {
-        let Some(p) = Self::path() else {
-            return Self::default();
-        };
-        if !p.exists() {
-            if let Ok(old) = std::env::var("APPDATA") {
-                let old = PathBuf::from(old).join("PackForge").join("ui.cfg");
-                if old.exists() {
-                    let _ = fs::copy(old, &p);
-                }
-            }
-        }
-        match fs::read_to_string(p) {
-            Ok(text) => Self::parse_text(&text),
-            Err(_) => Self::default(),
-        }
+        mio_services::settings::load()
+            .map(|s| Self::parse_text(&s))
+            .unwrap_or_default()
     }
-
     /// 纯文本解析，单独抽出来便于测试旧版本与未来版本的行为。
     pub fn parse_text(text: &str) -> Self {
         let mut me = Self::default();
@@ -362,23 +342,11 @@ impl Prefs {
         if self == old {
             return Ok(());
         }
-        let Some(p) = Self::path() else { return Ok(()) };
-        let lock = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(p.with_extension("lock"))?;
-        lock.lock()?;
-        let merged = match fs::read_to_string(&p) {
-            Ok(text) => self.merge_into(old, Self::parse_text(&text)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => self.clone(),
-            Err(e) => return Err(e),
-        };
-        let tmp = p.with_extension("tmp");
-        fs::write(&tmp, merged.encode())?;
-        fs::rename(tmp, p)
+        mio_services::settings::save(|text| match text {
+            Some(s) => self.merge_into(old, Self::parse_text(s)).encode(),
+            None => self.encode(),
+        })
     }
-
     fn encode(&self) -> String {
         let text = format!(
             "# MioCompression 界面偏好与工作状态\n\

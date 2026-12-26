@@ -87,6 +87,8 @@ pub struct Ui {
     cursor: Rect,
     layout: Layout,
     paint: Painter,
+    #[cfg(feature = "mobile")]
+    interaction_clip: Rect,
     style: Arc<Style>,
     enabled: bool,
 }
@@ -130,6 +132,11 @@ impl Ui {
             cursor: bounds,
             layout,
             paint,
+            #[cfg(feature = "mobile")]
+            interaction_clip: Rect::from_min_max(
+                pos2(f32::NEG_INFINITY, f32::NEG_INFINITY),
+                pos2(f32::INFINITY, f32::INFINITY),
+            ),
             style,
             enabled,
         }
@@ -148,14 +155,35 @@ impl Ui {
             paint.layer = layer;
             paint.transition = None;
         }
-        Self::from_parts(
+        let child = Self::from_parts(
             id,
             b.max.unwrap_or(self.cursor),
             b.layout.unwrap_or(self.layout),
             paint,
             self.style.clone(),
             self.enabled && !b.disabled,
-        )
+        );
+        #[cfg(feature = "mobile")]
+        let child = Self {
+            interaction_clip: self.interaction_clip,
+            ..child
+        };
+        child
+    }
+    /// Inherited by every child, even when its paint clip is expanded under a fixed bar.
+    #[cfg(feature = "mobile")]
+    pub fn shrink_interaction_clip(&mut self, visible: Rect) {
+        self.interaction_clip = self.interaction_clip.intersect(visible);
+    }
+    pub fn interaction_clip(&self) -> Rect {
+        #[cfg(feature = "mobile")]
+        {
+            self.clip_rect().intersect(self.interaction_clip)
+        }
+        #[cfg(not(feature = "mobile"))]
+        {
+            self.clip_rect()
+        }
     }
     pub fn ctx(&self) -> &Context {
         &self.paint.ctx
@@ -231,7 +259,7 @@ impl Ui {
     pub fn rect_contains_pointer(&self, r: Rect) -> bool {
         self.ctx()
             .pointer_latest_pos()
-            .is_some_and(|p| self.clip_rect().intersect(r).contains(p))
+            .is_some_and(|p| self.interaction_clip().intersect(r).contains(p))
     }
     pub fn available_rect_before_wrap(&self) -> Rect {
         self.cursor
@@ -301,7 +329,7 @@ impl Ui {
             self.layer_id(),
             id,
             r,
-            r.intersect(self.clip_rect()),
+            r.intersect(self.interaction_clip()),
             sense,
             self.enabled,
         )

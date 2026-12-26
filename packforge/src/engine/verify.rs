@@ -39,7 +39,7 @@ pub fn test_and_hash(src: &Path, password: Option<&str>, prog: &Progress) -> Res
     })
 }
 
-pub(crate) fn hash_file(src: &Path, prog: &Progress) -> Result<(String, String)> {
+pub fn hash_file(src: &Path, prog: &Progress) -> Result<(String, String)> {
     let path = long_path(src.to_path_buf());
     let mut f = File::open(&path).with_context(|| format!("打开文件失败：{}", src.display()))?;
     let len = f
@@ -165,6 +165,7 @@ mod tests {
         assert_eq!(hashes[0].0, "SHA-256");
         assert_eq!(hashes[1].0, "BLAKE3");
         assert_eq!(summary.files, 1);
+        assert_eq!((summary.in_bytes, summary.out_bytes), (r.bytes, r.bytes));
         let _ = std::fs::remove_file(p);
     }
 }

@@ -16,10 +16,34 @@ const MAGIC: &str = "PFV1";
 /// 混淆密钥（固定值，只做「防误看」用途）
 const KEY: &[u8] = b"PackForge.vault.v1";
 /// 满额时先移除原有记录中最久未使用的一条
-const MAX_ENTRIES: usize = 40;
+pub const MAX_ENTRIES: usize = 40;
+pub fn storage_info(count: usize) -> (std::path::PathBuf, String, String) {
+    let path = Vault::location();
+    let display = std::env::var_os("APPDATA")
+        .and_then(|base| path.strip_prefix(base).ok())
+        .map(|part| std::path::Path::new("%APPDATA%").join(part))
+        .unwrap_or_else(|| path.clone());
+    (
+        path,
+        display.display().to_string(),
+        format!("已保存 {count} 条，超过 {MAX_ENTRIES} 条时移除最久未使用的记录。"),
+    )
+}
+
+/// Local to a loaded snapshot. Never derived from a secret or stored on disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EntryId(u64);
+impl EntryId {
+    pub fn fresh() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Entry {
+    pub id: EntryId,
     pub password: String,
     /// 备注：密码库里靠它认出这条密码；保存时不允许为空
     pub note: String,
@@ -37,10 +61,32 @@ pub struct Vault {
 }
 
 impl Vault {
+    pub fn save_entry(&mut self, id: Option<EntryId>, pw: &str, note: &str) -> Result<(), String> {
+        let original = id.map(|i| self.resolve(i).cloned()).transpose()?;
+        self.upsert(original.as_ref(), pw, note)
+    }
+    pub fn use_entry(&mut self, id: EntryId) -> Result<Entry, String> {
+        let e = self.resolve(id)?.clone();
+        self.touch(&e.password)?;
+        Ok(e)
+    }
+
+    pub fn resolve(&self, id: EntryId) -> Result<&Entry, String> {
+        self.entries
+            .iter()
+            .find(|e| e.id == id)
+            .ok_or_else(|| "记录已变更，请重新选择".into())
+    }
     pub fn path() -> PathBuf {
+        let path = Self::location();
+        if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+            let _ = fs::create_dir_all(dir);
+        }
+        path
+    }
+    fn location() -> PathBuf {
         if let Ok(appdata) = std::env::var("APPDATA") {
             let dir = PathBuf::from(appdata).join("MioCompression");
-            let _ = fs::create_dir_all(&dir);
             return dir.join("vault.dat");
         }
         PathBuf::from(".miocompression-vault.dat")
@@ -109,6 +155,7 @@ impl Vault {
                 return Err(invalid.into());
             }
             v.entries.push(Entry {
+                id: EntryId::fresh(),
                 password,
                 note,
                 uses,
@@ -190,6 +237,7 @@ impl Vault {
         self.entries.insert(
             0,
             Entry {
+                id: EntryId::fresh(),
                 password: password.into(),
                 note: note.into(),
                 uses,
@@ -265,9 +313,15 @@ impl Vault {
         })
     }
 
-    pub fn remove(&mut self, pw: &str) -> Result<(), String> {
+    pub fn remove(&mut self, id: EntryId) -> Result<(), String> {
+        let original = self.resolve(id)?.clone();
         self.change(|v| {
-            v.entries.retain(|e| e.password != pw);
+            let pos = v
+                .entries
+                .iter()
+                .position(|e| e.password == original.password && e.note == original.note)
+                .ok_or("记录已变更，请重新选择")?;
+            v.entries.remove(pos);
             Ok(())
         })
     }
@@ -373,6 +427,7 @@ fn password_whitespace_roundtrips() {
 fn matching_archive_prefers_filename_and_avoids_ambiguous_notes() {
     let mut vault = Vault::default();
     let item = |note: &str| Entry {
+        id: EntryId::fresh(),
         password: format!("pw-{note}"),
         note: note.into(),
         uses: 1,

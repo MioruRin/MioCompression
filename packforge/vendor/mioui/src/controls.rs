@@ -596,9 +596,14 @@ impl ScrollArea {
                 delta.y
             };
             if step != 0. && total > axis(visible.size()) {
-                offset = (offset - step).clamp(0., total - axis(visible.size()));
-                ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
-                ui.ctx().request_repaint()
+                let next = (offset - step).clamp(0., total - axis(visible.size()));
+                // Preserve unconsumed motion at a boundary so a platform
+                // scroller can stop and an enclosing view can handle it.
+                if next != offset {
+                    offset = next;
+                    ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+                    ui.ctx().request_repaint()
+                }
             }
         }
         let mut bounds = visible.translate(-vector(offset));

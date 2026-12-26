@@ -64,7 +64,7 @@ fn page_phase(ctx: &Context, order: i32) -> f32 {
 
 pub use controls::motion::{stage, Route};
 
-pub use controls::motion::{acknowledged, arrival};
+pub use controls::motion::arrival;
 /// 每帧只取一次进度，让列表、选项栏和底部操作区同步进场。
 #[derive(Clone, Copy)]
 pub struct PageTransition(f32, i32);

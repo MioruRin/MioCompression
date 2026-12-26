@@ -16,6 +16,7 @@ docs/shots/*
 !docs/shots/matrix.py
 !docs/shots/sfx.py
 !docs/shots/render_probe.py
+!docs/shots/idle_input.py
 docs/screenshots/
 
 # 系统临时文件

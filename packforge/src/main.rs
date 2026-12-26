@@ -6,23 +6,15 @@
 #![allow(float_literal_f32_fallback)]
 
 mod app;
-mod assoc;
-mod cli;
-mod engine;
-mod icons;
+use mio_services::{engine, preview, shellicon, units, update, vault};
+#[cfg(test)]
+mod sfx_test;
+use mio_services::{assoc, cli, icons};
 mod layout;
 mod material;
-mod menu;
+mod platform;
 mod prefs;
-mod preview;
-mod shellicon;
-mod shellthumb;
-mod syscolor;
-mod sysdlg;
 mod theme;
-mod update;
-mod userchoice;
-mod vault;
 mod widgets;
 mod winfx;
 
@@ -30,7 +22,11 @@ mod winfx;
 #[path = "../shared/capture.rs"]
 mod capture;
 
+fn install_extractor() {
+    engine::sfx::install(include_bytes!("../sfx/target/release/mio-sfx.exe"));
+}
 fn main() -> mioui::desktop::Result<()> {
+    install_extractor();
     // 上次异常退出可能留下分卷合并的临时文件，先清掉过期的
     crate::engine::archive::clean_volume_cache();
     // 本程序以 GUI 子系统链接（双击不弹黑框），但带参数运行时需要能打印到终端：
@@ -61,7 +57,7 @@ fn main() -> mioui::desktop::Result<()> {
     let quick = app::startup_args().0.is_some() || app::hooks::quick().is_some();
     let prefs = crate::prefs::Prefs::load();
     let viewport = if quick || app::hooks::task_root() {
-        app::taskwin::root_viewport()
+        app::taskwin::root_viewport(&prefs)
     } else {
         #[allow(unused_mut)]
         let mut vp = mioui::ViewportBuilder::default()
@@ -92,14 +88,19 @@ fn main() -> mioui::desktop::Result<()> {
     //
     // 系统材质由 DWM 提供，原生合成面使用预乘透明度。
     let start = |graphics| {
-        mioui::desktop::run_native(
+        mio_platform::run(
             "MioCompression",
-            mioui::desktop::NativeOptions {
-                viewport: viewport.clone(),
-                vsync: true,
+            viewport.clone(),
+            graphics,
+            platform::extensions(),
+            |cc| {
+                let ports = cc
+                    .extensions
+                    .get::<platform::Ports>()
+                    .ok_or("缺少桌面服务")?
+                    .clone();
+                Ok(Box::new(app::App::new(cc, ports)))
             },
-            mioui::raster::direct2d(graphics),
-            Box::new(|cc| Ok(Box::new(app::App::new(cc)))),
         )
     };
     let mut r = start(prefs.graphics);
@@ -108,26 +109,12 @@ fn main() -> mioui::desktop::Result<()> {
     if prefs.graphics.mode == mioui::render::Acceleration::Hardware
         && r.as_ref()
             .is_err_and(|e| e.is::<mioui::desktop::GraphicsStartupError>())
+        && platform::confirm_software()
     {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            MessageBoxW, IDYES, MB_ICONWARNING, MB_YESNO,
-        };
-        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
-        let question=wide("无法启用指定的硬件加速。是否仅本次使用 WARP 软件渲染？\n可在“性能与引擎”中更改图形设备。");
-        if unsafe {
-            MessageBoxW(
-                std::ptr::null_mut(),
-                question.as_ptr(),
-                wide("MioCompression").as_ptr(),
-                MB_ICONWARNING | MB_YESNO,
-            )
-        } == IDYES
-        {
-            r = start(mioui::render::Options {
-                mode: mioui::render::Acceleration::Software,
-                adapter: None,
-            });
-        }
+        r = start(mioui::render::Options {
+            mode: mioui::render::Acceleration::Software,
+            adapter: None,
+        });
     }
     crate::engine::archive::clear_volume_cache();
     r
@@ -142,11 +129,7 @@ fn env_f32(key: &str) -> Option<f32> {
 ///
 /// 这是品牌本体：界面 logo、任务栏图标、窗口图标、右键菜单包图标全部取自同一份，
 /// 任何一处另起炉灶都会让「同一个软件」看起来像两个。
-pub fn logo_data() -> &'static [u8] {
-    include_bytes!("../res/logo.rgba")
-}
-
-pub const LOGO_SIZE: usize = 128;
+pub use mio_services::{logo_data, LOGO_SIZE};
 
 /// `mioui::IconData`（winit 要求未预乘的 RGBA）
 fn app_icon() -> mioui::IconData {

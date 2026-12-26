@@ -174,24 +174,22 @@ impl App {
         match cmd {
             OpenArchive => self.pick(PendingPick::OpenArchive),
             AddFiles if self.ui.page == Page::Tools && !self.tools.busy() => {
-                self.pick(PendingPick::ToolFiles(self.tools.mode))
+                self.pick(PendingPick::ToolFiles(self.tools.mode()))
             }
-            AddFiles if workspace && !(self.quick && self.running()) => {
+            AddFiles if workspace && !(self.quick && self.busy()) => {
                 self.pick(PendingPick::AddInputs)
             }
             AddFolder
-                if workspace
-                    && self.ui.page == Page::Compress
-                    && !(self.quick && self.running()) =>
+                if workspace && self.ui.page == Page::Compress && !(self.quick && self.busy()) =>
             {
                 self.pick(PendingPick::AddFolders)
             }
             Escape if workspace && !self.edit().selected.is_empty() => self.edit_mut().deselect(),
-            Escape if self.busy() => {
+            Escape if self.jobs.running() => {
                 self.cancel_job();
                 self.toast_job("正在取消…", false);
             }
-            RemoveOne(i) if workspace && !(self.quick && self.running()) => {
+            RemoveOne(i) if workspace && !(self.quick && self.busy()) => {
                 self.remove_inputs(Remove::One(i))
             }
             Start
@@ -230,7 +228,11 @@ impl App {
                 self.ui.confirm_close = false;
                 return;
             }
-            if self.pw.pw_ask.take().is_some() || self.pw.pw_edit.take().is_some() {
+            // The prompt consumes Esc in its own viewport, including child windows.
+            if self.pw.pw_ask.is_some() {
+                return;
+            }
+            if self.pw.pw_edit.take().is_some() {
                 return;
             }
             if self.pw.picker {
@@ -239,13 +241,13 @@ impl App {
             }
         }
         if editing(ctx)
-            || self.desk.modal_open()
+            || self.desk.modal_open(&self.work)
             || self.pw.picker
             || self.task.conflict.is_some()
             || self.pw.pw_edit.is_some()
             || self.pw.pw_ask.is_some()
-            || self.ui.pickq.is_some()
-            || self.ui.pick_job.is_some()
+            || self.pending.pickq.is_some()
+            || self.pending.pick_job.is_some()
             || self.ui.confirm_close
         {
             return;

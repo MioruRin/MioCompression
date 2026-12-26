@@ -165,13 +165,13 @@ pub(super) fn swatch(
                         *color = next;
                     }
                     let stamp = id.with("copied");
-                    let copied = widgets::acknowledged(ui, stamp, false);
+                    let copied = mioui::motion::copy_acknowledged(ui, stamp);
                     if widgets::quiet_action(ui, p, if copied { "已复制" } else { "复制" }, false)
                         .on_hover_text("复制 HEX 色值")
                         .clicked()
                     {
-                        ui.ctx().copy_text(format!("#{}", theme::hex(*color)));
-                        widgets::acknowledged(ui, stamp, true);
+                        ui.ctx()
+                            .request_copy(stamp, format!("#{}", theme::hex(*color)));
                     }
                 });
                 ui.horizontal(|ui| {

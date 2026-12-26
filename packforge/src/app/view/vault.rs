@@ -1,13 +1,9 @@
 //! 密码库只按备注搜索。查看、填入、删除必须分别明确触发。
 use super::*;
-use crate::vault::Entry;
+use crate::app::boundary::VaultRow;
 use mioui::{RichText as T, Ui};
 
-pub(super) enum Delete {
-    One(Entry),
-    All,
-}
-
+use crate::app::workspace::Delete;
 #[derive(Clone, Copy)]
 enum Action {
     Fill,
@@ -16,70 +12,38 @@ enum Action {
     Delete,
 }
 
-fn editor(app: &mut App, original: Option<Entry>) {
-    app.pw.vault_reveal = None;
-    app.pw.pw_edit = Some(PwEdit {
-        pw: original
-            .as_ref()
-            .map(|e| e.password.clone())
-            .unwrap_or_default(),
-        note: original
-            .as_ref()
-            .map(|e| e.note.clone())
-            .unwrap_or_default(),
-        original,
-        reveal: false,
-        error: None,
-    });
-}
-
-fn confirm_delete(app: &mut App, ui: &Ui, p: &Pal) {
-    let Some(request) = &app.desk.vault_delete else {
+fn confirm_delete(app: &mut Screen, ui: &Ui, p: &Pal) {
+    let Some(request) = &app.desk().vault_delete else {
         return;
     };
     let (title, detail, action) = match request {
-        Delete::One(e) => (
+        Delete::One(_, note) => (
             "删除这条密码？",
-            format!("将永久删除「{}」的密码和备注。", e.note),
+            format!("将永久删除「{note}」的密码和备注。"),
             "删除密码",
         ),
         Delete::All => (
             "清空密码库？",
             format!(
                 "将永久删除全部 {} 条密码及备注，此操作无法撤销。",
-                app.pw.vault.entries.len()
+                app.vault_count()
             ),
             "全部清空",
         ),
     };
     if let Some(yes) = widgets::confirm_danger(ui.ctx(), p, "vault-delete", title, &detail, action)
     {
-        if yes {
-            let outcome = match request {
-                Delete::One(e) => app.pw.vault.remove(&e.password),
-                Delete::All => app.pw.vault.clear(),
-            };
-            match outcome {
-                Ok(()) => {
-                    app.pw.vault_reveal = None;
-                    if app.pw.vault.entries.is_empty() {
-                        app.desk.vault_query.clear();
-                    }
-                    app.toast("已更新密码库", false);
-                }
-                Err(error) => app.toast(error, true),
-            }
-        }
-        app.desk.vault_delete = None;
+        app.delete_entry(yes);
     }
 }
 
-fn row(ui: &mut Ui, p: &Pal, entry: &Entry, revealed: bool) -> Option<Action> {
+fn row(ui: &mut Ui, p: &Pal, entry: &VaultRow) -> Option<Action> {
+    let revealed = entry.revealed.is_some();
     let mut action = None;
     let note = if entry.note.is_empty() {
         "未备注"
     } else {
-        &entry.note
+        entry.note
     };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.;
@@ -123,12 +87,7 @@ fn row(ui: &mut Ui, p: &Pal, entry: &Entry, revealed: bool) -> Option<Action> {
         } else {
             theme::ui(12.)
         };
-        let line = widgets::ellipsize(
-            ui,
-            if revealed { &entry.password } else { &usage },
-            &font,
-            r.width() - 54.,
-        );
+        let line = widgets::ellipsize(ui, entry.revealed.unwrap_or(&usage), &font, r.width() - 54.);
         ui.painter().text(
             left + mioui::vec2(0., 11.),
             mioui::Align2::LEFT_CENTER,
@@ -197,14 +156,14 @@ fn row(ui: &mut Ui, p: &Pal, entry: &Entry, revealed: bool) -> Option<Action> {
     action
 }
 
-pub(super) fn vault_header(app: &mut App, ui: &mut Ui, p: &Pal) {
-    let n = app.pw.vault.entries.len();
+pub(super) fn vault_header(app: &mut Screen, ui: &mut Ui, p: &Pal) {
+    let n = app.vault_count();
     ui.horizontal(|ui| {
         widgets::heading(ui, "密码库");
         if n == 0 {
             return;
         }
-        widgets::description(ui, p, format!("{n} / 40 条"));
+        widgets::description(ui, p, format!("{n} / {} 条", app.vault_capacity()));
         ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
             if widgets::button(
                 ui,
@@ -217,7 +176,7 @@ pub(super) fn vault_header(app: &mut App, ui: &mut Ui, p: &Pal) {
             )
             .clicked()
             {
-                editor(app, None);
+                app.edit_entry(None);
             }
             {
                 let width = (ui.available_width() - 12.).clamp(125., 284.);
@@ -228,30 +187,30 @@ pub(super) fn vault_header(app: &mut App, ui: &mut Ui, p: &Pal) {
                 if widgets::search_field(
                     &mut search,
                     p,
-                    &mut app.desk.vault_query,
+                    &mut app.desk_mut().vault_query,
                     "搜索密码备注",
                     width,
                 )
                 .changed()
                 {
-                    app.pw.vault_reveal = None;
+                    app.pw_mut().vault_reveal = None;
                 }
             }
         });
     });
 }
-pub(super) fn vault(app: &mut App, ui: &mut Ui, p: &Pal) {
-    if let Some(error) = app.pw.vault.error.take() {
+pub(super) fn vault(app: &mut Screen, ui: &mut Ui, p: &Pal) {
+    if let Some(error) = app.take_vault_error() {
         app.toast(error, true);
     }
-    let n = app.pw.vault.entries.len();
-    let query = app.desk.vault_query.trim().to_lowercase();
+    let n = app.vault_count();
+    let query = app.desk().vault_query.trim().to_lowercase();
     let mut selected = None;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 4.;
         widgets::refresh_content(ui, "vault-rows", n);
         let mut found = false;
-        for (i, entry) in app.pw.vault.entries.iter().enumerate() {
+        for (i, entry) in app.vault_rows().enumerate() {
             if !entry.note.to_lowercase().contains(&query) {
                 continue;
             }
@@ -259,9 +218,9 @@ pub(super) fn vault(app: &mut App, ui: &mut Ui, p: &Pal) {
                 widgets::row_divider(ui, p);
             }
             found = true;
-            let visible = app.pw.vault_reveal.as_deref() == Some(entry.password.as_str());
-            if let Some(action) = ui.push_id(i, |ui| row(ui, p, entry, visible)).inner {
-                selected = Some((entry.clone(), action, visible));
+            let visible = entry.revealed.is_some();
+            if let Some(action) = ui.push_id(i, |ui| row(ui, p, &entry)).inner {
+                selected = Some((entry.id, entry.note.to_owned(), action, visible));
             }
         }
         if !found {
@@ -276,7 +235,7 @@ pub(super) fn vault(app: &mut App, ui: &mut Ui, p: &Pal) {
                 )
                 .clicked()
                 {
-                    editor(app, None);
+                    app.edit_entry(None);
                 }
             } else {
                 ui.vertical_centered(|ui| {
@@ -289,29 +248,21 @@ pub(super) fn vault(app: &mut App, ui: &mut Ui, p: &Pal) {
         // 末尾分隔线仍属于列表，沿用每一行的上下间距。
         widgets::row_divider(ui, p);
     });
-    if let Some((entry, action, visible)) = selected {
-        app.pw.vault_reveal = None;
+    if let Some((id, note, action, visible)) = selected {
+        app.pw_mut().vault_reveal = None;
         match action {
-            Action::Fill => match app.pw.vault.touch(&entry.password) {
-                Ok(()) => {
-                    app.pw.password = entry.password;
-                    app.pw.save_note = entry.note;
-                    app.pw.show_pw = false;
-                    app.ui.page = Page::Extract;
-                    app.toast("已填入解压密码", false);
-                }
-                Err(e) => app.toast(e, true),
-            },
-            Action::Reveal => app.pw.vault_reveal = (!visible).then_some(entry.password),
-            Action::Edit => editor(app, Some(entry)),
-            Action::Delete => app.desk.vault_delete = Some(Delete::One(entry)),
+            Action::Fill => app.fill_entry(id, true),
+            Action::Reveal => app.pw_mut().vault_reveal = (!visible).then_some(id),
+            Action::Edit => app.edit_entry(Some(id)),
+            Action::Delete => app.desk_mut().vault_delete = Some(Delete::One(id, note)),
         }
     }
     storage(app, ui, p, n);
     confirm_delete(app, ui, p);
 }
 
-fn storage(app: &mut App, ui: &mut Ui, p: &Pal, n: usize) {
+fn storage(app: &mut Screen, ui: &mut Ui, p: &Pal, n: usize) {
+    app.copy_feedback(ui.ctx(), "vault-path", "已复制密码库路径", false);
     let id = ui.make_persistent_id("vault-storage");
     let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
     #[cfg(feature = "shot")]
@@ -333,13 +284,7 @@ fn storage(app: &mut App, ui: &mut Ui, p: &Pal, n: usize) {
         (col, note),
         |ui| {
             ui.spacing_mut().item_spacing.y = 4.;
-            let path = crate::vault::Vault::path();
-            let display = std::env::var_os("APPDATA")
-                .and_then(|base| path.strip_prefix(base).ok())
-                .map(|part| std::path::Path::new("%APPDATA%").join(part))
-                .unwrap_or_else(|| path.clone());
-            let location = display.display().to_string();
-            let usage = format!("已保存 {n} 条，超过 40 条时移除最久未使用的记录。");
+            let (path, location, usage) = app.vault_storage();
             for (label, detail, action) in [
                 (
                     "保存规则",
@@ -373,11 +318,13 @@ fn storage(app: &mut App, ui: &mut Ui, p: &Pal, n: usize) {
                         ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
                             if widgets::quiet_action(ui, p, name, clear).clicked() {
                                 if clear {
-                                    app.pw.vault_reveal = None;
-                                    app.desk.vault_delete = Some(Delete::All);
+                                    app.pw_mut().vault_reveal = None;
+                                    app.desk_mut().vault_delete = Some(Delete::All);
                                 } else {
-                                    ui.ctx().copy_text(path.display().to_string());
-                                    app.toast("已复制密码库路径", false);
+                                    ui.ctx().request_copy(
+                                        mioui::Id::new("vault-path"),
+                                        path.display().to_string(),
+                                    );
                                 }
                             }
                         });

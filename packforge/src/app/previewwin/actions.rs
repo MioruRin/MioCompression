@@ -1,8 +1,11 @@
 use super::*;
+use mio_services::archives::{self, rename_target};
 
 /// 归档菜单、工具栏和键盘共用同一套选择语义。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
+    Apply,
+    Discard,
     Verify,
     Add,
     Delete,
@@ -17,9 +20,11 @@ impl Action {
             return;
         }
         match self {
+            Self::Apply => apply_changes(app, ctx),
+            Self::Discard => app.pv.unstage_all(),
             Self::Verify => {
                 if let Some(src) = app.pv.path.clone() {
-                    app.start_verify(src)
+                    app.task_intent(ctx, crate::app::TaskIntent::VerifyPath(src))
                 }
             }
             Self::Add if app.pv.editable => app.pick(PendingPick::PreviewAdd),
@@ -39,121 +44,6 @@ impl Action {
             _ => (),
         }
     }
-}
-
-pub(super) fn menu(app: &mut App, ctx: &mioui::Context, p: &Pal) {
-    let Some(pos) = app.pv.menu else { return };
-    let count = app.pv.sel.len();
-    let folder = app.pv.has_selected_dir();
-    if count == 0 || (folder && count != 1) {
-        app.pv.menu = None;
-        if count != 0 {
-            app.pv
-                .toast
-                .post("请单独选择文件夹，或只选择文件".into(), false);
-        }
-        return;
-    }
-    let header = if count == 1 {
-        preview::base_of(&app.pv.sel[0]).to_owned()
-    } else {
-        format!("已选择 {count} 项")
-    };
-    let mut items = Vec::new();
-    if folder {
-        items.push((Action::Open, ("进入目录", Some(Ic::Folder), "Enter")));
-    } else {
-        items.push((Action::ExtractHere, ("解压到此处", Some(Ic::Extract), "")));
-        items.push((Action::Extract, ("解压到…", Some(Ic::Folder), "")));
-        if count == 1 {
-            items.push((Action::Open, ("打开文件", Some(Ic::Play), "Enter")));
-        }
-        if app.pv.editable {
-            if count == 1 {
-                items.push((Action::Rename, ("重命名…", Some(Ic::Pencil), "F2")));
-            }
-            items.push((Action::Delete, ("暂存删除", Some(Ic::Trash), "")));
-        }
-    }
-    let labels: Vec<_> = items.iter().map(|it| it.1).collect();
-    let (open, choice) = widgets::popup_menu(ctx, p, pos, &header, &labels);
-    if !open {
-        app.pv.menu = None;
-    }
-    if let Some(i) = choice {
-        items[i].0.run(app, ctx);
-    }
-}
-
-/// 拖出：先把选中的文件解到临时目录（拖放只能指向真实存在的文件），
-/// 再交给系统拖放；拖到资源管理器 / 别的程序就相当于「解压到目标位置」。
-pub(super) fn drag_out(app: &mut App, ctx: &mioui::Context, names: Vec<String>) {
-    if app.pv.applying.is_some() {
-        return;
-    }
-    let Some(path) = app.pv.path.clone() else {
-        return;
-    };
-    let files: Vec<String> = names
-        .into_iter()
-        .filter(|n| {
-            !n.is_empty()
-                && !app.pv.subdirs.iter().any(|d| d == n)
-                && !app.pv.rows.iter().any(|it| it.is_dir && &it.name == n)
-        })
-        .collect();
-    if files.is_empty() {
-        app.pv
-            .toast
-            .post("请进入文件夹，选择要拖出的文件".into(), true);
-        return;
-    }
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!(
-        "miocompression-drag-{}-{stamp}",
-        std::process::id()
-    ));
-    if std::fs::create_dir_all(&dir).is_err() {
-        app.pv.toast.post("拖出失败：临时目录不可写".into(), true);
-        return;
-    }
-    let pw = (!app.pw.password.is_empty()).then(|| app.pw.password.clone());
-    let prog = crate::engine::Progress::new();
-    let conflicts = crate::engine::conflicts::Conflicts::with_policy(
-        crate::engine::conflicts::ConflictAct::Overwrite,
-    );
-    if let Err(e) = crate::engine::archive::extract_entries(
-        &path,
-        &dir,
-        &files,
-        pw.as_deref(),
-        &prog,
-        &conflicts,
-    ) {
-        app.pv.toast.post(format!("拖出失败：{e:#}"), true);
-        return;
-    }
-    let got: Vec<PathBuf> = files
-        .iter()
-        .filter_map(|n| {
-            let rel = crate::engine::fsutil::safe_rel(std::path::Path::new(
-                &crate::engine::rewrite::norm(n),
-            ))?;
-            let p = dir.join(rel);
-            p.exists().then_some(p)
-        })
-        .collect();
-    if got.is_empty() {
-        app.pv.toast.post("拖出失败：没有解出任何文件".into(), true);
-        return;
-    }
-    if !crate::app::dragout::run(app.pv.hwnd.unwrap_or(0), &got) {
-        app.pv.toast.post("拖出失败：系统没有接受拖放".into(), true);
-    }
-    ctx.request_repaint();
 }
 
 /// 把选中项标成待删除。目录按前缀整棵删，和重写时的口径一致。
@@ -186,22 +76,7 @@ pub(in crate::app) fn stage_adds(app: &mut App, files: Vec<PathBuf>) {
     if files.is_empty() {
         return;
     }
-    let dir = app.pv.dir.clone();
-    let n = files.len();
-    for src in files {
-        let Some(base) = src.file_name().map(|s| s.to_string_lossy().to_string()) else {
-            continue;
-        };
-        if base.is_empty() {
-            continue;
-        }
-        let dest = if dir.is_empty() {
-            base
-        } else {
-            format!("{dir}/{base}")
-        };
-        app.pv.stage(Change::Add { src, dest });
-    }
+    let n = app.pv.staged.add(&app.pv.dir, files);
     app.pv.toast.post(
         format!("已加入暂存 · {n} 个文件 · 点「应用改动」后写入归档"),
         false,
@@ -210,16 +85,7 @@ pub(in crate::app) fn stage_adds(app: &mut App, files: Vec<PathBuf>) {
 
 /// 归档内某个条目的暂存状态标签。
 pub(super) fn staged_mark(app: &App, name: &str) -> Option<&'static str> {
-    for c in app.pv.staged() {
-        match c {
-            Change::Delete(n) if crate::engine::rewrite::hit(n, name) => return Some("待删除"),
-            Change::Rename { from, .. } if crate::engine::rewrite::hit(from, name) => {
-                return Some("已改名")
-            }
-            _ => {}
-        }
-    }
-    None
+    app.pv.staged.mark(name)
 }
 
 fn begin_rename(app: &mut App) {
@@ -239,89 +105,18 @@ fn begin_rename(app: &mut App) {
 }
 
 /// 与其余对话框共用模态遮罩，确认只暂存改名。
-pub(super) fn rename_dialog(app: &mut App, ctx: &mioui::Context, p: &Pal) {
-    let Some(mut rn) = app.pv.rename.take() else {
-        return;
-    };
-    let mut cancel = false;
-    let mut accept = false;
-    let response = widgets::dialog(ctx, p, "archive-rename", "重命名", |ui| {
-        ui.add(mioui::Label::new(&rn.from).truncate())
-            .on_hover_text(&rn.from);
-        let field = widgets::line_edit(
-            ui,
-            p,
-            mioui::TextEdit::singleline(&mut rn.text)
-                .margin(theme::FIELD_PAD)
-                .desired_width(f32::INFINITY),
-        );
-        if field.changed() {
-            rn.bad = false;
-        }
-        if rn.bad {
-            ui.colored_label(p.err, "请输入有效文件名，不含路径或特殊字符。");
-        } else {
-            widgets::description(ui, p, "确认后暂存改名，应用改动时写入归档。");
-        }
-        accept = field.lost_focus() && ui.input(|i| i.key_pressed(mioui::Key::Enter));
-        widgets::dialog_actions(ui, |ui| {
-            accept |= widgets::button(ui, p, "确认改名", None, true, true, 34.).clicked();
-            cancel = widgets::button(ui, p, "取消", None, false, true, 34.).clicked();
-        });
-    });
-    if cancel || response.should_close() {
-        return;
-    }
+pub(super) fn finish_rename(app: &mut App, mut rn: Rename, accept: bool) {
     if accept {
-        let name = rn.text.trim();
-        if name.is_empty()
-            || name.ends_with('.')
-            || name.contains(['/', '\\', ':', '<', '>', '"', '|', '?', '*'])
-            || name.chars().any(char::is_control)
-        {
-            rn.bad = true;
-        } else {
-            let dir = rn.from.rfind('/').map_or("", |i| &rn.from[..=i]);
-            let to = format!("{dir}{name}");
+        if let Some(to) = rename_target(&rn.from, &rn.text) {
             if rn.from != to {
                 app.pv.stage(Change::Rename { from: rn.from, to });
                 app.pv.toast.post("已暂存改名".into(), false);
             }
             return;
         }
+        rn.bad = true;
     }
     app.pv.rename = Some(rn);
-}
-
-/// 在同一目录创建备份，复制成功后再替换旧备份。
-fn backup_archive(path: &std::path::Path) -> anyhow::Result<()> {
-    use crate::engine::{fsutil::TempFile, space};
-    let mut bak = path.as_os_str().to_os_string();
-    bak.push(".bak");
-    let dest = PathBuf::from(bak);
-    let dir = dest.parent().unwrap_or(std::path::Path::new("."));
-    space::ensure(dir, std::fs::metadata(path)?.len(), "归档备份目录")?;
-    let tmp = TempFile::beside(&dest);
-    std::fs::copy(path, tmp.path())?;
-    tmp.commit(&dest)?;
-    Ok(())
-}
-
-#[test]
-fn backup_failure_leaves_source_and_existing_destination_intact() {
-    let dir = std::env::temp_dir().join(format!("mio-bak-test-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
-    let src = dir.join("test.7z");
-    let bak = dir.join("test.7z.bak");
-    std::fs::write(&src, b"archive").unwrap();
-    std::fs::create_dir(&bak).unwrap();
-    assert!(backup_archive(&src).is_err());
-    assert!(bak.is_dir());
-    assert_eq!(std::fs::read(&src).unwrap(), b"archive");
-    std::fs::remove_dir(&bak).unwrap();
-    backup_archive(&src).unwrap();
-    assert_eq!(std::fs::read(&bak).unwrap(), b"archive");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// 「应用改动」：后台重写归档。成功才清空暂存，失败原文件不动。
@@ -336,48 +131,16 @@ pub(super) fn apply_changes(app: &mut App, ctx: &mioui::Context) {
     if changes.is_empty() {
         return;
     }
-    // 分卷归档：重写只认单文件，动任何一卷都会把整组写坏，直接挡掉
-    if crate::engine::archive::volume_set(&path).is_some() {
-        app.pv
-            .toast
-            .post("分卷归档暂不支持应用改动，请先合并成一卷".into(), true);
-        return;
-    }
-    // 前端先挡一道：不支持的格式不必起线程再失败
-    let ext = path
-        .extension()
-        .map(|s| s.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    if ext != "zip" && ext != "7z" {
-        app.pv
-            .toast
-            .post("这种格式暂不支持应用改动（当前支持 ZIP / 7z）".into(), true);
-        return;
-    }
     let pw = (!app.pw.password.is_empty()).then(|| app.pw.password.clone());
     let backup = app.ui.prefs.apply_backup;
-    let (tx, rx) = std::sync::mpsc::channel();
-    let ctx2 = ctx.clone();
     app.pv.applying = Some("正在应用改动…".into());
-    app.pv.apply_rx = Some(rx);
-    std::thread::spawn(move || {
-        if backup {
-            if let Err(e) = backup_archive(&path) {
-                let _ = tx.send(Err(format!("未能创建备份，已停止写回：{e:#}")));
-                ctx2.request_repaint();
-                return;
-            }
-        }
-        let prog = crate::engine::Progress::new();
-        let r = crate::engine::rewrite::apply(&path, &changes, pw.as_deref(), &prog)
-            .map_err(|e| format!("{e:#}"));
-        let _ = tx.send(r);
-        ctx2.request_repaint();
-    });
-}
-
-pub(super) fn toast(app: &mut App, ctx: &mioui::Context, p: &Pal) {
-    app.pv.toast.show(ctx, p);
+    app.pv.apply_rx = Some(archives::apply(
+        path,
+        changes,
+        pw,
+        backup,
+        crate::app::wake(ctx),
+    ));
 }
 
 // ---------------------------------------------------------------------------
@@ -419,28 +182,7 @@ impl App {
             self.pv.toast.post("先选中要解出的文件".into(), true);
             return;
         }
-        let opts = crate::engine::JobOptions {
-            mode: crate::engine::Mode::Extract,
-            format: self.opt.format,
-            algo: self.opt.algo,
-            level: self.opt.level,
-            block_mb: self.opt.block_mb,
-            sfx_icon: self.opt.sfx_icon.clone(),
-            sfx_title: self.opt.sfx_title.clone(),
-            sfx_desktop: self.opt.sfx_desktop,
-            codec: self.opt.codec,
-            volume_mb: self.opt.vol_mb,
-            head_encrypt: false,
-            solid: true,
-            dict_mb: 16,
-            threads: self.opt.threads.max(1),
-            verify: self.opt.verify,
-            inputs: vec![path],
-            out_dir: dest,
-            out_name: None,
-            password: (!self.pw.password.is_empty()).then(|| self.pw.password.clone()),
-            entries: Some(names),
-        };
+        let opts = self.opt.selected(path, names, dest, &self.pw.password);
         self.begin_job(opts, crate::engine::Mode::Extract);
         self.pv.menu = None;
     }
@@ -455,39 +197,15 @@ impl App {
             tabs::nested(self, path, name, ctx);
             return;
         }
-        let dest = std::env::temp_dir().join("MioCompression").join("preview");
-        let (tx, rx) = std::sync::mpsc::channel();
-        let ctx2 = ctx.clone();
         self.pv
             .toast
             .post(format!("正在解出 {}…", preview::base_of(&name)), false);
-        self.pv.open_rx = Some(rx);
-        std::thread::spawn(move || {
-            let prog = crate::engine::Progress::new();
-            let conflicts =
-                crate::engine::Conflicts::with_policy(crate::engine::ConflictAct::Overwrite);
-            let res = crate::engine::archive::extract_entries(
-                &path,
-                &dest,
-                std::slice::from_ref(&name),
-                (!pw.is_empty()).then_some(pw.as_str()),
-                &prog,
-                &conflicts,
-            );
-            let msg = match res {
-                Ok(_) => {
-                    // 落点就是「临时目录 + 归档内相对路径」
-                    let mut target = dest.clone();
-                    for seg in name.split('/').filter(|s| !s.is_empty()) {
-                        target.push(seg);
-                    }
-                    crate::sysdlg::open_path(&target);
-                    Ok(format!("已用默认程序打开 {}", preview::base_of(&name)))
-                }
-                Err(e) => Err(format!("{e:#}")),
-            };
-            let _ = tx.send(msg);
-            ctx2.request_repaint();
-        });
+        self.pv.open_rx = Some(archives::open_file(
+            path,
+            name,
+            pw,
+            self.sys.services.files.clone(),
+            crate::app::wake(ctx),
+        ));
     }
 }

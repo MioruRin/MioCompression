@@ -8,7 +8,7 @@ use std::sync::mpsc::Sender;
 
 use super::{from_dos, from_filetime, DirMsg, Item, LoadMsg, CAP, PAGE};
 use crate::engine::algo::Algo;
-use crate::widgets;
+use crate::units;
 
 /// 每批多少条。太小会刷屏，太大又变成「等半天才出现」。
 pub const BATCH: usize = 2000;
@@ -234,7 +234,7 @@ pub fn csa_stream(path: &Path, tx: &Sender<LoadMsg>) {
                         "分块".into(),
                         format!("{} 块 · 每块 {:.0} MB", info.block_count, mb.max(1.0)),
                     ),
-                    ("原始体积".into(), widgets::human_bytes(info.orig_size)),
+                    ("原始体积".into(), units::human_bytes(info.orig_size)),
                     (
                         "完整性校验".into(),
                         if info.hash.is_some() {

@@ -1,5 +1,7 @@
 //! Windows-specific services. A failed request always restores an opaque frame.
-use crate::WindowMaterial;
+#[cfg(feature = "backdrop")]
+use mioui::WindowMaterial;
+#[cfg(feature = "backdrop")]
 use windows::Win32::{
     Foundation::HWND,
     Graphics::Dwm::{
@@ -8,7 +10,7 @@ use windows::Win32::{
     UI::Controls::MARGINS,
 };
 
-pub fn effects_enabled() -> bool {
+pub(super) fn effects_enabled() -> bool {
     use windows::UI::ViewManagement::{AccessibilitySettings, UISettings};
     UISettings::new()
         .and_then(|s| s.AdvancedEffectsEnabled())
@@ -22,7 +24,8 @@ pub fn effects_enabled() -> bool {
 ///
 /// # Safety
 /// The caller must own a valid HWND on the current UI thread.
-pub unsafe fn set_backdrop(handle: isize, material: WindowMaterial) -> bool {
+#[cfg(feature = "backdrop")]
+pub(super) unsafe fn set_backdrop(handle: isize, material: WindowMaterial) -> bool {
     let hwnd = HWND(handle as *mut _);
     let set = |kind: i32| unsafe {
         DwmSetWindowAttribute(

@@ -17,7 +17,7 @@ pub(super) fn grid_metrics(width: f32) -> (usize, f32, f32) {
 }
 
 pub(super) fn grid(
-    app: &mut App,
+    app: &mut ArchiveScreen,
     sk: &mut Sk,
     p: &Pal,
     r: Rect,
@@ -36,7 +36,7 @@ pub(super) fn grid(
     let sp =
         crate::layout::scroll_begin(s.ui, r, content, "pv-grid", crate::layout::scroll_bar_x(r));
     let mut sp = sp;
-    if let Some(i) = app.pv.reveal_row.take() {
+    if let Some(i) = app.reveal_row_mut().take() {
         sp.off = ((i / cols) as f32 * (cell_h + CELL_GAP) - r.height() * 0.3).clamp(0., sp.max);
     }
     let off = sp.off;
@@ -83,7 +83,7 @@ pub(super) fn grid(
         } else {
             let kind = preview::kind_of(&name, false);
             if kind == Kind::Image {
-                enqueue(app, &name);
+                app.thumbnail(&name);
             }
             let icon = thumb.center() - Vec2::new(0., 7.);
             widgets::object(&s.painter(), p, icon, 42., kind_icon(kind));
@@ -98,7 +98,7 @@ pub(super) fn grid(
                 p.text3,
             );
         }
-        let mark = staged_mark(app, &name);
+        let mark = app.staged_mark(&name);
         let font = theme::ui(12.5);
         let shown =
             widgets::compact_filename(s.ui, preview::base_of(&name), &font, s.w(card_width - 14.));

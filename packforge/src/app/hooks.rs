@@ -136,7 +136,7 @@ pub(crate) fn apply(app: &mut App, ctx: &mioui::Context) {
     }
     // MIO_DEMO_VAULT：往内存里的密码库塞几条示例（只在这一帧的内存里，不落盘）
     if env_os("MIO_DEMO_VAULT") {
-        app.pw.vault.entries.clear();
+        app.vault.entries.clear();
         for (pw, note, uses) in [
             ("MiO-2026-archive", "季度备份", 12u32),
             ("yellow-river#77", "客户 A", 5),
@@ -144,7 +144,8 @@ pub(crate) fn apply(app: &mut App, ctx: &mioui::Context) {
             ("one-time-code-9f2a", "临时上传", 1),
             ("temp-upload-0831", "临时上传", 1),
         ] {
-            app.pw.vault.entries.push(crate::vault::Entry {
+            app.vault.entries.push(crate::vault::Entry {
+                id: crate::vault::EntryId::fresh(),
                 password: pw.into(),
                 note: note.into(),
                 uses,
@@ -167,7 +168,7 @@ pub(crate) fn apply(app: &mut App, ctx: &mioui::Context) {
         app.add_inputs(paths);
         if app.ui.page == Page::Extract && app.list().len() == 1 && env_os("MIO_PREVIEW_WAIT") {
             let src = app.list()[0].clone();
-            app.desk.directory_cache = None;
+            app.work.directory_cache = Default::default();
             app.files.preview = Some((src.clone(), crate::preview::load(&src)));
         }
         // 快捷模式的默认位置 = 来源所在目录；上面加输入发生在建 App 之后，这里补算
@@ -179,7 +180,7 @@ pub(crate) fn apply(app: &mut App, ctx: &mioui::Context) {
     }
     #[cfg(feature = "shot")]
     if env_os("MIO_PENDING_DEMO") {
-        app.desk.queue.hold = true;
+        app.work.queue.hold = true;
         for name in [
             "设计素材与项目备份_归档版本_完整文件夹_2026_12_15.zip",
             "照片备份.zip",
@@ -207,21 +208,19 @@ pub(crate) fn apply(app: &mut App, ctx: &mioui::Context) {
                 password: None,
                 entries: None,
             };
-            app.desk.queue.waiting.push_back(queue::PendingJob::new(
-                opts,
-                engine::conflicts::Route::Direct,
-                None,
-            ));
+            app.work.queue.waiting.push_back(
+                queue::PendingJob::new(opts, engine::conflicts::Route::Direct, None).ticket(),
+            );
         }
     }
     #[cfg(feature = "shot")]
     if env_os("MIO_PENDING_DEMO") && env_os("MIO_ACTIVE_DEMO") {
-        app.desk.current = app.desk.queue.waiting.pop_front();
+        app.work.current = app.work.queue.waiting.pop_front();
         let progress = engine::Progress::new();
         progress.set_total(100);
         progress.add_done(42);
         progress.set_paused(env_os("MIO_PAUSED"));
-        app.task.prog = Some(progress);
+        app.task.prog = Some(tasks::ProgressView::read(progress));
     }
     #[cfg(feature = "shot")]
     if env_os("MIO_MANUAL_PREVIEW") {
@@ -342,7 +341,7 @@ pub(crate) fn apply(app: &mut App, ctx: &mioui::Context) {
         }
         if state == "run" {
             app.ui.demo_busy = true;
-            app.taskwin.err = None;
+            app.task_error = None;
         } else {
             app.ui.demo_busy = false;
             // 造一个真实存在的输出文件，让「打开归档」按钮能出现在截图里。
@@ -365,7 +364,7 @@ pub(crate) fn apply(app: &mut App, ctx: &mioui::Context) {
                 );
             }
             if state == "done" {
-                app.desk.output = Some(sample);
+                app.work.output = Some(sample);
             }
             app.task.last = Some(engine::Summary {
                 in_bytes: 48_000_000_000,
@@ -393,8 +392,15 @@ pub(crate) fn apply(app: &mut App, ctx: &mioui::Context) {
             });
             app.task.run_is_verify = state == "verify";
             app.task.last_ok = state != "fail";
+            app.task.archive = if app.task.run_is_extract || app.task.run_is_verify {
+                app.task.src.clone()
+            } else {
+                app.work.output.clone()
+            }
+            .filter(|p| p.is_file());
+            app.task.archive_available = app.task_archive().is_some();
             if state == "fail" {
-                app.taskwin.err = Some((
+                app.task_error = Some((
                     "解出失败：save/player_profile.sav（拒绝访问：文件被游戏占用）".into(),
                     true,
                 ));
@@ -404,7 +410,7 @@ pub(crate) fn apply(app: &mut App, ctx: &mioui::Context) {
         app.taskwin.only_err = state == "fail";
         pr.set_paused(env_os("MIO_PAUSED"));
         app.task.run_is_extract = env_os("MIO_RUN_EXTRACT");
-        app.task.prog = Some(pr);
+        app.task.prog = Some(tasks::ProgressView::read(pr));
         app.taskwin.open = true;
     }
     // 视觉检查用：直接展开一条同名冲突弹窗
@@ -417,7 +423,7 @@ pub(crate) fn apply(app: &mut App, ctx: &mioui::Context) {
     // 视觉检查用：密码追问弹窗。MIO_PWASK=pick 时连密码库列表一起展开。
     if let Some(kind) = env("MIO_PWASK") {
         app.pw.pw_ask = Some(PwAsk {
-            retry: None,
+            archive: None,
             pw: String::new(),
             note: if kind == "pick" {
                 String::new()
@@ -518,6 +524,9 @@ pub(super) fn render_probe(ctx: &mioui::Context, frame: &mioui::desktop::Frame) 
         intervals: Vec<u64>,
         idle: Option<(f64, mioui::render::Statistics)>,
         idle_updates: usize,
+        internal_only: usize,
+        sources: [usize; 13],
+        suppressed: u64,
     }
     thread_local! { static SAMPLE: RefCell<Sample> = RefCell::default(); }
     let now = ctx.input(|i| i.time);
@@ -548,8 +557,14 @@ pub(super) fn render_probe(ctx: &mioui::Context, frame: &mioui::desktop::Frame) 
         } else if now<2.8 {
             ctx.request_repaint_after(Duration::from_secs_f64(2.8-now));
         } else if let Some((start,before))=s.idle {
+            s.suppressed += frame.suppressed_input;
             if now-start<1. {
                 s.idle_updates+=1;
+                let w = frame.wake_sources;
+                s.internal_only += usize::from(!(w.pointer || w.keyboard || w.files || w.window || w.redraw));
+                for (n, hit) in s.sources.iter_mut().zip([w.pointer,w.keyboard,w.files,w.window,w.redraw,w.scheduled,w.feedback,w.motion,w.leave,w.focus,w.geometry,w.visibility,w.system]){
+                    *n += usize::from(hit);
+                }
                 ctx.request_repaint_after(Duration::from_secs_f64(1.-(now-start)));
                 return;
             }
@@ -563,6 +578,8 @@ pub(super) fn render_probe(ctx: &mioui::Context, frame: &mioui::desktop::Frame) 
                 let quantile=|p|times.get(times.len().saturating_sub(1)*p/100).copied().unwrap_or_default();
                 (quantile(50usize),quantile(95usize))
             });
+            let [pointer, keyboard, files, window, redraw, scheduled, feedback,motion,leave,focus,geometry,visibility,system] = s.sources;
+            println!("idle_sources pointer={pointer} keyboard={keyboard} files={files} window={window} redraw={redraw} scheduled={scheduled} feedback={feedback} motion={motion} leave={leave} focus={focus} geometry={geometry} visibility={visibility} system={system} isolated_inputs={} internal_only={}",s.suppressed,s.internal_only);
             println!("device={:?} display_mHz={:?} cap={} samples={} median_us={} p95_us={} update_median_us={update_median} update_p95_us={update_p95} idle_updates={} idle_commits={} before_idle={:?}",
                 frame.graphics(),ctx.input(|i|i.viewport().refresh_millihertz),ctx.frame_rate().hz(),n,q(50usize),q(95usize),
                 s.idle_updates,stats.commits-before.commits,before);

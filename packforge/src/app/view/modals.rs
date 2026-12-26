@@ -24,8 +24,8 @@ pub(super) fn modal<R>(
     out
 }
 
-pub(super) fn pw_add_modal(app: &mut App, ctx: &mioui::Context, p: &Pal) {
-    let Some(mut ed) = app.pw.pw_edit.take() else {
+pub(super) fn pw_add_modal(app: &mut Screen, ctx: &mioui::Context, p: &Pal) {
+    let Some(mut ed) = app.pw_mut().pw_edit.take() else {
         return;
     };
     let mut save = false;
@@ -98,30 +98,24 @@ pub(super) fn pw_add_modal(app: &mut App, ctx: &mioui::Context, p: &Pal) {
         }
     });
 
-    if save {
-        match app.pw.vault.upsert(ed.original.as_ref(), &ed.pw, &ed.note) {
-            Ok(()) => {
-                app.pw.vault_reveal = None;
-                app.toast("密码已保存", false);
-                close = true;
-            }
-            Err(e) => ed.error = Some(e),
-        }
-    }
-    app.pw.pw_edit = if close { None } else { Some(ed) };
+    app.save_entry(ed, save, close);
 }
 
 /// 解压时被加密拦下：就地补输密码，确认后原样重跑。
 ///
 /// 这是「任务卡住等拍板」，画在**任务窗口**的 ctx 里（见 `task_modals`），
 /// 不跟着主窗口走——用户的眼睛在任务窗口上。
-pub(super) fn pw_ask_modal(app: &mut App, ctx: &mioui::Context, p: &Pal) {
-    let Some(mut ask) = app.pw.pw_ask.take() else {
+pub(super) fn pw_ask_modal(app: &mut Screen, ctx: &mioui::Context, p: &Pal) {
+    let Some(mut ask) = app.pw_mut().pw_ask.take() else {
         return;
     };
-    let vault = picker_entries(app);
-    let list_h = vault.len().min(4) as f32 * ROW_H;
-    let dialog_id = app.ui.pw_session;
+    if dismiss_password(ctx) {
+        app.dismiss_task_prompt();
+        return;
+    }
+    let vault = app.picker_count();
+    let list_h = vault.min(4) as f32 * ROW_H;
+    let dialog_id = app.ui().pw_session;
     let layout_state = (ask.pick, ask.save);
     let btn_y = if !ask.pick {
         if ask.save {
@@ -129,7 +123,7 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &mioui::Context, p: &Pal) {
         } else {
             186.0
         }
-    } else if vault.is_empty() {
+    } else if vault == 0 {
         220.0
     } else {
         172.0 + list_h + 16.0
@@ -150,10 +144,7 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &mioui::Context, p: &Pal) {
             43.0,
             Align2::LEFT_CENTER,
             sk.ellipsis(
-                ask.retry
-                    .as_ref()
-                    .map(|r| r.name.as_str())
-                    .unwrap_or("输入后会接着解压。"),
+                ask.archive.as_deref().unwrap_or("输入后会接着解压。"),
                 &theme::ui(12.0),
                 380.,
             ),
@@ -293,7 +284,7 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &mioui::Context, p: &Pal) {
             theme::ui(11.0),
             p.text3,
         );
-        if vault.is_empty() {
+        if vault == 0 {
             sk.text(
                 0.0,
                 188.0,
@@ -305,58 +296,47 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &mioui::Context, p: &Pal) {
             return;
         }
         let list = sk.rect(0.0, 176.0, 380.0, list_h);
-        if let Some(i) = password_rows(sk, vault, list, "pwask-pick", dialog_id) {
-            ask.pw.clone_from(&vault[i].password);
-            ask.pick = false;
-            ask.focus = true;
+        if let Some(i) = password_rows(sk, app, list, "pwask-pick", dialog_id) {
+            app.choose_for_prompt(&mut ask, i);
         }
     });
 
-    if go {
-        let pw = ask.pw.clone();
-        if pw.is_empty() {
-            ask.error = Some("请输入密码".into());
-            ask.focus = true;
-        } else if ask.save && ask.note.trim().is_empty() {
-            ask.error = Some("请填写备注".into());
-        } else {
-            // 密码先落到卡片上，重跑才会带上；入库等解压成功后再做，
-            // 免得把打不开的错误密码也存进库
-            app.pw.password = pw;
-            app.pw.save_pw = ask.save;
-            if ask.save {
-                app.pw.save_note = ask.note.trim().to_string();
-            }
-            app.pw.pw_ask = None;
-            if let Some(mut record) = ask.retry.take() {
-                record.save_note = ask.save.then(|| app.pw.save_note.clone());
-                app.launch_job(ctx, record.with_password(app.pw.password.clone()));
-            }
-            return;
-        }
-    }
-    if close {
-        app.pw.pw_ask = None;
-        return;
-    }
-    app.pw.pw_ask = Some(ask);
+    app.finish_password(ctx, ask, go, close);
 }
 
-fn picker_entries(app: &App) -> &[crate::vault::Entry] {
-    if app.ui.demo_vault_empty {
-        &[]
-    } else {
-        &app.pw.vault.entries
+fn dismiss_password(ctx: &mioui::Context) -> bool {
+    !ctx.memory(|m| m.any_popup_open())
+        && super::super::commands::take_key(ctx, mioui::Modifiers::NONE, mioui::Key::Escape)
+}
+
+#[test]
+fn password_escape_is_consumed_once_in_the_prompt_viewport() {
+    let ctx = mioui::Context::default();
+    for (repeat, expected) in [(false, true), (true, false)] {
+        let raw = mioui::RawInput {
+            events: vec![mioui::Event::Key {
+                key: mioui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat,
+                modifiers: mioui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| {
+            assert_eq!(dismiss_password(ctx), expected);
+            assert!(!dismiss_password(ctx));
+        });
     }
 }
 
 fn password_rows(
     sk: &mut Sk,
-    entries: &[crate::vault::Entry],
+    app: &Screen,
     list: Rect,
     id: &str,
     opened: u64,
-) -> Option<usize> {
+) -> Option<crate::vault::EntryId> {
     let p = sk.pal;
     let key = mioui::Id::new((id, "visible"));
     let mut visible = sk.ui.data(|d| d.get_temp::<u64>(key) == Some(opened));
@@ -373,8 +353,8 @@ fn password_rows(
         .painter()
         .with_clip_rect(list.intersect(sk.ui.clip_rect()));
     let mut picked = None;
-    for (i, r) in sk.scroll_rows(list, entries.len(), ROW_H, id, None) {
-        let e = &entries[i];
+    for (i, r) in sk.scroll_rows(list, app.picker_count(), ROW_H, id, None) {
+        let e = app.picker_row(i, visible)?;
         let resp = sk
             .ui
             .interact(r.intersect(list), mioui::Id::new((id, i)), Sense::click())
@@ -408,11 +388,7 @@ fn password_rows(
             font,
             p.text,
         );
-        let pw = if visible {
-            &e.password
-        } else {
-            "••••••••"
-        };
+        let pw = e.revealed.unwrap_or("••••••••");
         let font = theme::mono(11.5);
         let value = widgets::ellipsize(sk.ui, pw, &font, r.width() - 94.);
         clip.text(
@@ -439,19 +415,19 @@ fn password_rows(
             p.card,
         );
         if resp.clicked() {
-            picked = Some(i);
+            picked = Some(e.id);
         }
     }
     picked
 }
 
-pub(super) fn pw_pick_modal(app: &mut App, ctx: &mioui::Context, p: &Pal) {
-    if !app.pw.picker {
+pub(super) fn pw_pick_modal(app: &mut Screen, ctx: &mioui::Context, p: &Pal) {
+    if !app.pw().picker {
         return;
     }
-    let rows = picker_entries(app);
-    let list_h = rows.len().min(5) as f32 * ROW_H;
-    let size = Vec2::new(420., if rows.is_empty() { 132. } else { 98. + list_h });
+    let rows = app.picker_count();
+    let list_h = rows.min(5) as f32 * ROW_H;
+    let size = Vec2::new(420., if rows == 0 { 132. } else { 98. + list_h });
     let mut chosen = None;
     let mut close = false;
     modal(ctx, p, "pw_pick", size, |sk| {
@@ -465,7 +441,7 @@ pub(super) fn pw_pick_modal(app: &mut App, ctx: &mioui::Context, p: &Pal) {
             p.text,
         );
         close = widgets::icon_button(sk, sk.rect(348., -5., 32., 32.), Ic::Close, false, "关闭");
-        if rows.is_empty() {
+        if rows == 0 {
             sk.text(
                 0.,
                 49.,
@@ -488,36 +464,28 @@ pub(super) fn pw_pick_modal(app: &mut App, ctx: &mioui::Context, p: &Pal) {
             0.,
             43.,
             Align2::LEFT_CENTER,
-            format!("共 {} 项  ·  选择后填入解压密码", rows.len()),
+            format!("共 {rows} 项  ·  选择后填入解压密码"),
             theme::ui(11.5),
             p.text3,
         );
         let list = sk.rect(0., 60., 380., list_h);
-        chosen = password_rows(sk, rows, list, "pw-pick", app.ui.pw_session);
+        chosen = password_rows(sk, app, list, "pw-pick", app.ui().pw_session);
     });
 
     if let Some(i) = chosen {
-        let pw = rows[i].password.clone();
-        if let Err(e) = app.pw.vault.touch(&pw) {
-            app.pw.picker = false;
-            app.toast(e, true);
-            return;
-        }
-        app.pw.password = pw;
-        app.pw.picker = false;
-        app.toast("已填入密码", false);
+        app.pick_password(i);
         return;
     }
     if close {
-        app.pw.picker = false;
+        app.pw_mut().picker = false;
     }
 }
 
 /// 任务进行中关闭主窗口的确认框。
 ///
 /// 「继续运行」是主键，贴右缘；「取消任务并退出」在它左边。Esc 等同继续运行。
-pub(super) fn close_confirm_modal(app: &mut App, ctx: &mioui::Context, p: &Pal) {
-    if !app.ui.confirm_close {
+pub(super) fn close_confirm_modal(app: &mut Screen, ctx: &mioui::Context, p: &Pal) {
+    if !app.ui().confirm_close {
         return;
     }
     let mut quit = false;
@@ -542,7 +510,7 @@ pub(super) fn close_confirm_modal(app: &mut App, ctx: &mioui::Context, p: &Pal) 
         let mut row = widgets::pane(sk.ui, "cancel-actions", r);
         row.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
             if widgets::button(ui, p, "继续运行", Some(Ic::Play), true, true, 34.).clicked() {
-                app.ui.confirm_close = false;
+                app.ui_mut().confirm_close = false;
             }
             if widgets::quiet_sized(ui, p, "取消任务并退出", true, 34.).clicked() {
                 quit = true;
@@ -550,17 +518,16 @@ pub(super) fn close_confirm_modal(app: &mut App, ctx: &mioui::Context, p: &Pal) 
         });
     });
     if quit {
-        app.ui.confirm_close = false;
-        app.task.quit_confirmed = true;
+        app.task_intent(ctx, crate::app::TaskIntent::ConfirmExit);
     }
 }
 
-pub(super) fn conflict_modal(app: &mut App, ctx: &mioui::Context, p: &Pal) {
-    let Some(req) = app.task.conflict.clone() else {
+pub(super) fn conflict_modal(app: &mut Screen, ctx: &mioui::Context, p: &Pal) {
+    let Some(req) = app.conflict().clone() else {
         return;
     };
     let mut act: Option<engine::ConflictAct> = None;
-    let mut apply = app.task.conflict_apply;
+    let mut apply = app.conflict_apply();
     modal(ctx, p, "conflict", Vec2::new(470.0, 260.0), |sk| {
         sk.text(
             0.0,
@@ -631,8 +598,8 @@ pub(super) fn conflict_modal(app: &mut App, ctx: &mioui::Context, p: &Pal) {
             }
         });
     });
-    app.task.conflict_apply = apply;
+    app.set_conflict_apply(apply);
     if let Some(a) = act {
-        app.answer_conflict(a);
+        app.task_intent(ctx, crate::app::TaskIntent::Answer(a));
     }
 }

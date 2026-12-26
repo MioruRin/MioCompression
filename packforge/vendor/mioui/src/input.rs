@@ -201,6 +201,8 @@ pub enum Event {
     PointerGone,
     /// Native gesture interception or loss of the active contact. Never click.
     PointerCancelled,
+    /// A native accessibility action addresses a widget, independent of position.
+    Activate(Id),
     PointerButton {
         pos: Pos2,
         pressed: bool,
@@ -262,6 +264,10 @@ impl Pointer {
     }
     pub fn any_released(&self) -> bool {
         self.released
+    }
+    /// True for the full primary gesture, including frames without motion events.
+    pub fn primary_down(&self) -> bool {
+        self.down && self.button == PointerButton::Primary
     }
     pub fn primary_pressed(&self) -> bool {
         self.pressed && self.button == PointerButton::Primary

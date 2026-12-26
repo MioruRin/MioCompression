@@ -1,15 +1,22 @@
-//! R12 的通用控件与布局。
+//! R12 的控件与布局。
 #[path = "address.rs"]
 mod address;
 mod elevation;
+#[cfg(any(test, feature = "reorder"))]
 mod flow;
+#[cfg(any(test, feature = "reorder"))]
 pub use flow::{flow, Placement};
+#[cfg(feature = "mobile")]
+pub mod mobile;
 #[path = "objects.rs"]
 mod objects;
+#[cfg(any(test, feature = "illustrations"))]
 pub mod paper;
+#[cfg(any(test, feature = "illustrations"))]
 mod recovery;
 pub use elevation::{selected_face, Elevation, SurfaceSpacing};
 pub use objects::{object, object_row, LABEL_START, SOURCE_H};
+#[cfg(any(test, feature = "illustrations"))]
 pub use recovery::Recovery;
 #[path = "icons.rs"]
 pub mod icons;
@@ -19,55 +26,6 @@ pub use address::{address, Address};
 #[path = "palette.rs"]
 mod palette;
 pub use palette::*;
-/// Prefer the regular Windows text faces. Keep bundled families as fallbacks.
-pub fn system_body(fonts: &mut crate::FontDefinitions) {
-    use std::sync::{Arc, OnceLock};
-    static FACES: OnceLock<Vec<(&str, Arc<crate::FontData>)>> = OnceLock::new();
-    let faces = FACES.get_or_init(|| {
-        let Some(root) = std::env::var_os("WINDIR") else {
-            return Vec::new();
-        };
-        let dir = std::path::PathBuf::from(root).join("Fonts");
-        ["msyh.ttc", "segoeui.ttf", "seguisb.ttf", "msyhbd.ttc"]
-            .into_iter()
-            .filter_map(|file| {
-                let bytes = std::fs::read(dir.join(file)).ok()?;
-                // Centre Han strokes and Latin capitals on the same optical axis as icons.
-                let font = crate::FontData::from_owned(bytes).tweak(crate::FontTweak {
-                    y_offset_factor: if file.starts_with("msyh") {
-                        -0.074
-                    } else {
-                        -0.043
-                    },
-                    ..Default::default()
-                });
-                Some((file, Arc::new(font)))
-            })
-            .collect()
-    });
-    for (name, data) in faces {
-        fonts.font_data.insert((*name).into(), Arc::clone(data));
-        if matches!(*name, "seguisb.ttf" | "msyhbd.ttc") {
-            continue;
-        }
-        fonts
-            .families
-            .entry(crate::FontFamily::Proportional)
-            .or_default()
-            .insert(0, (*name).into());
-    }
-    let mut heading = fonts.families[&crate::FontFamily::Proportional].clone();
-    for name in ["msyhbd.ttc", "seguisb.ttf"] {
-        if fonts.font_data.contains_key(name) {
-            heading.insert(0, name.into());
-        }
-    }
-    fonts
-        .families
-        .entry(crate::FontFamily::Name("heading".into()))
-        .or_insert(heading);
-}
-
 pub const RADIUS: u8 = 6;
 pub const CONTROL_H: f32 = 32.;
 pub const FORM_GAP: f32 = 12.;
@@ -898,6 +856,7 @@ pub fn check_cell(
 }
 
 pub mod buttons;
+#[cfg(any(test, feature = "sliders"))]
 pub mod slider;
 pub mod theme;
 

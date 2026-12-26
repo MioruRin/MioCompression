@@ -1,6 +1,6 @@
 //! 页脚显示实际落点，开始操作与键盘命令复用同一套校验。
 use super::*;
-pub(super) fn start_action(app: &App, ui: &mut Ui, p: &Pal, r: Rect, ext: bool) -> bool {
+pub(super) fn start_action(app: &Screen, ui: &mut Ui, p: &Pal, r: Rect, ext: bool) -> bool {
     let reason = app.start_blocker();
     let label = if app.enqueueing() {
         "加入队列"
@@ -27,10 +27,10 @@ pub(super) fn start_action(app: &App, ui: &mut Ui, p: &Pal, r: Rect, ext: bool) 
     )
 }
 
-pub(super) fn output_status(app: &mut App, ui: &mut Ui, p: &Pal, r: Rect, ext: bool) {
+pub(super) fn output_status(app: &mut Screen, ui: &mut Ui, p: &Pal, r: Rect, ext: bool) {
     let empty = app.list().is_empty();
     let ui = &mut widgets::pane(ui, "result-line", r);
-    widgets::refresh_content(ui, "output-path", (empty, app.opt.format.code(), ext));
+    widgets::refresh_content(ui, "output-path", (empty, app.opt().format.code(), ext));
     if empty {
         let mut tools = ui.new_child(
             mioui::UiBuilder::new()
@@ -57,16 +57,12 @@ pub(super) fn output_status(app: &mut App, ui: &mut Ui, p: &Pal, r: Rect, ext: b
         }
         return;
     }
+    app.copy_feedback(ui.ctx(), "output-path", "已复制输出路径", false);
     let blocked = app.start_blocker();
-    let route = app.desk.route(app.list().len() > 1);
-    let per_source = ext && route.per_source();
-    let destination = destination(app);
-    let display = destination.replace('/', "\\");
-    let actual_path = if ext && (route.creates_folder() && app.list().len() > 1 || route.smart()) {
-        app.resolve_out().display().to_string()
-    } else {
-        destination
-    };
+    let target = app.output_target();
+    let per_source = target.per_source;
+    let display = target.label.replace('/', "\\");
+    let actual_path = target.path;
     let mut bounds = r;
     let compact = r.width() < 532.;
     if !per_source {
@@ -110,16 +106,11 @@ pub(super) fn output_status(app: &mut App, ui: &mut Ui, p: &Pal, r: Rect, ext: b
                 (copy, open)
             };
             if open {
-                let folder = app.resolve_out();
-                if folder.is_dir() {
-                    crate::sysdlg::reveal_dir(&folder);
-                } else {
-                    app.toast("输出目录尚不存在或无法访问", true);
-                }
+                app.file_intent(crate::app::FileIntent::Output);
             }
             if copy {
-                ui.ctx().copy_text(actual_path);
-                app.toast("已复制输出路径", false);
+                ui.ctx()
+                    .request_copy(mioui::Id::new("output-path"), actual_path);
             }
         }
         bounds.max.x = actions.available_rect_before_wrap().right() - 8.;
@@ -150,7 +141,7 @@ pub(super) fn output_status(app: &mut App, ui: &mut Ui, p: &Pal, r: Rect, ext: b
         return;
     }
     let (name, location, icon) = if ext {
-        let title = if route.smart() {
+        let title = if target.smart {
             "解压位置 · 智能整理"
         } else {
             "解压位置"

@@ -19,22 +19,21 @@ fn manual_panes_fit_minimum_window() {
     }
 }
 
-pub(super) fn body(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
+pub(super) fn body(app: &mut ArchiveScreen, ui: &mut mioui::Ui, p: &Pal) {
     let spacing = mioui::design::SurfaceSpacing::DESKTOP;
     let available = ui.available_rect_before_wrap();
     let full = spacing.below_header(available);
-    if let preview::Preview::Failed(reason) = &app.pv.data {
+    if let preview::Preview::Failed(reason) = app.data() {
         // A failed tab has no list, filters or selectable entry. Never write
         // back a temporary pane collapse into the other tabs' preferences.
         let sheet = spacing.sheet(available);
         widgets::paint_sheet(ui, p, sheet);
-        let can = app.pv.staged.is_empty()
-            && app.pv.applying.is_none()
-            && app.ui.pickq.is_none()
-            && app.ui.pick_job.is_none();
+        let can = app.staged().is_empty()
+            && app.applying().is_none()
+            && !app.pick_pending()
+            && !app.picking();
         let exe = app
-            .pv
-            .path
+            .path()
             .as_ref()
             .and_then(|v| v.extension())
             .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
@@ -46,13 +45,13 @@ pub(super) fn body(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
         if pick.clicked() {
             app.pick(PendingPick::PreviewOpen);
         } else if retry.clicked() {
-            retry_read(app);
+            app.retry_read();
         }
         return;
     }
-    let is_list = matches!(app.pv.data, preview::Preview::List { .. });
-    let show_panel = app.pv.panel;
-    let show_tree = app.pv.side && is_list;
+    let is_list = matches!(app.data(), preview::Preview::List { .. });
+    let show_panel = app.panel();
+    let show_tree = app.side() && is_list;
     let (tree_size, panel_size) = pane_sizes(full.width(), show_tree && show_panel);
     let tree_t = widgets::panel_motion(ui.ctx(), "archive-tree-width", show_tree);
     let peek_t = widgets::panel_motion(ui.ctx(), "archive-preview-width", show_panel);
@@ -96,9 +95,9 @@ pub(super) fn body(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
                 .max_rect(tools)
                 .layout(mioui::Layout::right_to_left(mioui::Align::Center)),
         );
-        let collapse = app.pv.expanded.iter().any(|s| !s.is_empty());
-        if !app.pv.dirs_all.is_empty()
-            && (collapse || !app.pv.dir.is_empty() || !app.pv.expanded.contains(""))
+        let collapse = app.expanded().iter().any(|s| !s.is_empty());
+        if !app.dirs_all().is_empty()
+            && (collapse || !app.dir().is_empty() || !app.expanded().contains(""))
             && widgets::quiet_action(
                 &mut actions,
                 p,
@@ -111,10 +110,10 @@ pub(super) fn body(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
             )
             .clicked()
         {
-            app.pv.expanded.clear();
-            app.pv.expanded.insert(String::new());
+            app.expanded_mut().clear();
+            app.expanded_mut().insert(String::new());
             if !collapse {
-                app.pv.expand_current();
+                app.expand_current();
             }
         }
         sk.fill(
@@ -163,7 +162,7 @@ pub(super) fn body(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
             .icon_action(close, mioui::Id::new("hide-peek"), Ic::Close, p.text)
             .clicked()
         {
-            app.pv.panel = false;
+            *app.panel_mut() = false;
             sk.ui.ctx().request_repaint();
         }
         sk.fill(
@@ -180,10 +179,10 @@ pub(super) fn body(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
             body.ui,
             "preview-entry",
             (
-                &app.pv.path,
-                app.pv.sel.first(),
-                app.pv.sel.len(),
-                app.pv.peek.is_some(),
+                app.path(),
+                app.sel().first(),
+                app.sel().len(),
+                app.peek().is_some(),
             ),
         );
         draw_panel(app, &mut body, p, peek);

@@ -1,68 +1,64 @@
 use super::*;
 
 /// 目录栏自行处理方向键。编辑器、选择器和确认框打开时，文件区不抢按键。
-pub(super) fn shortcuts(app: &mut App, ctx: &mioui::Context) {
+pub(super) fn shortcuts(app: &mut ArchiveScreen, ctx: &mioui::Context) {
     use mioui::{Key, Modifiers};
     if super::super::commands::editing(ctx)
         || ctx.memory(|m| m.any_popup_open())
-        || app.pv.menu.is_some()
-        || app.pv.rename.is_some()
-        || app.desk.close_prompt
-        || app.pv.applying.is_some()
-        || app.ui.pick_job.is_some()
-        || app.ui.pickq.is_some()
+        || app.menu_position().is_some()
+        || app.renaming()
+        || app.close_prompt()
+        || app.applying().is_some()
+        || app.picking()
+        || app.pick_pending()
     {
         return;
     }
     let pressed = |m: Modifiers, k: Key| super::super::commands::take_key(ctx, m, k);
-    if app.pv.staged.is_empty() && pressed(Modifiers::CTRL, Key::O) {
+    if app.staged().is_empty() && pressed(Modifiers::CTRL, Key::O) {
         app.pick(PendingPick::PreviewOpen);
-    } else if app.pv.failed() {
-        if app.pv.staged.is_empty() && pressed(Modifiers::NONE, Key::F5) {
-            retry_read(app);
+    } else if app.failed() {
+        if app.staged().is_empty() && pressed(Modifiers::NONE, Key::F5) {
+            app.retry_read();
         }
     } else if pressed(Modifiers::NONE, Key::Escape) {
-        app.pv.sel.clear();
-        app.pv.anchor = None;
-    } else if !app.pv.dir.is_empty()
-        && app.pv.hits.is_none()
+        app.sel_mut().clear();
+        *app.anchor_mut() = None;
+    } else if !app.dir().is_empty()
+        && app.hits().is_none()
         && pressed(Modifiers::NONE, Key::Backspace)
     {
-        enter_dir(
-            app,
-            app.pv
-                .dir
+        app.enter(
+            app.dir()
                 .rsplit_once('/')
                 .map(|v| v.0)
                 .unwrap_or("")
                 .to_owned(),
         );
     } else if pressed(Modifiers::CTRL, Key::A) {
-        app.pv.sel = app
-            .pv
+        *app.sel_mut() = app
             .visible_items()
             .iter()
             .filter(|it| !it.is_dir)
             .map(|it| it.name.clone())
             .collect();
-        app.pv.anchor = app.pv.sel.first().cloned();
-        if !app.pv.sel.is_empty() {
-            app.pv.toast.post(
-                format!("已选当前列表中的 {} 个文件", app.pv.sel.len()),
-                false,
-            );
+        *app.anchor_mut() = app.sel().first().cloned();
+        if !app.sel().is_empty() {
+            let count = app.sel().len();
+            app.toast_mut()
+                .post(format!("已选当前列表中的 {} 个文件", count), false);
         }
-    } else if app.pv.sel.len() == 1 {
+    } else if app.sel().len() == 1 {
         if pressed(Modifiers::NONE, Key::Enter) {
-            Action::Open.run(app, ctx);
+            app.run(Action::Open, ctx);
         } else if pressed(Modifiers::NONE, Key::F2) {
-            Action::Rename.run(app, ctx);
+            app.run(Action::Rename, ctx);
         }
     }
 }
 
 pub(super) fn handle_row(
-    app: &mut App,
+    app: &mut ArchiveScreen,
     name: &str,
     is_dir: bool,
     resp: &mioui::Response,
@@ -73,94 +69,92 @@ pub(super) fn handle_row(
     if resp.clicked() {
         let (ctrl, shift) = ctx.input(|inp| (inp.modifiers.command, inp.modifiers.shift));
         if shift {
-            if let Some(a) = app.pv.anchor.as_ref().and_then(|a| order_index(app, a)) {
+            if let Some(a) = app.anchor().as_ref().and_then(|a| order_index(app, a)) {
                 let (lo, hi) = if a <= i { (a, i) } else { (i, a) };
-                app.pv.sel.clear();
+                app.sel_mut().clear();
                 for k in lo..=hi {
                     if let Some(n) = name_at(app, k, dirs) {
-                        app.pv.sel.push(n);
+                        app.sel_mut().push(n);
                     }
                 }
             } else {
-                app.pv.sel = vec![name.to_string()];
-                app.pv.anchor = Some(name.to_string());
+                *app.sel_mut() = vec![name.to_string()];
+                *app.anchor_mut() = Some(name.to_string());
             }
         } else if ctrl {
-            if let Some(pos) = app.pv.sel.iter().position(|n| n == name) {
-                app.pv.sel.remove(pos);
+            if let Some(pos) = app.sel().iter().position(|n| n == name) {
+                app.sel_mut().remove(pos);
             } else {
-                app.pv.sel.push(name.to_string());
+                app.sel_mut().push(name.to_string());
             }
-            app.pv.anchor = Some(name.to_string());
+            *app.anchor_mut() = Some(name.to_string());
         } else {
-            app.pv.sel = vec![name.to_string()];
-            app.pv.anchor = Some(name.to_string());
+            *app.sel_mut() = vec![name.to_string()];
+            *app.anchor_mut() = Some(name.to_string());
         }
-        app.pv.menu = None;
+        *app.menu_mut() = None;
     }
     if resp.secondary_clicked() {
-        if !app.pv.sel.iter().any(|n| n == name) {
-            app.pv.sel = vec![name.to_string()];
-            app.pv.anchor = Some(name.to_string());
+        if !app.sel().iter().any(|n| n == name) {
+            *app.sel_mut() = vec![name.to_string()];
+            *app.anchor_mut() = Some(name.to_string());
         }
-        app.pv.menu = ctx.pointer_latest_pos();
+        *app.menu_mut() = ctx.pointer_latest_pos();
     }
     if resp.double_clicked() {
         if is_dir {
-            enter_dir(app, name.trim_end_matches('/').to_string());
+            app.enter(name.trim_end_matches('/').to_string());
         } else {
             app.pv_open_item(name.to_string(), &ctx);
         }
     }
     // 拖出：拖到资源管理器 / 别的程序，等于「解压到目标位置」
     if resp.drag_started() {
-        let names = if app.pv.sel.iter().any(|n| n == name) {
-            app.pv.ordered_sel()
+        let names = if app.sel().iter().any(|n| n == name) {
+            app.ordered_sel()
         } else {
             vec![name.to_string()]
         };
-        drag_out(app, &ctx, names);
+        app.drag(&ctx, names);
     }
 }
 
-fn order_index(app: &App, name: &str) -> Option<usize> {
-    let dirs = if app.pv.hits.is_some() {
+fn order_index(app: &ArchiveScreen, name: &str) -> Option<usize> {
+    let dirs = if app.hits().is_some() {
         &[][..]
     } else {
-        app.pv.subdirs.as_slice()
+        app.subdirs().as_slice()
     };
     dirs.iter().position(|d| d == name).or_else(|| {
-        app.pv
-            .visible_items()
+        app.visible_items()
             .iter()
             .position(|f| f.name == name)
             .map(|i| i + dirs.len())
     })
 }
 
-fn name_at(app: &App, i: usize, dirs: &[String]) -> Option<String> {
+fn name_at(app: &ArchiveScreen, i: usize, dirs: &[String]) -> Option<String> {
     if i < dirs.len() {
         return Some(dirs[i].clone());
     }
-    app.pv
-        .visible_items()
+    app.visible_items()
         .get(i - dirs.len())
         .map(|f| f.name.clone())
 }
 
 /// Archive identity survives sorting, scrolling and view switches.
-pub(super) fn item_id(app: &App, name: &str) -> mioui::Id {
-    mioui::Id::new(("archive-item", &app.pv.path, &app.pv.dir, name))
+pub(super) fn item_id(app: &ArchiveScreen, name: &str) -> mioui::Id {
+    mioui::Id::new(("archive-item", app.path(), app.dir(), name))
 }
 pub(super) fn paint_card(
-    app: &App,
+    app: &ArchiveScreen,
     s: &Sk,
     p: &Pal,
     resp: &mioui::Response,
     name: &str,
     bounds: Rect,
 ) -> bool {
-    let selected = app.pv.sel.iter().any(|n| n == name);
+    let selected = app.sel().iter().any(|n| n == name);
     resp.widget_info(|| {
         mioui::WidgetInfo::selected(
             mioui::WidgetType::SelectableLabel,

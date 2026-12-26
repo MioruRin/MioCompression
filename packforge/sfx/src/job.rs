@@ -18,7 +18,7 @@ pub struct Job {
     stop: Arc<AtomicBool>,
     rx: Option<mpsc::Receiver<Report>>,
     questions: Option<mpsc::Receiver<Question>>,
-    pub pending: Option<Question>,
+    pending: Option<Question>,
     pub all: bool,
     pub status: String,
     pub progress: f32,
@@ -37,6 +37,14 @@ pub fn blocker(dest: &str, encrypted: bool, password: &str) -> Option<&'static s
 }
 
 impl Job {
+    pub fn prompt(&self) -> Option<(&Path, bool)> {
+        self.pending
+            .as_ref()
+            .map(|(path, replace, _)| (path.as_path(), *replace))
+    }
+    pub fn saving(&self) -> bool {
+        self.busy() && self.progress >= 0.98
+    }
     #[cfg(feature = "shot")]
     pub fn sample(&mut self) {
         match std::env::var("MIO_SFX_STATE").as_deref() {
@@ -64,7 +72,7 @@ impl Job {
         self.busy() && self.stop.load(Ordering::Relaxed)
     }
     pub fn cancel(&mut self) {
-        if self.busy() && self.progress < 0.98 {
+        if self.busy() && !self.saving() {
             self.stop.store(true, Ordering::Relaxed);
             self.pending = None;
         }

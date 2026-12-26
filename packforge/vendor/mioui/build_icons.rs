@@ -8,7 +8,14 @@ pub fn compile(root: &str) {
     let mut names = Vec::new();
     let mut code = String::new();
     let mut part = 0;
-    for raw in include_str!("res/ui.paths").lines() {
+    #[cfg(feature = "mobile")]
+    let mobile = {
+        println!("cargo:rerun-if-changed={root}res/mobile.paths");
+        include_str!("res/mobile.paths")
+    };
+    #[cfg(not(feature = "mobile"))]
+    let mobile = "";
+    for raw in include_str!("res/ui.paths").lines().chain(mobile.lines()) {
         let line = raw.split('#').next().unwrap().trim();
         if line.is_empty() {
             continue;

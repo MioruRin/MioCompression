@@ -23,7 +23,7 @@ use crate::engine::{Row, RowState};
 use crate::theme::{self, Pal};
 use crate::widgets::{self, Ic};
 
-use super::{sysdlg, winfx, App, Page};
+use super::{FileIntent, Page, Screen, TaskIntent};
 
 /// 窗口标题。`winfx::find_window` 靠它认领自己的 HWND，不能和主窗口重名。
 pub const TITLE: &str = "MioCompression 任务";
@@ -40,8 +40,8 @@ pub const QUICK_H_LOW: f32 = 570.;
 pub const QUICK_H_MID: f32 = 532.;
 
 /// 任务窗口当根窗口时的参数：标题、无边框、上次的位置。初始尺寸 560 × [`quick_h`]。
-/// `main` 在建 `App` 之前就要它，所以单独成函数。
-pub(crate) fn root_viewport() -> mioui::ViewportBuilder {
+/// `main` 在建 `Screen` 之前就要它，所以单独成函数。
+pub(crate) fn root_viewport(prefs: &crate::prefs::Prefs) -> mioui::ViewportBuilder {
     let h0 = quick_h();
     let mut b = mioui::ViewportBuilder::default()
         .with_title(TITLE)
@@ -50,7 +50,7 @@ pub(crate) fn root_viewport() -> mioui::ViewportBuilder {
         .with_resizable(true)
         .with_icon(app_icon())
         .with_decorations(false);
-    if let Some([x, y, w, _]) = crate::prefs::Prefs::load().task_geom {
+    if let Some([x, y, w, _]) = prefs.task_geom {
         // 位置和宽度沿用上次的；高度按这次任务的准备页定，免得矮的那一页底下空出一大块
         b = b
             .with_position([x as f32, y as f32])
@@ -72,7 +72,7 @@ fn quick_h() -> f32 {
 /// Only successful, immutable results may reuse the compositor surface.
 /// Weak identity distinguishes successive jobs even when row counts agree.
 pub(super) struct FinishedView {
-    progress: std::sync::Weak<crate::engine::Progress>,
+    progress: super::boundary::JobKey,
     version: u64,
     palette: Pal,
     animations: bool,
@@ -80,27 +80,28 @@ pub(super) struct FinishedView {
 }
 
 impl FinishedView {
-    fn current(app: &App, p: &Pal) -> Option<Self> {
-        let progress = app.task.prog.as_ref()?;
-        if !app.taskwin.placed
-            || app.taskwin.hwnd.is_none()
+    fn current(app: &Screen, p: &Pal) -> Option<Self> {
+        let progress = app.progress()?;
+        if !app.taskwin().placed
+            || !app.task_attached()
             || app.running()
-            || app.taskwin.setup
-            || !app.task.last_ok
-            || app.task.last.is_none()
-            || app.taskwin.err.is_some()
-            || app.task.conflict.is_some()
-            || app.desk.failed.is_some()
-            || app.ui.pickq.is_some()
+            || app.busy()
+            || app.taskwin().setup
+            || !app.last_ok()
+            || app.task_summary().is_none()
+            || app.task_error().is_some()
+            || app.conflict().is_some()
+            || app.failures().is_some()
+            || app.pick_pending()
         {
             return None;
         }
         Some(Self {
-            progress: std::sync::Arc::downgrade(progress),
+            progress: progress.key(),
             version: progress.row_ver(),
             palette: *p,
-            animations: app.ui.prefs.animations,
-            details: app.desk.details,
+            animations: app.ui().prefs.animations,
+            details: app.desk().details,
         })
     }
     fn matches(&self, next: &Self) -> bool {
@@ -112,14 +113,14 @@ impl FinishedView {
     }
 }
 
-pub fn show(app: &mut App, ctx: &mioui::Context, p: &Pal) {
-    if !app.taskwin.open || app.quick {
+pub(super) fn show(app: &mut Screen, ctx: &mioui::Context, p: &Pal) {
+    if !app.taskwin().open || app.quick() {
         return;
     }
     let view = mioui::ViewportId::from_hash_of("mio-task");
     let settled = FinishedView::current(app, p);
     if app
-        .taskwin
+        .taskwin()
         .settled
         .as_ref()
         .zip(settled.as_ref())
@@ -128,7 +129,7 @@ pub fn show(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     {
         return;
     }
-    app.taskwin.settled = settled;
+    app.taskwin_mut().settled = settled;
     let mut builder = mioui::ViewportBuilder::default()
         .with_title(TITLE)
         .with_app_id("MioCompression.Task")
@@ -140,8 +141,8 @@ pub fn show(app: &mut App, ctx: &mioui::Context, p: &Pal) {
         .with_decorations(false);
     // 只在建窗那一帧套用上次的位置和大小。窗口已经在了就不再下发尺寸：
     // 系统回报的尺寸总比用户刚拖出来的慢一拍，每帧都下发会把它顶回去。
-    if !app.taskwin.placed {
-        if let Some([x, y, w, h]) = app.taskwin.geom {
+    if !app.taskwin().placed {
+        if let Some([x, y, w, h]) = app.taskwin().geom {
             builder = builder
                 // 存过的尺寸可能来自更老的版本（当时最小高度更小），夹到现在的下限
                 .with_position([x, y])
@@ -162,10 +163,10 @@ pub fn show(app: &mut App, ctx: &mioui::Context, p: &Pal) {
 ///
 /// 程序内模式在子 viewport 里调（[`show`]），快捷模式直接画在根窗口上（`update`）。
 /// 快捷模式没有主窗口，关闭确认框和所有轻提示也都落在这扇窗上。
-pub fn render(app: &mut App, ctx: &mioui::Context, p: &Pal) {
-    app.taskwin.placed = true;
+pub(super) fn render(app: &mut Screen, ctx: &mioui::Context, p: &Pal) {
+    app.taskwin_mut().placed = true;
     remember_geom(app, ctx);
-    chrome(app, ctx);
+    app.task_chrome(ctx);
     frame(app, ctx, p);
     // 任务卡住等拍板的两个弹窗：归属这个窗口，不画到主窗口去
     super::view::task_modals(app, ctx, p);
@@ -173,7 +174,7 @@ pub fn render(app: &mut App, ctx: &mioui::Context, p: &Pal) {
 
 /// 记下窗口现在的位置与大小（逻辑像素）：关闭后下次还在这里弹出。
 /// 位置取外框（含系统看不见的边），大小取内框（和 `with_inner_size` 同一口径）。
-fn remember_geom(app: &mut App, ctx: &mioui::Context) {
+fn remember_geom(app: &mut Screen, ctx: &mioui::Context) {
     let (outer, inner) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect));
     let Some(outer) = outer else {
         return;
@@ -181,36 +182,23 @@ fn remember_geom(app: &mut App, ctx: &mioui::Context) {
     let size = inner.map(|r| r.size()).unwrap_or(outer.size());
     let g = [outer.min.x, outer.min.y, size.x, size.y];
     // 只有真的变了才写：偏好落盘靠「快照变了」触发，别每帧都标脏
-    if app.taskwin.geom.is_none_or(|o| o != g) {
-        app.taskwin.geom = Some(g);
+    if app.taskwin().geom.is_none_or(|o| o != g) {
+        app.taskwin_mut().geom = Some(g);
     }
 }
 
 /// 关窗时清掉的东西：窗口一关 HWND 就作废（下次重开是新的，得重新找），
 /// 位置/大小留到下次建窗那一帧再下发。
-fn close_window(app: &mut App) {
-    app.pw.pw_ask = None;
-    app.taskwin.open = false;
+fn close_window(app: &mut Screen) {
+    app.dismiss_task_prompt();
+    app.taskwin_mut().open = false;
     // 重开任务时还会用到业务快照，排版和绘制记录只属于本次窗口。
-    if let Some(snapshot) = &app.taskwin.rows {
+    if let Some(snapshot) = &app.taskwin().rows {
         snapshot.labels.clear();
     }
-    app.taskwin.placed = false;
-    app.taskwin.settled = None;
-    app.taskwin.hwnd = None;
-}
-
-/// 无边框窗口的补正：圆角、深色标题栏、去掉系统按钮。
-/// HWND 只能靠标题找，找到一次就记住。
-fn chrome(app: &mut App, ctx: &mioui::Context) {
-    if app.taskwin.hwnd.is_none() {
-        app.taskwin.hwnd = if app.quick || app.task_root {
-            app.sys.hwnd
-        } else {
-            winfx::bind_child(TITLE, app.sys.hwnd, &app.scoped_pal("tasks"))
-        };
-    }
-    super::edge_resize(ctx);
+    app.taskwin_mut().placed = false;
+    app.taskwin_mut().settled = None;
+    app.detach_task();
 }
 
 #[test]
@@ -233,12 +221,20 @@ pub(crate) fn app_icon() -> std::sync::Arc<mioui::IconData> {
     .clone()
 }
 
-fn frame(app: &mut App, ctx: &mioui::Context, p: &Pal) {
+fn frame(app: &mut Screen, ctx: &mioui::Context, p: &Pal) {
     titlebar(app, ctx, p);
-    if app.pw.pw_ask.is_none() {
+    // During a permission handoff no previous progress or result action is current.
+    if app.authorizing() && !app.taskwin().setup {
+        widgets::controls::task_panel(ctx, p, |ui| {
+            widgets::form_gutters(ui);
+            widgets::description(ui, p, "正在请求管理员权限…");
+        });
+        return;
+    }
+    if app.pw().pw_ask.is_none() {
         footer(app, ctx, p);
     }
-    if app.pw.pw_ask.is_some() {
+    if app.pw().pw_ask.is_some() {
         mioui::CentralPanel::default()
             .frame(mioui::Frame::NONE.fill(p.sidebar))
             .show(ctx, |_| {});
@@ -250,8 +246,12 @@ fn frame(app: &mut App, ctx: &mioui::Context, p: &Pal) {
         let mut stage = widgets::stage(
             ui,
             "task-body",
-            (app.taskwin.setup, app.running(), app.taskwin.err.is_some()),
-            if app.taskwin.setup {
+            (
+                app.taskwin().setup,
+                app.running(),
+                app.task_error().is_some(),
+            ),
+            if app.taskwin().setup {
                 widgets::Route::Back
             } else {
                 widgets::Route::Forward
@@ -259,7 +259,7 @@ fn frame(app: &mut App, ctx: &mioui::Context, p: &Pal) {
         );
         let ui = &mut stage;
         ui.spacing_mut().item_spacing.y = 0.0;
-        if app.taskwin.setup {
+        if app.taskwin().setup {
             // 快捷模式的准备页：还没开始，先选位置 / 密码 / 格式
             super::view::desk::quick(app, ui, p);
             return;
@@ -268,62 +268,38 @@ fn frame(app: &mut App, ctx: &mioui::Context, p: &Pal) {
         head(app, ui, p);
         ui.add_space(12.0);
         // 准备页的右键菜单不该跟到进度页上
-        app.ui.q_pv = None;
-        if let Some((msg, hard)) = app.taskwin.err.clone() {
+        app.ui_mut().q_pv = None;
+        if let Some((msg, hard)) = app.task_error().clone() {
             alert(ui, p, &msg, hard);
             if hard {
                 ui.add_space(6.);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.;
                     if widgets::inline_link(ui, p, "复制错误详情").clicked() {
-                        let mut detail = msg.clone();
-                        if let Some(batch) = &app.desk.failed {
-                            for (index, cause) in &batch.items {
-                                detail.push_str(&format!(
-                                    "\n{}：{cause}",
-                                    batch.record.opts.inputs[*index].display()
-                                ));
-                            }
-                        } else if let Some(path) = &app.task.src {
-                            detail.push_str(&format!("\n来源：{}", path.display()));
-                        }
-                        ctx.copy_text(detail);
-                        app.toast_job("已复制错误详情", false);
+                        ctx.request_copy(mioui::Id::new("task-error"), app.failure_details(&msg));
                     }
-                    let hint = if app.desk.failed.is_some() {
-                        "在下方处理失败项，已完成的归档不会重复解压。"
-                    } else if msg.contains("占用") || msg.contains("正在使用") {
-                        "请关闭占用该文件的程序后重试。"
-                    } else if msg.contains("空间不足") {
-                        "请清理磁盘空间或更换输出位置后重试。"
-                    } else if app.task.run_is_extract {
-                        "请检查密码、分卷是否齐全，或尝试校验归档。"
-                    } else if app.task.run_is_verify {
-                        "请检查密码和分卷，必要时重新获取归档。"
-                    } else {
-                        "请检查源文件是否被占用、输出目录是否可写。"
-                    };
+                    app.copy_feedback(ctx, "task-error", "已复制错误详情", true);
+                    let hint = app.recovery_hint(&msg);
                     widgets::description(ui, p, hint);
                 });
             }
             ui.add_space(14.0);
         }
-        if !app.running() && app.desk.failed.is_some() {
+        if !app.running() && app.failures().is_some() {
             failed_archives(app, ui, p);
             return;
         }
-        if !app.running() && app.taskwin.err.is_none() {
+        if !app.running() && app.task_error().is_none() {
             hash_rows(app, ui, p);
         }
         // 校验没有逐文件产物，列表留空反而像出错了
-        if !app.task.run_is_verify {
-            if app.quick
+        if !app.verifying() {
+            if app.quick()
                 && !app.running()
-                && app.taskwin.err.is_some()
+                && app.task_error().is_some()
                 && widgets::button(ui, p, "修改设置并重试", None, true, true, 32.).clicked()
             {
-                app.taskwin.setup = true;
-                app.taskwin.err = None;
+                app.task_intent(ctx, TaskIntent::EditRetry);
             }
             ui.add_space(6.);
             list(app, ui, p);
@@ -331,38 +307,33 @@ fn frame(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     });
 }
 
-fn failed_archives(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
-    let Some(batch) = &app.desk.failed else {
+fn failed_archives(app: &mut Screen, ui: &mut mioui::Ui, p: &Pal) {
+    let Some(batch) = &app.failures() else {
         return;
     };
     let mut retry = None;
-    let mut password = None;
+
     ui.horizontal(|ui| {
         ui.label(
-            mioui::RichText::new(format!("待处理归档  ·  {} 项", batch.items.len()))
+            mioui::RichText::new(format!("待处理归档  ·  {} 项", batch.len()))
                 .font(theme::semibold(16.))
                 .color(p.text),
         );
         ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
-            if batch.items.len() > 1
+            if batch.len() > 1
                 && widgets::button(ui, p, "重试全部失败项", None, false, true, 30.).clicked()
             {
-                retry = batch.retry(None);
+                retry = Some(None);
             }
         });
     });
     ui.add_space(10.);
     widgets::file_head(ui, p, 92.);
     mioui::ScrollArea::vertical().show(ui, |ui| {
-        for (index, reason) in &batch.items {
-            use crate::engine::Fail;
-            let path = &batch.record.opts.inputs[*index];
+        for (index, path, needs_pw, reason) in batch.rows() {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             let size = app
-                .files
-                .sizes
-                .get(path)
-                .copied()
+                .size_of(path)
                 .map(widgets::human_bytes)
                 .unwrap_or_else(|| "—".into());
             let (rect, resp) = ui.allocate_exact_size(
@@ -387,13 +358,10 @@ fn failed_archives(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
                     .max_rect(rect.with_min_x(rect.right() - 92.))
                     .layout(mioui::Layout::right_to_left(mioui::Align::Center)),
             );
-            let needs_pw = matches!(reason, Fail::NeedPassword | Fail::WrongPassword);
+
             let label = if needs_pw { "输入密码" } else { "重试" };
             if widgets::inline_link(&mut actions, p, label).clicked() {
-                if needs_pw {
-                    password = Some(matches!(reason, Fail::WrongPassword));
-                }
-                retry = batch.retry(Some(*index));
+                retry = Some(Some(index));
             }
             ui.horizontal_wrapped(|ui| {
                 ui.add_space(32.);
@@ -406,19 +374,15 @@ fn failed_archives(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
             ui.separator();
         }
     });
-    if let Some(record) = retry {
-        if let Some(wrong) = password {
-            app.prompt_for_archive(record, wrong);
-        } else {
-            app.launch_job(ui.ctx(), record);
-        }
+    if let Some(which) = retry {
+        app.task_intent(ui.ctx(), TaskIntent::Retry(which));
     }
 }
 
 /// 底栏左侧的文字与颜色（准备页）：不能开始的原因直接写在这里，
 /// 底栏显示实际输出路径或阻止开始的原因。
-fn setup_foot(app: &App) -> (String, Color32) {
-    let p = if app.quick {
+fn setup_foot(app: &Screen) -> (String, Color32) {
+    let p = if app.quick() {
         app.pal()
     } else {
         app.scoped_pal("tasks")
@@ -426,25 +390,22 @@ fn setup_foot(app: &App) -> (String, Color32) {
     if let Some(why) = app.start_blocker() {
         return (why.to_string(), p.warn);
     }
-    (
-        super::view::extract::destination(app).replace('/', "\\"),
-        p.text3,
-    )
+    (app.destination().replace('/', "\\"), p.text3)
 }
 
 // ---------------------------------------------------------------------------
 // 标题栏
 // ---------------------------------------------------------------------------
 
-fn titlebar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
+fn titlebar(app: &mut Screen, ctx: &mioui::Context, p: &Pal) {
     let running = app.running();
     // 还没开始时按当前页面判断：设置阶段 run_is_extract 还没被置上，只看它会
     // 把解压的任务窗口写成「压缩任务」
-    let action = if app.task.run_is_verify {
+    let action = if app.verifying() {
         "校验"
-    } else if app.pw.pw_ask.is_some()
-        || app.task.run_is_extract
-        || (app.taskwin.setup && app.ui.page == Page::Extract)
+    } else if app.pw().pw_ask.is_some()
+        || app.extracting()
+        || (app.taskwin().setup && app.ui().page == Page::Extract)
     {
         "解压"
     } else {
@@ -452,47 +413,33 @@ fn titlebar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     };
     // 标题带百分比：任务栏缩略图 / Alt+Tab 上扫一眼就知道到哪了
     let pct = app
-        .task
-        .prog
+        .progress()
         .as_ref()
         .map(|pr| (pr.ratio().clamp(0.0, 1.0) * 100.0).round() as u32)
         .unwrap_or(0);
-    let sub = if app.pw.pw_ask.is_some() {
+    let sub = if app.pw().pw_ask.is_some() {
         "等待密码".to_string()
     } else if running {
         format!("进行中 {pct}%")
-    } else if app.taskwin.setup {
+    } else if app.authorizing() {
+        "等待授权".to_string()
+    } else if app.submitted() {
+        "已提交".to_string()
+    } else if app.taskwin().setup {
         "等待开始".to_string()
     } else {
         "已结束".to_string()
     };
-    set_native_title(app, ctx, &format!("{action}任务 · {sub}"));
+    app.task_title(ctx, &format!("{action}任务 · {sub}"));
 
     let title = format!("MioCompression   /   {action}任务");
-    let logo = app.sys.logo.id();
+    let logo = app.logo().id();
     if widgets::controls::task_header(ctx, logo, &title, theme::semibold(12.5), p, |ui, r| {
         super::window_button(ui, p, r, Ic::Close, true, "task-close")
     }) {
         close_window(app);
         ctx.send_viewport_cmd(mioui::ViewportCommand::Close);
     }
-}
-
-/// 系统标题栏 / 任务栏上的标题跟着进度走。文字没变就不下发，别每帧都动窗口。
-///
-/// 认领到 HWND 之前不能动标题：`winfx::find_window` 靠 [`TITLE`] 找这扇窗。
-fn set_native_title(app: &App, ctx: &mioui::Context, text: &str) {
-    let Some(hwnd) = app.taskwin.hwnd else {
-        return;
-    };
-    let key = mioui::Id::new("task-native-title");
-    if ctx.data(|d| d.get_temp::<String>(key)).as_deref() == Some(text) {
-        return;
-    }
-    // 直接 SetWindowTextW：走 ViewportCommand::Title 会让 winit 重走一遍窗口属性，
-    // 无边框样式有机会被写回来（系统标题栏「返祖」）。
-    winfx::set_text(hwnd, text);
-    ctx.data_mut(|d| d.insert_temp(key, text.to_string()));
 }
 
 // ---------------------------------------------------------------------------
@@ -597,8 +544,8 @@ fn completion_stats_handle_empty_and_larger_archives() {
     assert_eq!(space_change(10, 10).0, "大小不变");
 }
 
-fn head(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
-    let Some(pr) = app.task.prog.clone() else {
+fn head(app: &mut Screen, ui: &mut mioui::Ui, p: &Pal) {
+    let Some(pr) = app.progress() else {
         // 还没跑过任务：给一行说明，别留白板
         let r = row_rect(ui, 24.0);
         put(
@@ -612,15 +559,15 @@ fn head(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
         return;
     };
     let running = app.running();
-    let (failed, cancelled) = match &app.taskwin.err {
+    let (failed, cancelled) = match app.task_error() {
         Some((_, true)) => (true, false),
         Some((_, false)) => (false, true),
         None => (false, false),
     };
     if !running {
-        if let Some(batch) = &app.desk.failed {
+        if let Some(batch) = &app.failures() {
             ui.label(
-                mioui::RichText::new(format!("批量解压 · {} 个归档待处理", batch.items.len()))
+                mioui::RichText::new(format!("批量解压 · {} 个归档待处理", batch.len()))
                     .font(theme::semibold(18.))
                     .color(p.warn),
             );
@@ -630,30 +577,32 @@ fn head(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
             (Ic::Warn, p.err, "任务失败")
         } else if cancelled {
             (Ic::Stop, p.warn, "已取消")
+        } else if !app.last_ok() {
+            (Ic::Warn, p.err, "任务未完成")
         } else {
             (
                 Ic::Check,
                 p.ok,
-                if app.task.run_is_verify {
+                if app.verifying() {
                     "校验通过"
-                } else if app.task.run_is_extract {
+                } else if app.extracting() {
                     "解压完成"
                 } else {
                     "压缩完成"
                 },
             )
         };
-        let compact = (!app.task.run_is_verify && app.desk.details)
+        let compact = (!app.verifying() && app.desk().details)
             || ui.available_height() < 340.
             || failed
             || cancelled;
         if !compact {
             ui.add_space(((ui.available_height() - 260.) * 0.32).max(0.));
         }
-        let file = if app.task.run_is_extract || app.task.run_is_verify || failed || cancelled {
-            app.task.src.as_ref()
+        let file = if app.extracting() || app.verifying() || failed || cancelled {
+            app.task_source()
         } else {
-            app.desk.output.as_ref()
+            app.task_output()
         };
         let name = file
             .and_then(|path| path.file_name())
@@ -678,8 +627,8 @@ fn head(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
                 .on_hover_text(path.display().to_string());
         }
         if !failed && !cancelled {
-            if let Some(s) = app.task.last.as_ref() {
-                let compress = !app.task.run_is_verify && !app.task.run_is_extract;
+            if let Some(s) = app.task_summary() {
+                let compress = !app.verifying() && !app.extracting();
                 let bytes = widgets::human_bytes;
                 let values = if compress {
                     [
@@ -691,12 +640,12 @@ fn head(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
                     [
                         ("文件数", s.files.to_string()),
                         (
-                            if app.task.run_is_verify {
+                            if app.verifying() {
                                 "校验大小"
                             } else {
                                 "解压大小"
                             },
-                            bytes(if app.task.run_is_verify {
+                            bytes(if app.verifying() {
                                 s.in_bytes
                             } else {
                                 s.out_bytes
@@ -730,9 +679,9 @@ fn head(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
     }
     let ratio = pr.ratio();
 
-    let ic = if app.task.run_is_verify {
+    let ic = if app.verifying() {
         Ic::Check
-    } else if app.task.run_is_extract {
+    } else if app.extracting() {
         Ic::Folder
     } else {
         Ic::Archive
@@ -746,9 +695,9 @@ fn head(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
             color: p.accent,
             title: if pr.paused() {
                 "已暂停"
-            } else if app.task.run_is_verify {
+            } else if app.verifying() {
                 "正在校验"
-            } else if app.task.run_is_extract {
+            } else if app.extracting() {
                 "正在解压"
             } else {
                 "正在压缩"
@@ -762,7 +711,7 @@ fn head(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
     widgets::progress_bar_ex(ui, p, ratio, 6., !pr.paused());
     ui.add_space(10.);
     let (fd, ft) = pr.files();
-    let mut left = if app.task.run_is_verify {
+    let mut left = if app.verifying() {
         "正在校验归档".to_owned()
     } else {
         format!(
@@ -775,7 +724,7 @@ fn head(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
             }
         )
     };
-    if !app.task.run_is_verify && ft > 0 {
+    if !app.verifying() && ft > 0 {
         left.push_str(&format!("  ·  {fd}/{ft} 文件"));
     }
     let mut right = if pr.speed() > 0. {
@@ -828,8 +777,8 @@ fn head(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
     }
 }
 
-fn hash_rows(app: &App, ui: &mut mioui::Ui, p: &Pal) {
-    let Some(list) = app.task.last.as_ref().and_then(|s| s.hashes.as_ref()) else {
+fn hash_rows(app: &Screen, ui: &mut mioui::Ui, p: &Pal) {
+    let Some(list) = app.task_summary().and_then(|s| s.hashes.as_ref()) else {
         return;
     };
     for (label, value) in list {
@@ -878,7 +827,7 @@ pub(super) struct TaskRows {
 }
 
 impl TaskRows {
-    fn update(&mut self, progress: &crate::engine::Progress) {
+    fn update(&mut self, progress: &super::boundary::ProgressView) {
         let Some(rows) = progress.rows_if_changed(&mut self.version) else {
             return;
         };
@@ -911,25 +860,26 @@ fn filtered_task_rows_follow_the_progress_version() {
     let second = progress.push_row("second", 10);
     progress.touch_row(first);
     progress.set_row(second, RowState::Failed, "failed");
-    snapshot.update(&progress);
+    snapshot.update(&super::boundary::ProgressView::read(progress.clone()));
     assert_eq!(snapshot.active, 1);
     assert_eq!(snapshot.get(0, false).id, first);
     assert_eq!(snapshot.get(0, true).id, second);
     progress.set_row(first, RowState::Failed, "failed");
     progress.set_row(second, RowState::Done, "");
-    snapshot.update(&progress);
+    snapshot.update(&super::boundary::ProgressView::read(progress.clone()));
     assert_eq!(snapshot.active, 0);
     assert_eq!(snapshot.failed, [0]);
     assert_eq!(snapshot.get(0, true).id, first);
 }
 
-fn list(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
-    let snapshot = app.taskwin.rows.get_or_insert_with(TaskRows::default);
-    if let Some(progress) = &app.task.prog {
+fn list(app: &mut Screen, ui: &mut mioui::Ui, p: &Pal) {
+    let current = app.progress();
+    let snapshot = app.taskwin_mut().rows.get_or_insert_with(TaskRows::default);
+    if let Some(progress) = &current {
         snapshot.update(progress);
     }
     let (fails, active, total) = (snapshot.failed.len(), snapshot.active, snapshot.rows.len());
-    let mut only_err = app.taskwin.only_err;
+    let mut only_err = app.taskwin().only_err;
 
     // 段标题：标题 + 分割线 + 右侧说明，与准备页 / 主界面的段标题同一款式。
     // 右侧先摆（「只看失败」筛选 + 说明文字），量出占了多宽，分割线才画到它前面。
@@ -950,7 +900,7 @@ fn list(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
                     only_err = !only_err;
                 }
             }
-            let note = if active > 0 && app.task.prog.as_ref().is_some_and(|pr| pr.paused()) {
+            let note = if active > 0 && app.progress().as_ref().is_some_and(|pr| pr.paused()) {
                 format!("{active} 个已暂停")
             } else if active > 0 {
                 format!("{active} 个进行中")
@@ -982,17 +932,17 @@ fn list(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
             id.with("open"),
             hit,
             "文件详情",
-            &mut app.desk.details,
+            &mut app.desk_mut().details,
         );
     }
-    app.taskwin.only_err = only_err;
+    app.taskwin_mut().only_err = only_err;
     let only = only_err && fails > 0;
     let running = app.running();
     let count = if only { fails } else { total };
-    let rows = app.taskwin.rows.as_ref().unwrap();
+    let rows = app.taskwin().rows.as_ref().unwrap();
 
     // 文件表与底栏之间留 8。
-    widgets::reveal_area(ui, "task-details", running || app.desk.details, |ui| {
+    widgets::reveal_area(ui, "task-details", running || app.desk().details, |ui| {
         ui.add_space(2.);
         let height = ui.available_height().max(72.);
         mioui::Frame::new()
@@ -1069,8 +1019,7 @@ fn list(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
                 for i in first..end.min(count) {
                     let r = rows.get(i, only);
                     let redundant = app
-                        .taskwin
-                        .err
+                        .task_error()
                         .as_ref()
                         .is_some_and(|(msg, _)| !r.note.is_empty() && msg.contains(&r.note));
                     // Error notes may include private content. Keep them out of the row cache.
@@ -1161,12 +1110,12 @@ fn row(ui: &mut mioui::Ui, p: &Pal, r: &Row, redundant: bool) {
 }
 
 /// 底栏始终按当前阶段分配操作与状态文字的空间。
-fn footer(app: &mut App, ctx: &mioui::Context, p: &Pal) {
+fn footer(app: &mut Screen, ctx: &mioui::Context, p: &Pal) {
     widgets::controls::task_footer(ctx, FOOT_H, p, |ui| {
         let running = app.running();
-        let setup = app.taskwin.setup;
+        let setup = app.taskwin().setup;
         // 左：已用时间 / 结果摘要 / 准备页的产出说明。
-        let (full, color) = match (&app.task.prog, running) {
+        let (full, color) = match (&app.progress(), running) {
             (Some(pr), true) => (
                 format!("已用 {}", widgets::human_time(pr.elapsed())),
                 p.text3,
@@ -1198,16 +1147,8 @@ fn footer(app: &mut App, ctx: &mioui::Context, p: &Pal) {
                     ui.ctx().send_viewport_cmd(mioui::ViewportCommand::Close);
                 }
             } else if running {
-                if app.desk.current.as_ref().is_some_and(|r| {
-                    !r.elevated
-                        && r.opts.mode == crate::engine::Mode::Compress
-                        && (r.opts.format == crate::engine::Format::Csa
-                            || (r.opts.format == crate::engine::Format::Zip
-                                && r.opts.password.is_none()))
-                }) && app.task.job.is_some()
-                    && app.task.conflict.is_none()
-                {
-                    if let Some(pr) = &app.task.prog {
+                if app.can_pause() {
+                    if let Some(pr) = &app.progress() {
                         let paused = pr.paused();
                         let b = widgets::button(
                             ui,
@@ -1226,30 +1167,18 @@ fn footer(app: &mut App, ctx: &mioui::Context, p: &Pal) {
                         })
                         .clicked()
                         {
-                            pr.set_paused(!paused);
+                            app.task_intent(ui.ctx(), TaskIntent::Pause(!paused));
                         }
                     }
                 }
                 let b = widgets::button(ui, p, "取消", None, false, true, 32.0);
                 btn_left = btn_left.min(b.rect.left());
                 if b.clicked() {
-                    app.cancel_job();
-                    if let Some(pr) = &app.task.prog {
-                        pr.set_phase("正在取消…");
-                    }
+                    app.task_intent(ui.ctx(), TaskIntent::Cancel);
                 }
             } else {
                 // 本次任务真正产出的归档：压缩任务看输出文件，解压/校验看来源
-                let open_arc = if app.task.last_ok {
-                    if app.task.run_is_extract || app.task.run_is_verify {
-                        app.task.src.clone().filter(|p| p.exists())
-                    } else {
-                        app.desk.output.clone().filter(|p| p.is_file())
-                    }
-                } else {
-                    None
-                };
-                let ok = app.task.last_ok;
+                let ok = app.last_ok();
                 let label = if ok { "完成" } else { "关闭" };
                 let b = widgets::button(ui, p, label, None, ok, true, 32.0);
                 btn_left = btn_left.min(b.rect.left());
@@ -1259,7 +1188,7 @@ fn footer(app: &mut App, ctx: &mioui::Context, p: &Pal) {
                 }
                 // 只在本次任务正常结束时才有「它解出来的那个目录」可开；
                 // 失败或取消后 last 留的是上一次的结果，不能指过去
-                if app.task.last_ok && app.task.last.is_some() && !app.task.run_is_verify {
+                if app.can_show_task_folder() {
                     let b = widgets::button_ex(
                         ui,
                         p,
@@ -1271,28 +1200,26 @@ fn footer(app: &mut App, ctx: &mioui::Context, p: &Pal) {
                     );
                     btn_left = btn_left.min(b.rect.left());
                     if b.clicked() {
-                        sysdlg::reveal_dir(&app.open_target());
+                        app.file_intent(FileIntent::TaskFolder);
                     }
                 }
                 // 解压成功后可以直接对原归档做完整性校验
-                if app.task.last_ok && app.task.run_is_extract {
-                    if let Some(src) = app.task.src.clone() {
-                        let b = widgets::button_ex(
-                            ui,
-                            p,
-                            "校验",
-                            Some(Ic::Check),
-                            widgets::BtnKind::Ghost,
-                            true,
-                            32.0,
-                        );
-                        btn_left = btn_left.min(b.rect.left());
-                        if b.clicked() {
-                            app.start_verify(src);
-                        }
+                if app.can_verify_result() {
+                    let b = widgets::button_ex(
+                        ui,
+                        p,
+                        "校验",
+                        Some(Ic::Check),
+                        widgets::BtnKind::Ghost,
+                        true,
+                        32.0,
+                    );
+                    btn_left = btn_left.min(b.rect.left());
+                    if b.clicked() {
+                        app.task_intent(ui.ctx(), TaskIntent::Verify);
                     }
                 }
-                if let Some(arc) = open_arc {
+                if app.last_ok() && app.archive_available() {
                     let b = widgets::button_ex(
                         ui,
                         p,
@@ -1304,7 +1231,7 @@ fn footer(app: &mut App, ctx: &mioui::Context, p: &Pal) {
                     );
                     btn_left = btn_left.min(b.rect.left());
                     if b.clicked() {
-                        super::previewwin::open(app, arc);
+                        app.task_intent(ui.ctx(), TaskIntent::OpenArchive);
                     }
                 }
             }

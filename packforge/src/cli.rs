@@ -43,6 +43,19 @@ fn help_text() -> String {
     )
 }
 
+fn worker_paths(items: &[(String, Option<String>)]) -> Option<(&Path, &Path)> {
+    let [(command, Some(job)), (flag, Some(report))] = items else {
+        return None;
+    };
+    let (job, report) = (Path::new(job), Path::new(report));
+    (command == "--extract-job"
+        && flag == "--report"
+        && !job.as_os_str().is_empty()
+        && !report.as_os_str().is_empty()
+        && job != report)
+        .then_some((job, report))
+}
+
 pub fn handle() -> bool {
     let argv: Vec<String> = std::env::args().collect();
     if argv.iter().any(|a| a == "--help" || a == "-h") {
@@ -104,6 +117,22 @@ pub fn handle() -> bool {
             items.push((a, None));
             i += 1;
         }
+    }
+
+    // A worker invocation is exclusive. Never interpret the value of -o,
+    // -p or another option as a report path, or process unrelated commands.
+    if items
+        .iter()
+        .any(|(k, _)| matches!(k.as_str(), "--extract-job" | "--report"))
+    {
+        let Some((job, report)) = worker_paths(&items) else {
+            eprintln!("用法: MioCompression.exe --extract-job <作业文件> --report <状态文件>");
+            std::process::exit(2);
+        };
+        if !crate::engine::elevate::run_job_file(job, report) {
+            std::process::exit(1);
+        }
+        return true;
     }
 
     // 生成归档格式图标：--make-icons <输出目录>
@@ -230,21 +259,6 @@ pub fn handle() -> bool {
             }
             return true;
         }
-    }
-
-    // 提权子进程：--extract-job <作业文件> --report <状态文件>（没有界面，进度写状态文件）。
-    // 名字保留（安装包与菜单都不依赖它），作业文件里的 mode 决定跑压缩还是解压。
-    if let Some(i) = items.iter().position(|(k, _)| k == "--extract-job") {
-        let report = items.get(i + 1).and_then(|it| it.1.clone());
-        let (Some(job), Some(report)) = (items[i].1.clone(), report) else {
-            eprintln!("用法: MioCompression.exe --extract-job <作业文件> --report <状态文件>");
-            std::process::exit(2);
-        };
-        let ok = crate::engine::elevate::run_job_file(Path::new(&job), Path::new(&report));
-        if !ok {
-            std::process::exit(1);
-        }
-        return true;
     }
 
     // 命令行解压：--extract <归档> [-o 目录] [-p 密码] [--skip]，可重复多组
@@ -400,6 +414,22 @@ fn human(n: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worker_rejects_non_report_destinations_and_mixed_commands() {
+        let job = ("--extract-job".to_owned(), Some("a.job".to_owned()));
+        let report = ("--report".to_owned(), Some("r.state".to_owned()));
+        assert!(worker_paths(&[job.clone(), report.clone()]).is_some());
+        for bad in [
+            ("-o", "target"),
+            ("-p", "secret"),
+            ("--report", "a.job"),
+            ("--report", ""),
+        ] {
+            assert!(worker_paths(&[job.clone(), (bad.0.into(), Some(bad.1.into()))]).is_none());
+        }
+        assert!(worker_paths(&[job, report, ("--register".into(), None)]).is_none());
+    }
 
     /// 帮助里必须能找到每个对外开关，避免加了参数忘了写文档。
     #[test]
