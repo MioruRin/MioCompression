@@ -161,7 +161,7 @@ fn logo_pixels(size: u32) -> Vec<u8> {
     resample_rgba(crate::logo_data(), s, s, size, size)
 }
 
-/// 裸 RGBA 版本，给 egui 的窗口图标用（它要的是像素而不是编码后的 PNG）。
+/// 裸 RGBA 版本，给 mioui 的窗口图标用（它要的是像素而不是编码后的 PNG）。
 pub fn logo_rgba(size: u32) -> Vec<u8> {
     logo_pixels(size)
 }

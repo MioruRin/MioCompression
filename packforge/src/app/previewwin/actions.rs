@@ -12,7 +12,7 @@ pub(super) enum Action {
     Rename,
 }
 impl Action {
-    pub(super) fn run(self, app: &mut App, ctx: &egui::Context) {
+    pub(super) fn run(self, app: &mut App, ctx: &mioui::Context) {
         if app.pv.applying.is_some() {
             return;
         }
@@ -41,7 +41,7 @@ impl Action {
     }
 }
 
-pub(super) fn menu(app: &mut App, ctx: &egui::Context, p: &Pal) {
+pub(super) fn menu(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     let Some(pos) = app.pv.menu else { return };
     let count = app.pv.sel.len();
     let folder = app.pv.has_selected_dir();
@@ -87,7 +87,7 @@ pub(super) fn menu(app: &mut App, ctx: &egui::Context, p: &Pal) {
 
 /// 拖出：先把选中的文件解到临时目录（拖放只能指向真实存在的文件），
 /// 再交给系统拖放；拖到资源管理器 / 别的程序就相当于「解压到目标位置」。
-pub(super) fn drag_out(app: &mut App, ctx: &egui::Context, names: Vec<String>) {
+pub(super) fn drag_out(app: &mut App, ctx: &mioui::Context, names: Vec<String>) {
     if app.pv.applying.is_some() {
         return;
     }
@@ -239,19 +239,19 @@ fn begin_rename(app: &mut App) {
 }
 
 /// 与其余对话框共用模态遮罩，确认只暂存改名。
-pub(super) fn rename_dialog(app: &mut App, ctx: &egui::Context, p: &Pal) {
+pub(super) fn rename_dialog(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     let Some(mut rn) = app.pv.rename.take() else {
         return;
     };
     let mut cancel = false;
     let mut accept = false;
     let response = widgets::dialog(ctx, p, "archive-rename", "重命名", |ui| {
-        ui.add(egui::Label::new(&rn.from).truncate())
+        ui.add(mioui::Label::new(&rn.from).truncate())
             .on_hover_text(&rn.from);
         let field = widgets::line_edit(
             ui,
             p,
-            egui::TextEdit::singleline(&mut rn.text)
+            mioui::TextEdit::singleline(&mut rn.text)
                 .margin(theme::FIELD_PAD)
                 .desired_width(f32::INFINITY),
         );
@@ -263,7 +263,7 @@ pub(super) fn rename_dialog(app: &mut App, ctx: &egui::Context, p: &Pal) {
         } else {
             widgets::description(ui, p, "确认后暂存改名，应用改动时写入归档。");
         }
-        accept = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        accept = field.lost_focus() && ui.input(|i| i.key_pressed(mioui::Key::Enter));
         widgets::dialog_actions(ui, |ui| {
             accept |= widgets::button(ui, p, "确认改名", None, true, true, 34.).clicked();
             cancel = widgets::button(ui, p, "取消", None, false, true, 34.).clicked();
@@ -325,7 +325,7 @@ fn backup_failure_leaves_source_and_existing_destination_intact() {
 }
 
 /// 「应用改动」：后台重写归档。成功才清空暂存，失败原文件不动。
-pub(super) fn apply_changes(app: &mut App, ctx: &egui::Context) {
+pub(super) fn apply_changes(app: &mut App, ctx: &mioui::Context) {
     if app.pv.applying.is_some() {
         return;
     }
@@ -376,7 +376,7 @@ pub(super) fn apply_changes(app: &mut App, ctx: &egui::Context) {
     });
 }
 
-pub(super) fn toast(app: &mut App, ctx: &egui::Context, p: &Pal) {
+pub(super) fn toast(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     app.pv.toast.show(ctx, p);
 }
 
@@ -446,7 +446,7 @@ impl App {
     }
 
     /// 双击文件：解到临时目录，再交给系统默认程序。
-    pub(in crate::app) fn pv_open_item(&mut self, name: String, ctx: &egui::Context) {
+    pub(in crate::app) fn pv_open_item(&mut self, name: String, ctx: &mioui::Context) {
         let Some(path) = self.pv.path.clone() else {
             return;
         };

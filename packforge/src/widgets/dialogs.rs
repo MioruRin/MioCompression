@@ -1,13 +1,10 @@
 //! 弹窗、遮罩和确认操作。
 use super::*;
 
-pub fn dialog_frame(ctx: &Context, p: &Pal) -> egui::Frame {
-    egui::Frame::new()
-        .inner_margin(22)
-        .corner_radius(12)
-        .fill(p.form_surface())
-        .stroke(Stroke::new(1. / ctx.pixels_per_point(), p.border))
-        .shadow(ctx.style().visuals.window_shadow)
+pub fn dialog_frame(ctx: &Context, p: &Pal) -> mioui::Frame {
+    controls::Elevation::Overlay
+        .frame(p, p.form_surface(), ctx.pixels_per_point())
+        .inner_margin(controls::PAD as i8)
 }
 
 /// 只有明确点击危险按钮才提交。Esc、取消和点到遮罩均放弃。
@@ -67,29 +64,46 @@ pub fn fade_scrim(ctx: &Context, p: &Pal) {
         ctx.data_mut(|d| d.remove::<(u64, f64)>(id));
         return;
     }
-    ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id))
-        .rect_filled(
-            ctx.screen_rect(),
-            0,
-            dialog_backdrop(p).gamma_multiply(remaining * remaining),
-        );
+    let paint = ctx.layer_painter(mioui::LayerId::new(mioui::Order::Foreground, id));
+    if ctx.compositor() {
+        let mut m = Motion::Hover.scrim(id);
+        m.reverse = true;
+        paint
+            .with_transition(m)
+            .rect_filled(ctx.screen_rect(), 0, dialog_backdrop(p));
+        ctx.request_repaint_after(std::time::Duration::from_secs_f32(remaining * m.duration));
+        return;
+    }
+    paint.rect_filled(
+        ctx.screen_rect(),
+        0,
+        dialog_backdrop(p).gamma_multiply(remaining * remaining),
+    );
     ctx.request_repaint();
 }
 pub fn modal_layer(ctx: &Context, p: &Pal, id: &str, size: Vec2) -> (Ui, Rect) {
     let screen = ctx.screen_rect();
-    let phase = arrival(ctx, Id::new(id), Motion::Dialog);
+    let phase = if ctx.compositor() {
+        1.
+    } else {
+        arrival(ctx, Id::new(id), Motion::Dialog)
+    };
     let mut ui = crate::layout::overlay_ui(ctx, id, screen);
+    ui.memory_mut(|m| m.modal(ui.layer_id()));
     ui.multiply_opacity(phase);
     ui.allocate_rect(screen, Sense::click());
     let card = Rect::from_center_size(screen.center() + Vec2::new(0., (1. - phase) * 4.), size);
-    paint_dialog(&ui, p, card);
+    paint_dialog(&mut ui, p, card);
     (ui, card)
 }
-fn paint_dialog(ui: &Ui, p: &Pal, card: Rect) {
+fn paint_dialog(ui: &mut Ui, p: &Pal, card: Rect) {
     mark_dialog(ui.ctx());
     let frame = dialog_frame(ui.ctx(), p);
+    let key = ui.id();
     ui.painter()
+        .with_transition(Motion::Dialog.scrim(key))
         .rect_filled(ui.ctx().screen_rect(), 0, dialog_backdrop(p));
+    ui.set_transition(Motion::Dialog.dialog(key));
     ui.painter().add(frame.paint(card - frame.total_margin()));
 }
 
@@ -99,18 +113,22 @@ pub fn dialog(
     id: &str,
     title: &str,
     body: impl FnOnce(&mut Ui),
-) -> egui::ModalResponse<()> {
+) -> mioui::ModalResponse<()> {
     mark_dialog(ctx);
-    let phase = arrival(ctx, Id::new(id), Motion::Dialog);
-    egui::Modal::new(Id::new(id))
+    let phase = if ctx.compositor() {
+        1.
+    } else {
+        arrival(ctx, Id::new(id), Motion::Dialog)
+    };
+    mioui::Modal::new(Id::new(id))
         .frame(dialog_frame(ctx, p))
         .backdrop_color(dialog_backdrop(p).gamma_multiply(phase))
         .show(ctx, |ui| {
             ui.multiply_opacity(phase);
             ui.set_width((ctx.screen_rect().width() - 72.).clamp(220., 360.));
-            ui.spacing_mut().item_spacing = egui::vec2(8., 10.);
+            ui.spacing_mut().item_spacing = mioui::vec2(8., 10.);
             ui.label(
-                egui::RichText::new(title)
+                mioui::RichText::new(title)
                     .font(theme::semibold(17.))
                     .color(p.text),
             );
@@ -122,14 +140,14 @@ pub fn dialog(
 /// 主操作先传入，固定在对话框右下方。
 pub fn dialog_actions(ui: &mut Ui, actions: impl FnOnce(&mut Ui)) {
     ui.add_space(theme::GAP_2);
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = theme::GAP_2;
         actions(ui);
     });
 }
 
 pub fn dialog_option(ui: &mut Ui, p: &Pal, ic: Ic, label: &str, detail: &str) -> Response {
-    let (r, res) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 62.), Sense::click());
+    let (r, res) = ui.allocate_exact_size(mioui::vec2(ui.available_width(), 62.), Sense::click());
     let row = Row::new(r, false);
     let painter = ui.painter();
     let bg = p.surface;
@@ -161,5 +179,5 @@ pub fn dialog_option(ui: &mut Ui, p: &Pal, ic: Ic, label: &str, detail: &str) ->
         1.5,
         bg,
     );
-    res.on_hover_cursor(egui::CursorIcon::PointingHand)
+    res.on_hover_cursor(mioui::CursorIcon::PointingHand)
 }

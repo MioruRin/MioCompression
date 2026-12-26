@@ -8,7 +8,7 @@ impl App {
     /// `Add-AppxPackage -Register` 和 `Remove-AppxPackage` 都要起 PowerShell，
     /// 一两秒到十几秒不等；同步跑会把消息循环停住，Windows 判定「未响应」，
     /// 弹「关闭程序 / 等待程序响应」——2026-12-04 的截图就是这么来的。
-    pub(crate) fn start_menu_job(&mut self, ctx: &egui::Context, install: bool) {
+    pub(crate) fn start_menu_job(&mut self, ctx: &mioui::Context, install: bool) {
         if self.ui.menu_job.is_some() {
             self.toast("右键菜单操作还没结束，请稍候", true);
             return;
@@ -36,7 +36,7 @@ impl App {
     }
 
     /// 轮询后台菜单任务：完成即报告结果。
-    pub(super) fn poll_menu(&mut self, ctx: &egui::Context) {
+    pub(super) fn poll_menu(&mut self, ctx: &mioui::Context) {
         let Some((install, rx)) = self.ui.menu_job.take() else {
             return;
         };
@@ -80,7 +80,7 @@ impl App {
     }
 
     /// 排队里下一件动作开工（没有在跑的任务时）。
-    fn start_next_assoc(&mut self, ctx: &egui::Context) {
+    fn start_next_assoc(&mut self, ctx: &mioui::Context) {
         if self.ui.assoc_job.is_some() {
             return;
         }
@@ -104,7 +104,7 @@ impl App {
     /// 轮询后台文件关联任务：完成后清掉状态缓存，让集成页重新去读注册表。
     ///
     /// 做完一件就吐一句提示的话太吵：只有全部排空时才提示最后一句；出错总是提示。
-    pub(super) fn poll_assoc_job(&mut self, ctx: &egui::Context) {
+    pub(super) fn poll_assoc_job(&mut self, ctx: &mioui::Context) {
         self.start_next_assoc(ctx);
         let Some(rx) = self.ui.assoc_job.take() else {
             return;

@@ -1,6 +1,6 @@
 use super::*;
-use egui::RichText as T;
-pub(super) fn about(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
+use mioui::RichText as T;
+pub(super) fn about(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
     let busy = matches!(app.ui.update, crate::update::State::Checking);
     ui.add_space(6.);
     ui.horizontal(|ui| {
@@ -19,7 +19,7 @@ pub(super) fn about(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
                 ),
             );
         });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
             if widgets::button_ex(
                 ui,
                 p,
@@ -65,7 +65,7 @@ pub(super) fn about(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
             State::Newer { .. } => None,
         };
         if let Some((s, c)) = status {
-            ui.add(egui::Label::new(T::new(s).size(12.).color(c)).truncate());
+            ui.add(mioui::Label::new(T::new(s).size(12.).color(c)).truncate());
         }
         if let State::Newer { tag, url, .. } = &app.ui.update {
             let label = format!("下载新版本 {tag}");
@@ -97,22 +97,22 @@ pub(super) fn about(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         (Ic::Doc, "完整性", "CSA 支持分块 CRC32 与整文件 BLAKE3 校验"),
     ] {
         ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(116., 32.), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(mioui::vec2(116., 32.), Sense::hover());
             widgets::object(
                 ui.painter(),
                 p,
-                rect.left_center() + egui::vec2(12., 0.),
+                rect.left_center() + mioui::vec2(12., 0.),
                 22.,
                 ic,
             );
             ui.painter().text(
-                rect.left_center() + egui::vec2(34., 0.),
+                rect.left_center() + mioui::vec2(34., 0.),
                 Align2::LEFT_CENTER,
                 label,
                 theme::semibold(13.),
                 p.text,
             );
-            ui.add(egui::Label::new(T::new(detail).font(theme::ui(13.)).color(p.text2)).wrap());
+            ui.add(mioui::Label::new(T::new(detail).font(theme::ui(13.)).color(p.text2)).wrap());
         });
     }
     ui.add_space(6.);
@@ -125,7 +125,11 @@ pub(super) fn about(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         );
         ui.spacing_mut().item_spacing.y = 6.;
         ui.add_space(8.);
-        ui.label(T::new("Rust 2021   /   egui 0.31").size(13.).color(p.text2));
+        ui.label(
+            T::new("Rust 2021   /   mioui 0.31")
+                .size(13.)
+                .color(p.text2),
+        );
         ui.label(
             T::new("zstd · brotli · xz · bzip2 · lz4 · snappy")
                 .size(13.)

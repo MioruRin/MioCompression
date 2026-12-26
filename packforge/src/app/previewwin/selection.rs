@@ -1,8 +1,8 @@
 use super::*;
 
 /// 目录栏自行处理方向键。编辑器、选择器和确认框打开时，文件区不抢按键。
-pub(super) fn shortcuts(app: &mut App, ctx: &egui::Context) {
-    use egui::{Key, Modifiers};
+pub(super) fn shortcuts(app: &mut App, ctx: &mioui::Context) {
+    use mioui::{Key, Modifiers};
     if super::super::commands::editing(ctx)
         || ctx.memory(|m| m.any_popup_open())
         || app.pv.menu.is_some()
@@ -17,6 +17,10 @@ pub(super) fn shortcuts(app: &mut App, ctx: &egui::Context) {
     let pressed = |m: Modifiers, k: Key| super::super::commands::take_key(ctx, m, k);
     if app.pv.staged.is_empty() && pressed(Modifiers::CTRL, Key::O) {
         app.pick(PendingPick::PreviewOpen);
+    } else if app.pv.failed() {
+        if app.pv.staged.is_empty() && pressed(Modifiers::NONE, Key::F5) {
+            retry_read(app);
+        }
     } else if pressed(Modifiers::NONE, Key::Escape) {
         app.pv.sel.clear();
         app.pv.anchor = None;
@@ -61,7 +65,7 @@ pub(super) fn handle_row(
     app: &mut App,
     name: &str,
     is_dir: bool,
-    resp: &egui::Response,
+    resp: &mioui::Response,
     i: usize,
     dirs: &[String],
 ) {
@@ -142,4 +146,34 @@ fn name_at(app: &App, i: usize, dirs: &[String]) -> Option<String> {
         .visible_items()
         .get(i - dirs.len())
         .map(|f| f.name.clone())
+}
+
+/// Archive identity survives sorting, scrolling and view switches.
+pub(super) fn item_id(app: &App, name: &str) -> mioui::Id {
+    mioui::Id::new(("archive-item", &app.pv.path, &app.pv.dir, name))
+}
+pub(super) fn paint_card(
+    app: &App,
+    s: &Sk,
+    p: &Pal,
+    resp: &mioui::Response,
+    name: &str,
+    bounds: Rect,
+) -> bool {
+    let selected = app.pv.sel.iter().any(|n| n == name);
+    resp.widget_info(|| {
+        mioui::WidgetInfo::selected(
+            mioui::WidgetType::SelectableLabel,
+            resp.enabled(),
+            selected,
+            name,
+        )
+    });
+    widgets::Feedback::for_response(resp, selected).paint(
+        &s.painter(),
+        p,
+        bounds,
+        widgets::SurfaceRole::Item,
+    );
+    selected
 }

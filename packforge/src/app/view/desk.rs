@@ -2,7 +2,7 @@
 use super::*;
 use crate::app::{previewwin, Command};
 use crate::engine::{algo::Algo, conflicts::Route, ConflictAct};
-use egui::{vec2, Frame, RichText as T, ScrollArea, TextEdit, Ui};
+use mioui::{vec2, Frame, RichText as T, ScrollArea, TextEdit, Ui};
 use std::path::PathBuf;
 use widgets::human_bytes as bytes;
 
@@ -119,7 +119,7 @@ fn caption(ui: &mut Ui, p: &Pal, s: impl Into<String>) {
 }
 /// 表单字段标签：比正文小一档、降为次要色，让右边的当前值成为视觉主体。
 use widgets::heading;
-pub(super) fn workspace(app: &mut App, ctx: &egui::Context, p: &Pal, transition: PageTransition) {
+pub(super) fn workspace(app: &mut App, ctx: &mioui::Context, p: &Pal, transition: PageTransition) {
     let ext = app.ui.page == Page::Extract;
     let desk = ext || app.ui.page == Page::Compress;
     if ext {
@@ -137,7 +137,7 @@ pub(super) fn workspace(app: &mut App, ctx: &egui::Context, p: &Pal, transition:
         )
     });
     let mut start = false;
-    widgets::sheet(ctx, p, |root| {
+    widgets::sheet(ctx, p, app.shell_fill(p), |root| {
         let Some(splitter) = splitter else {
             settings_content(app, root, p, transition);
             return;
@@ -206,6 +206,9 @@ fn settings_content(app: &mut App, root: &mut Ui, p: &Pal, transition: PageTrans
         app.ui.page,
         Page::Settings | Page::Appearance | Page::Integrate | Page::About | Page::Engine
     );
+    if settings {
+        root.set_display_cache(Some(&app.ui.page_labels));
+    }
     let rect = root.max_rect();
     let inset = widgets::inset(rect.width());
     let mut body = rect.shrink2(vec2(inset, 0.));
@@ -285,7 +288,7 @@ fn settings_content(app: &mut App, root: &mut Ui, p: &Pal, transition: PageTrans
     });
 }
 use super::extract::destination;
-pub(crate) fn dialogs(app: &mut App, ctx: &egui::Context, p: &Pal) {
+pub(crate) fn dialogs(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     if let Some(next) = app.desk.pending {
         let response = widgets::dialog(ctx, p, "clear-pw", "切换格式并清空密码？", |ui| {
             ui.label(format!(
@@ -319,7 +322,7 @@ pub(crate) fn dialogs(app: &mut App, ctx: &egui::Context, p: &Pal) {
             } else {
                 format!("已拖入 {} 个文件", app.desk.dropped.len())
             };
-            ui.add(egui::Label::new(T::new(&subtitle).font(theme::ui(13.))).truncate())
+            ui.add(mioui::Label::new(T::new(&subtitle).font(theme::ui(13.))).truncate())
                 .on_hover_text(&subtitle);
             if single
                 && widgets::dialog_option(ui, p, Ic::Zip, "浏览归档", "查看压缩包内的文件和目录")
@@ -343,7 +346,7 @@ pub(crate) fn dialogs(app: &mut App, ctx: &egui::Context, p: &Pal) {
                     app.add_inputs(list);
                 }
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
                 if widgets::button(ui, p, "取消", None, false, true, 34.).clicked() {
                     app.desk.dropped.clear();
                 }

@@ -30,7 +30,7 @@ struct Owner(isize);
 impl HasWindowHandle for Owner {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
         let h = NonZeroIsize::new(self.0).ok_or(HandleError::Unavailable)?;
-        // SAFETY: 句柄来自 eframe 里活着的窗口，借用期不超过这次调用
+        // SAFETY: 句柄来自 MioUI 里活着的窗口，借用期不超过这次调用
         unsafe {
             Ok(WindowHandle::borrow_raw(RawWindowHandle::Win32(
                 Win32WindowHandle::new(h),

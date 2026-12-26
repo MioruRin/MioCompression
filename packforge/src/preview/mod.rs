@@ -8,6 +8,8 @@
 //! 格式判定走 `engine::archive::sniff`（魔数优先），和真正解压时是同一套判断：
 //! 改错扩展名的归档不会出现「预览能列、解压打不开」的错位。
 
+pub(crate) const UNKNOWN_FORMAT: &str = "无法识别的归档格式";
+
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 
@@ -27,6 +29,7 @@ pub const CAP: usize = 5000;
 pub const PAGE: usize = 1000;
 
 /// 归档内的一个条目。
+#[derive(Clone)]
 pub struct Item {
     /// 条目在归档里的序号。读内容 / 解出单个条目时按它定位，
     /// 不用名字去猜——同名条目（少见但合法）靠名字会拿错。
@@ -241,7 +244,7 @@ pub fn load_stream(path: PathBuf, password: Option<String>, tx: Sender<LoadMsg>)
         Container::Native => list::native_stream(path, &tx),
         Container::Stream => list::stream_msg(path, det.algo, det.is_tar, &tx),
         Container::Unknown => {
-            let _ = tx.send(LoadMsg::Failed("无法识别的归档格式".into()));
+            let _ = tx.send(LoadMsg::Failed(UNKNOWN_FORMAT.into()));
         }
     }
 }

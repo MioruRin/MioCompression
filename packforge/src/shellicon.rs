@@ -188,7 +188,7 @@ unsafe fn hicon_to_rgba(icon: Hicon) -> Option<(Vec<u8>, u32, u32)> {
     let mut bi: BitmapInfo = std::mem::zeroed();
     bi.header.size = std::mem::size_of::<BitmapInfoHeader>() as u32;
     bi.header.width = w;
-    // 负高度 = 自上而下，和 egui 的行序一致
+    // 负高度 = 自上而下，和 mioui 的行序一致
     bi.header.height = -h;
     bi.header.planes = 1;
     bi.header.bit_count = 32;

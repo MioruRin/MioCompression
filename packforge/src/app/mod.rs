@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Vec2};
+use mioui::{Color32, CornerRadius, Pos2, Rect, Sense, Vec2};
 
 use crate::assoc;
 use crate::engine::{
@@ -129,7 +129,7 @@ pub(crate) struct Files {
     /// 每个输入的大小缓存：递归统计目录很贵，绝不能每帧重算
     pub sizes: std::collections::HashMap<PathBuf, u64>,
     volumes: std::collections::HashMap<PathBuf, inputs::VolumeInfo>,
-    size_ctx: egui::Context,
+    size_ctx: mioui::Context,
     /// 后台统计线程的结果通道：目录大时统计要几秒，不能卡住界面
     size_rx: std::sync::mpsc::Receiver<inputs::InputSize>,
     /// 与 `size_rx` 配对的发送端：每批输入起一个线程，各拿一份克隆
@@ -219,10 +219,11 @@ pub(crate) struct Elev {
 
 /// 任务窗口
 pub(crate) struct TaskWin {
+    settled: Option<taskwin::FinishedView>,
     /// 任务窗口是否在显示
     pub open: bool,
     /// 任务窗口的文件行快照与它对应的版本号（版本没变就不重拷）
-    pub rows: Option<(u64, Vec<engine::Row>)>,
+    rows: Option<taskwin::TaskRows>,
     /// 只看失败行
     pub only_err: bool,
     /// 任务窗口的本机句柄：找到后补一次无边框/圆角/深色标题
@@ -243,16 +244,16 @@ pub(crate) struct TaskWin {
 
 /// 界面状态：主题、页面、动画、偏好、轻提示、系统对话框排队
 pub(crate) struct Ui {
+    pub page_labels: mioui::DisplayCache,
     pub dark: bool,
-    /// 上次下发给 egui 的 (深浅, 强调色)：色板变了就重刷内建控件的样式。
+    /// 上次下发给 mioui 的 (深浅, 强调色)：色板变了就重刷内建控件的样式。
     /// 只记深浅是不够的——换主题色后超链接 / 文本选中会停在旧蓝上。
     pub applied_pal: Option<Pal>,
     pub page: Page,
 
     /// 系统深浅 / 强调色缓存（1s 节流，只在需要时读注册表）
     pub sys_dark: Option<bool>,
-    pub sys_accent: Option<egui::Color32>,
-    pub sys_t: Instant,
+    pub sys_accent: Option<mioui::Color32>,
 
     /// 这条轻提示该画在任务窗口而不是主窗口
     pub toast_task: bool,
@@ -269,8 +270,9 @@ pub(crate) struct Ui {
     /// 各作用域从当前可见色板同步切换。
     /// None 表示当前没有过渡，直接用 `pal()`。换主题色与切深浅共用这一条管线。
     pub theme_fade: Option<widgets::ThemeTransition>,
-    /// 上次下发给窗口的深色标记，主题变化时重新下发
-    pub chrome_applied: Option<(bool, egui::Color32, egui::Color32, egui::Color32)>,
+    pub chrome_applied: Option<paint::Chrome>,
+    pub effects_enabled: bool,
+    pub backdrop: crate::material::Backdrop,
 
     /// 界面偏好（主题、侧栏收起），退出/切换时落盘
     pub prefs: Prefs,
@@ -300,7 +302,7 @@ pub(crate) struct Ui {
     pub update_rx: Option<std::sync::mpsc::Receiver<crate::update::State>>,
 
     /// 解压列表 / 快捷模式清单里右键压缩包弹的小菜单：归档路径 + 屏幕坐标
-    pub q_pv: Option<(std::path::PathBuf, egui::Pos2)>,
+    pub q_pv: Option<(std::path::PathBuf, mioui::Pos2)>,
     /// 主窗口上次的位置与大小，下次启动还在原处（任务窗口 / 预览窗口同一套）
     pub main_geom: Option<[f32; 4]>,
     /// 密码显示仅限本次询问，新一轮必须重新授权显示。
@@ -323,12 +325,15 @@ pub(crate) struct Ui {
 
 /// 硬件、系统与本窗口句柄：进页面只读一次
 pub(crate) struct Sys {
+    pub wake: mioui::Context,
+    pub graphics: Option<std::sync::Arc<mioui::render::DeviceInfo>>,
+    pub adapters: Option<Vec<mioui::render::Adapter>>,
     pub hw: HwInfo,
     /// 物理内存与系统版本
     pub ram_gb: Option<f64>,
     pub os_label: String,
     /// 角色图纹理（标题栏小标志 + 关于页大标志）
-    pub logo: egui::TextureHandle,
+    pub logo: mioui::TextureHandle,
     /// 主窗口句柄（无边框窗口需要自己补边框）
     pub hwnd: Option<isize>,
 }
@@ -339,7 +344,7 @@ pub struct App {
     /// 根窗口本身就是任务窗口（先停在准备页，等用户点开始）
     pub(crate) quick: bool,
     /// 视觉检查专用（仅 shot 版）：程序内的任务窗口不开子窗口，直接画在根窗口上，
-    /// 这样 eframe 自带的截图就能截到它。正式版恒为 false。
+    /// 这样 MioUI 自带的截图就能截到它。正式版恒为 false。
     pub(crate) task_root: bool,
     /// 视觉检查专用（仅 shot 版）：操作窗口改画在根窗口上，便于截图。
     pub(crate) pv_root: bool,
@@ -359,8 +364,8 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        theme::install_fonts(&cc.egui_ctx);
+    pub fn new(cc: &mioui::desktop::CreationContext<'_>) -> Self {
+        theme::install_fonts(&cc.context);
         let hw = sys::detect();
         // 偏好里存了上次用的参数：先读出来，再决定各项初值
         let prefs = Prefs::load();
@@ -458,7 +463,7 @@ impl App {
                 ext_edit: Default::default(),
                 sizes: std::collections::HashMap::new(),
                 volumes: Default::default(),
-                size_ctx: cc.egui_ctx.clone(),
+                size_ctx: cc.context.clone(),
                 size_rx,
                 size_tx,
                 preview: None,
@@ -499,6 +504,7 @@ impl App {
                 elev_extract: false,
             },
             taskwin: TaskWin {
+                settled: None,
                 open: false,
                 rows: None,
                 only_err: false,
@@ -513,12 +519,12 @@ impl App {
             tools: Default::default(),
             pv: previewwin::PvWin::new(&prefs),
             ui: Ui {
+                page_labels: Default::default(),
                 dark,
                 applied_pal: None,
                 page,
                 sys_dark,
                 sys_accent: crate::syscolor::accent(),
-                sys_t: Instant::now(),
                 toast: Default::default(),
                 toast_task: false,
                 demo_busy: false,
@@ -530,6 +536,8 @@ impl App {
                 pending_icons: None,
                 theme_fade: None,
                 chrome_applied: None,
+                effects_enabled: crate::syscolor::effects_enabled(),
+                backdrop: Default::default(),
                 saved: prefs.clone(),
                 // 主窗口几何要在 `prefs` 被移动进 ui 之前先取出来
                 main_geom: prefs
@@ -552,11 +560,14 @@ impl App {
                 nav_collapsed,
             },
             sys: Sys {
+                wake: cc.context.clone(),
+                graphics: None,
+                adapters: None,
                 hw,
                 hwnd,
                 ram_gb: winfx::total_ram_gb(),
                 os_label: winfx::os_label(),
-                logo: load_logo(&cc.egui_ctx),
+                logo: load_logo(&cc.context),
             },
         };
         if !arg_paths.is_empty() {
@@ -575,7 +586,7 @@ impl App {
                 .map(|d| d.display().to_string())
                 .unwrap_or_default();
         }
-        hooks::apply(&mut app, &cc.egui_ctx);
+        hooks::apply(&mut app, &cc.context);
         // 偏好 / 截图环境可能给出「格式 + 算法」不匹配的组合（例如单文件流 + Store），
         // 启动时收一次，后面各入口就不用各写一遍。
         let f = app.opt.format;
@@ -583,7 +594,7 @@ impl App {
         // 启动时只查一次：关掉「启动时检查更新」就彻底不联网，只有手动点按钮才查。
         // 快捷模式（右键菜单 / 关联文件拉起）不查——用户要的是立刻干活，不是等网络。
         if app.ui.prefs.update_check && !quick {
-            app.start_update(&cc.egui_ctx);
+            app.start_update(&cc.context);
         }
         // 首帧之前就把窗口边框样式定下来：圆角、无系统按钮
         app.sync_chrome();
@@ -761,6 +772,9 @@ impl App {
             colors: self.ui.prefs.colors.clone(),
             follow_dark: self.ui.prefs.follow_dark,
             animations: self.ui.prefs.animations,
+            graphics: self.ui.prefs.graphics,
+            frame_limit: self.ui.prefs.frame_limit,
+            window_material: self.ui.prefs.window_material,
             file_icons: self.ui.prefs.file_icons,
             nav_collapsed: self.ui.nav_collapsed,
             options_width: self.ui.prefs.options_width,
@@ -804,8 +818,14 @@ impl App {
 
     /// 状态有变化就落盘（节流 0.6s，拖动滑块不会狂写磁盘）。
     pub(super) fn persist(&mut self) {
+        let wait =
+            std::time::Duration::from_millis(600).saturating_sub(self.ui.last_write.elapsed());
+        if !wait.is_zero() {
+            self.sys.wake.request_repaint_after(wait);
+            return;
+        }
         let snap = self.snapshot();
-        if snap != self.ui.saved && self.ui.last_write.elapsed().as_millis() >= 600 {
+        if snap != self.ui.saved {
             if snap.save_changes(&self.ui.saved).is_ok() {
                 self.ui.saved = snap;
             }
@@ -891,7 +911,7 @@ impl App {
 
     /// 任务进行中点主窗口的关闭：拦下来弹确认框，避免一关了之丢掉正在跑的任务。
     /// 没有任务在跑时不打扰，照常关闭。
-    pub(super) fn guard_close(&mut self, ctx: &egui::Context) {
+    pub(super) fn guard_close(&mut self, ctx: &mioui::Context) {
         let pending = self.running() || self.tools.busy() || !self.desk.queue.waiting.is_empty();
         if self.ui.confirm_close && !pending {
             // 任务在确认框开着的时候自己结束了：没必要再问
@@ -901,13 +921,13 @@ impl App {
             return;
         }
         if previewwin::protect(self, true) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(mioui::ViewportCommand::CancelClose);
             return;
         }
         if !pending && self.task.elev.is_none() {
             return;
         }
-        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        ctx.send_viewport_cmd(mioui::ViewportCommand::CancelClose);
         if !self.ui.confirm_close {
             self.ui.confirm_close = true;
         }
@@ -1060,26 +1080,42 @@ pub(crate) fn startup_args() -> (Option<Page>, Vec<PathBuf>) {
     (page, paths)
 }
 
-impl eframe::App for App {
+impl mioui::desktop::App for App {
     #[cfg(feature = "shot")]
-    fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, _: &mioui::Context, input: &mut mioui::RawInput) {
+        if hooks::env_os("MIO_RENDER_PROBE") {
+            let time = input.time.unwrap_or_default();
+            let y = if time < 2. && ((time * 4.) as u32).is_multiple_of(2) {
+                414.
+            } else {
+                280.
+            };
+            input
+                .events
+                .push(mioui::Event::PointerMoved(mioui::pos2(415., y)));
+        }
         if let Some(pos) = std::env::var("MIO_POINTER").ok().and_then(|v| {
             let (x, y) = v.split_once(',')?;
-            Some(egui::pos2(x.parse().ok()?, y.parse().ok()?))
+            Some(mioui::pos2(x.parse().ok()?, y.parse().ok()?))
         }) {
-            input.events.push(egui::Event::PointerMoved(pos));
+            input.events.push(mioui::Event::PointerMoved(pos));
         }
     }
-    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        // 中性底色。毛玻璃由 DwmEnableBlurBehindWindow 在窗口底下提供，
-        // 各面板的半透明填充决定模糊透出多少；底色本身保持稳定灰阶，
-        // 面板间再小的缝隙也不会露出刺眼的原色壁纸。
-        self.pal().bg.to_normalized_gamma_f32()
+    fn clear_color(&self, _visuals: &mioui::Visuals) -> [f32; 4] {
+        if self.ui.backdrop.material() != crate::material::WindowMaterial::Solid {
+            [0.; 4]
+        } else {
+            self.pal().bg.to_normalized_gamma_f32()
+        }
     }
 
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &mioui::Context, frame: &mut mioui::desktop::Frame) {
         #[cfg(feature = "shot")]
-        if hooks::capture_popup(ctx) && hooks::env_os("MIO_PENDING_DEMO") {
+        let _sample = hooks::measure_update(ctx);
+        #[cfg(feature = "shot")]
+        if (crate::capture::capture(ctx) || hooks::capture_popup(ctx))
+            && hooks::env_os("MIO_PENDING_DEMO")
+        {
             // Only the screenshot harness populates the synthetic queue.
             self.task.quit_confirmed = true;
         }
@@ -1090,7 +1126,7 @@ impl eframe::App for App {
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
                 return;
             }
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            ctx.send_viewport_cmd(mioui::ViewportCommand::Close);
             return;
         }
         // 归档行右键菜单只属于解压页；翻页就收起，避免下次回来时凭空弹出
@@ -1108,6 +1144,7 @@ impl eframe::App for App {
                         self.sys.hwnd = Some(hwnd);
                         // 换了新句柄：样式、圆角、边框色都得重新下发
                         self.ui.chrome_applied = None;
+                        self.ui.backdrop = Default::default();
                         // 快捷 / 截图模式下任务窗口就是这扇根窗口，句柄直接跟着换。
                         if (self.quick || self.task_root) && self.taskwin.open {
                             self.taskwin.hwnd = Some(hwnd);
@@ -1119,9 +1156,24 @@ impl eframe::App for App {
             }
         }
         widgets::controls::motion::configure(ctx, self.ui.prefs.animations);
-        self.sync_chrome();
-        // 跟随系统：系统的深浅 / 强调色变了就跟着换（注册表 1s 节流）
+        ctx.set_frame_rate(mioui::FrameRate::from_hz(self.ui.prefs.frame_limit));
+        #[cfg(feature = "shot")]
+        if hooks::env_os("MIO_RENDER_PROBE") {
+            hooks::render_probe(ctx, frame);
+        }
+        let device = frame.graphics();
+        if device.fallback && self.sys.graphics.as_ref().is_none_or(|old| !old.fallback) {
+            self.toast("硬件加速不可用，已切换到 WARP 软件渲染", false);
+        }
+        self.sys.graphics = Some(device);
+        if ctx.input(|i| i.viewport().system_changed) {
+            self.sys.adapters = None;
+        }
+        if self.ui.page == Page::Engine && self.sys.adapters.is_none() {
+            self.sys.adapters = Some(frame.adapters().unwrap_or_default());
+        }
         self.sync_sys_theme(ctx);
+        self.sync_chrome();
         // 主题过渡：过渡中每帧用插值色板刷样式并请求重绘，直到完成。
         if self
             .ui
@@ -1157,7 +1209,7 @@ impl eframe::App for App {
             // （视觉检查的 task_root 同理，只为能截图）
             taskwin::render(self, ctx, &p);
         } else if self.pv_root && self.pv.open {
-            // 视觉检查：操作窗口画在根窗口上，eframe 截图才截得到
+            // 视觉检查：操作窗口画在根窗口上，MioUI 截图才截得到
             previewwin::render_root(self, ctx, &p);
         } else {
             // 标题栏、侧栏、工作区与覆盖层
@@ -1175,7 +1227,7 @@ impl eframe::App for App {
 
         if self.desk.quit && !self.pv.open {
             self.desk.quit = false;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            ctx.send_viewport_cmd(mioui::ViewportCommand::Close);
         }
         commands::remember_focus(ctx);
         edge_resize(ctx);
@@ -1187,7 +1239,7 @@ impl eframe::App for App {
     /// 退出前：任务还在跑就先打招呼（置取消标志），给工作线程一小会儿收尾——
     /// 临时文件的守卫在它自己的线程里，进程一退就没人删半截文件了。
     /// 最后落盘一次，保证「拖完滑块立刻关窗」也不丢设置。
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+    fn on_exit(&mut self) {
         if let Some(j) = &self.task.job {
             j.cancel();
             let t0 = Instant::now();

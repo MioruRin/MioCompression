@@ -28,7 +28,7 @@ pub fn file_icon(name: &str, folder: bool) -> Ic {
 
 // ---- 文件表：与归档管理列表（previewwin::table）同一款式 ----------------------
 /// The leading glyph identifies the item, while actions stay neutral and unframed.
-pub fn entry_glyph(painter: &egui::Painter, p: &Pal, at: Pos2, ic: Ic) {
+pub fn entry_glyph(painter: &mioui::Painter, p: &Pal, at: Pos2, ic: Ic) {
     object(painter, p, at, 19., ic);
 }
 
@@ -45,13 +45,13 @@ pub fn file_cols(right: f32, actions_w: f32) -> (f32, f32) {
 /// 文件表表头：名称 / 类型 / 大小。底色、字号与列位都和归档管理表头一致。
 pub fn file_head(ui: &mut Ui, p: &Pal, actions_w: f32) {
     let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, FILE_HEAD_H), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(mioui::vec2(w, FILE_HEAD_H), Sense::hover());
     paint_file_head(ui, p, rect, actions_w);
 }
 
 pub fn table_header(ui: &Ui, p: &Pal, r: Rect) {
     ui.painter().rect_filled(
-        r.shrink2(egui::vec2(0., 1.)),
+        r.shrink2(mioui::vec2(0., 1.)),
         theme::RADIUS,
         theme::mix(p.bg, p.text, if p.dark { 0.049 } else { 0.032 }),
     );
@@ -89,20 +89,28 @@ pub fn paint_file_head(ui: &Ui, p: &Pal, rect: Rect, actions_w: f32) {
 
 /// 文件行底：悬停浅底 + 底部内缩 16 的发丝线（同归档管理列表），返回悬停进度。
 pub fn file_row_bg(ui: &Ui, p: &Pal, rect: Rect) -> f32 {
-    let t = motion(
+    file_surface(ui, p, rect, false)
+}
+
+pub fn file_surface(ui: &Ui, p: &Pal, rect: Rect, selected: bool) -> f32 {
+    let state = Feedback::for_region(
         ui.ctx(),
         ui.next_auto_id().with("frow"),
         ui.rect_contains_pointer(rect),
-        Motion::Hover,
+        selected,
     );
     let painter = ui.painter();
-    if t > 0.001 {
-        painter.rect_filled(rect, theme::RADIUS, theme::alpha(p.text, (14.0 * t) as u8));
-    }
+    state.paint(
+        painter,
+        p,
+        rect.shrink2(mioui::vec2(0., 1.)),
+        SurfaceRole::Item,
+    );
+    let t = state.hover;
     painter.rect_filled(
         Rect::from_min_size(
-            rect.left_bottom() + egui::vec2(40., -1.),
-            egui::vec2((rect.width() - 40.).max(0.), 1.),
+            rect.left_bottom() + mioui::vec2(40., -1.),
+            mioui::vec2((rect.width() - 40.).max(0.), 1.),
         ),
         theme::RADIUS,
         theme::mix(p.bg, p.divider, 0.32),
@@ -145,11 +153,7 @@ pub fn source_location(
     } else {
         format!("{kind}   ·   ")
     };
-    let room = width
-        - ui.painter()
-            .layout_no_wrap(prefix.clone(), hint.clone(), p.text3)
-            .size()
-            .x;
+    let room = width - ui.painter().text_width(&prefix, &hint);
     let (detail, cropped) = if room < 36. {
         (
             ellipsize(ui, kind, &hint, width),
@@ -267,7 +271,7 @@ pub fn file_action(
     active: bool,
 ) -> Response {
     let (r, res) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
-    res.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    res.widget_info(|| mioui::WidgetInfo::labeled(mioui::WidgetType::Button, true, label));
     let hot = active || res.hovered() || res.has_focus();
     let t = motion(ui.ctx(), res.id.with("hot"), hot, Motion::Hover);
     let down = motion(
@@ -280,17 +284,17 @@ pub fn file_action(
     let idle = theme::mix(p.text3, p.text2, row);
     let color = theme::mix(idle, if remove { p.err } else { p.accent }, t);
     let bg = theme::alpha(if remove { p.err } else { p.accent }, 28);
-    let r = r.translate(egui::vec2(0., down));
+    let r = r.translate(mioui::vec2(0., down));
     ui.painter().rect_filled(r, theme::RADIUS, fade(bg, t));
     if let Some(ic) = ic {
         icon(ui.painter(), r.center(), 16., ic, color, 1.5, p.surface);
     } else {
         for dx in [-5., 0., 5.] {
             ui.painter()
-                .circle_filled(r.center() + egui::vec2(dx, 0.), 1.5, color);
+                .circle_filled(r.center() + mioui::vec2(dx, 0.), 1.5, color);
         }
     }
-    res.on_hover_cursor(egui::CursorIcon::PointingHand)
+    res.on_hover_cursor(mioui::CursorIcon::PointingHand)
         .on_hover_text(label)
 }
 
@@ -304,16 +308,12 @@ pub fn digest_row(ui: &mut Ui, p: &Pal, label: &str, value: &str) {
     let ack = acknowledged(ui, key, false);
     let start = rect.left_center();
     let (title, body) = if layout.1 {
-        (start, start + egui::vec2(82., 0.))
+        (start, start + mioui::vec2(82., 0.))
     } else {
-        (start - egui::vec2(0., 10.), start + egui::vec2(0., 10.))
+        (start - mioui::vec2(0., 10.), start + mioui::vec2(0., 10.))
     };
     let font = theme::mono(11.5);
-    let value_w = ui
-        .painter()
-        .layout_no_wrap(value.to_owned(), font.clone(), p.text)
-        .size()
-        .x;
+    let value_w = ui.painter().text_width(value, &font);
     let copy_x = if layout.1 {
         (body.x + value_w + 26.).min(rect.right() - 15.)
     } else {

@@ -28,6 +28,21 @@ jobs:
       - name: 格式检查
         run: cargo fmt --all -- --check
 
+      - name: 检查主程序与自解压的 UI 依赖
+        shell: pwsh
+        run: |
+          foreach ($path in 'Cargo.lock', 'sfx/Cargo.lock') {
+            if (Select-String -Path $path -Pattern '^name = "(egui([_-].*)?|eframe|epaint([_-].*)?|emath|ecolor|eglow|tiny-skia(-path)?|skia-safe|skia-bindings)"$') {
+              throw "Unexpected UI dependency in $path"
+            }
+            if (-not (Select-String -Path $path -Pattern '^name = "mioui"$')) {
+              throw "MioUI missing from $path"
+            }
+          }
+
+      - name: 自解压测试
+        run: cargo test --locked --manifest-path sfx/Cargo.toml --all-features
+
       - name: 编译检查
         run: cargo check --locked
 

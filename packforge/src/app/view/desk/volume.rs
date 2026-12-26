@@ -19,7 +19,7 @@ pub(super) fn row(
     format: Format,
     text: &mut String,
     value: &mut u32,
-) -> egui::Response {
+) -> mioui::Response {
     let max = format.vol_max_mb();
     let title = widgets::field_caption(ui, p, "分卷大小 (MB)");
     title
@@ -50,9 +50,9 @@ pub(super) fn row(
 
 #[test]
 fn volume_edit_keeps_position_and_draft() {
-    use egui::{Event, RawInput};
+    use mioui::{Event, RawInput};
     for (format, width, scale) in [(Format::Zip, 222., 1.), (Format::SevenZ, 328., 1.5)] {
-        let ctx = egui::Context::default();
+        let ctx = mioui::Context::default();
         ctx.set_pixels_per_point(scale);
         let mut text = String::new();
         let mut value = 0;
@@ -65,7 +65,7 @@ fn volume_edit_keeps_position_and_draft() {
                     ..Default::default()
                 },
                 |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                    mioui::CentralPanel::default().show(ctx, |ui| {
                         ui.set_width(width);
                         ui.spacing_mut().interact_size.y = theme::CONTROL_H;
                         let field = row(ui, &theme::pal(false), format, &mut text, &mut value);
@@ -97,11 +97,11 @@ fn volume_edit_keeps_position_and_draft() {
             frame(
                 vec![
                     Event::Key {
-                        key: egui::Key::A,
+                        key: mioui::Key::A,
                         physical_key: None,
                         pressed: true,
                         repeat: false,
-                        modifiers: egui::Modifiers::COMMAND
+                        modifiers: mioui::Modifiers::COMMAND
                     },
                     Event::Cut
                 ],

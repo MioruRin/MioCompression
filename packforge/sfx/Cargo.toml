@@ -3,9 +3,10 @@ name="mio-sfx"
 version="0.1.0"
 edition="2021"
 [features]
-shot = ["eframe/__screenshot"]
+shot = ["dep:image","mioui/capture"]
 [dependencies]
-eframe={version="0.31",default-features=false,features=["default_fonts","glow"]}
+mioui = { path = "../vendor/mioui", version = "=0.1.0", default-features = false, features = ["windows-d2d"] }
+image = { version="0.25", default-features=false, features=["png"], optional=true }
 rfd="0.15"
 tempfile="3.27"
 anyhow="1"
@@ -17,5 +18,9 @@ strip=true
 opt-level="s"
 panic="abort"
 
-[build-dependencies]
-kurbo="0.13.1"
+[profile.dev.package.mioui]
+opt-level = 2
+[profile.dev.package.ab_glyph_rasterizer]
+opt-level = 2
+[profile.dev.package.ttf-parser]
+opt-level = 2

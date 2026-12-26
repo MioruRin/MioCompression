@@ -3,7 +3,7 @@ use crate::{
     controls::{self, Pal, RADIUS},
     Choice,
 };
-use eframe::egui::{self, Align2, FontId, Sense, Stroke, StrokeKind, Ui, Vec2};
+use mioui::{Align2, FontId, Sense, Stroke, StrokeKind, Ui, Vec2};
 
 pub fn conflict(ui: &mut Ui, p: &Pal, mode: &mut Option<Choice>) {
     const ROWS: [(Option<Choice>, &str); 4] = [
@@ -27,7 +27,7 @@ pub fn conflict(ui: &mut Ui, p: &Pal, mode: &mut Option<Choice>) {
         p,
         |ui, r| {
             ui.painter().text(
-                r.left_center() + egui::vec2(controls::TEXT_INSET, 0.),
+                r.left_center() + mioui::vec2(controls::TEXT_INSET, 0.),
                 Align2::LEFT_CENTER,
                 ROWS[selected].1,
                 FontId::proportional(13.),
@@ -49,7 +49,7 @@ pub fn conflict(ui: &mut Ui, p: &Pal, mode: &mut Option<Choice>) {
                 controls::menu_background(
                     ui,
                     p,
-                    row.shrink2(egui::vec2(0., 1.)),
+                    row.shrink2(mioui::vec2(0., 1.)),
                     i == selected,
                     hot,
                     controls::motion::state(
@@ -75,7 +75,7 @@ pub fn conflict(ui: &mut Ui, p: &Pal, mode: &mut Option<Choice>) {
                     p.text,
                 );
                 if hit
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_cursor(mioui::CursorIcon::PointingHand)
                     .clicked()
                     || accept && cursor == Some(i)
                 {

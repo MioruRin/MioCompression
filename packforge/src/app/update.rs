@@ -7,7 +7,7 @@ impl App {
     ///
     /// WinHTTP 在断网时会一直阻塞到超时，放在 UI 线程上整窗都会僵住，
     /// 所以与右键菜单 / 文件关联同一套做法：线程 + 结果通道。
-    pub(crate) fn start_update(&mut self, ctx: &egui::Context) {
+    pub(crate) fn start_update(&mut self, ctx: &mioui::Context) {
         if matches!(self.ui.update, crate::update::State::Checking) {
             return;
         }
@@ -32,7 +32,7 @@ impl App {
     }
 
     /// 轮询检查结果。通道还空着就 150ms 后再来看一眼。
-    pub(super) fn poll_update(&mut self, ctx: &egui::Context) {
+    pub(super) fn poll_update(&mut self, ctx: &mioui::Context) {
         let Some(rx) = self.ui.update_rx.take() else {
             return;
         };

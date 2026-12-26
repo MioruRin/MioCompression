@@ -30,7 +30,7 @@ impl App {
     }
 
     /// 打开系统对话框并收结果。
-    pub(super) fn run_pick(&mut self, ctx: &egui::Context) {
+    pub(super) fn run_pick(&mut self, ctx: &mioui::Context) {
         if let Some((what, owner, rx)) = self.ui.pick_job.take() {
             let picked = match rx.try_recv() {
                 Ok(picked) => Some(picked),
@@ -140,7 +140,7 @@ impl App {
     /// 对话框的结果落回状态。
     pub(super) fn apply_pick(
         &mut self,
-        ctx: &egui::Context,
+        ctx: &mioui::Context,
         what: PendingPick,
         picked: sysdlg::Picked,
     ) {

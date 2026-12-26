@@ -23,6 +23,9 @@ pub struct Prefs {
     /// 浅色/深色跟随系统（`dark` 仍然记住上次手动选的，关掉开关就回到它）
     pub follow_dark: bool,
     pub animations: bool,
+    pub graphics: mioui::render::Options,
+    pub frame_limit: u16,
+    pub window_material: crate::material::WindowMaterial,
     pub file_icons: crate::icons::Family,
     /// 左侧导航是否收起成窄图标栏
     pub nav_collapsed: bool,
@@ -94,6 +97,9 @@ impl Default for Prefs {
             colors: Default::default(),
             follow_dark: false,
             animations: true,
+            graphics: Default::default(),
+            frame_limit: 0,
+            window_material: Default::default(),
             file_icons: Default::default(),
             nav_collapsed: false,
             options_width: 0,
@@ -201,6 +207,22 @@ impl Prefs {
                 _ if k.starts_with("colors_") => me.colors.load(&k[7..], v),
                 "follow_dark" => me.follow_dark = on,
                 "animations" => me.animations = on,
+                "render_mode" => {
+                    me.graphics.mode = match v {
+                        "hardware" => mioui::render::Acceleration::Hardware,
+                        "warp" => mioui::render::Acceleration::Software,
+                        _ => mioui::render::Acceleration::Auto,
+                    }
+                }
+                "gpu_adapter" => me.graphics.adapter = v.parse().ok(),
+                "frame_limit" => {
+                    me.frame_limit = v
+                        .parse()
+                        .ok()
+                        .filter(|n| matches!(n, 30 | 60 | 90 | 120 | 144 | 165 | 240))
+                        .unwrap_or(0)
+                }
+                "window_material" => me.window_material = crate::material::WindowMaterial::parse(v),
                 "file_icons" => me.file_icons = crate::icons::Family::parse(v),
                 // 只存 6 位；大小写、# 前缀、非法值都在这里洗掉
                 "nav_collapsed" => me.nav_collapsed = on,
@@ -273,6 +295,9 @@ impl Prefs {
             colors,
             follow_dark,
             animations,
+            graphics,
+            frame_limit,
+            window_material,
             file_icons,
             nav_collapsed,
             options_width,
@@ -360,7 +385,7 @@ impl Prefs {
              # 删掉本文件即恢复默认\n\
              schema_version={}\n\
              dark={}\n\
-             animations={}\nfollow_dark={}\nfile_icons={}\n\
+             animations={}\nrender_mode={}\ngpu_adapter={}\nframe_limit={}\nfollow_dark={}\nwindow_material={}\nfile_icons={}\n\
              nav_collapsed={}\n\
              options_width={}\n\
              open_after={}\n\
@@ -388,7 +413,15 @@ impl Prefs {
             SCHEMA_VERSION,
             self.dark as u8,
             self.animations as u8,
+            match self.graphics.mode {
+                mioui::render::Acceleration::Auto=>"auto",
+                mioui::render::Acceleration::Hardware=>"hardware",
+                mioui::render::Acceleration::Software=>"warp",
+            },
+            self.graphics.adapter.map(|id| id.to_string()).unwrap_or_default(),
+            self.frame_limit,
             self.follow_dark as u8,
+            self.window_material.key(),
             self.file_icons.key(),
             self.nav_collapsed as u8,
             self.options_width,
@@ -581,6 +614,49 @@ mod tests {
         );
         assert_eq!(p.format, "zip");
         assert!(!p.save_pw && !p.dark);
+    }
+
+    #[test]
+    fn renderer_prefs_compatible_and_merge() {
+        use mioui::render::{Acceleration, Options};
+        let old = Prefs::parse_text("render_mode=x\ngpu_adapter=oops\nframe_limit=5000");
+        assert_eq!(old.graphics, Options::default());
+        assert_eq!(old.frame_limit, 0);
+        for mode in [
+            Acceleration::Hardware,
+            Acceleration::Software,
+            Acceleration::Auto,
+        ] {
+            let mut graphics = old.clone();
+            graphics.graphics = Options {
+                mode,
+                adapter: Some(u64::MAX),
+            };
+            let mut limit = old.clone();
+            limit.frame_limit = 120;
+            let disk = graphics.merge_into(&old, limit);
+            let saved = Prefs::parse_text(&disk.encode());
+            assert_eq!(saved.graphics, graphics.graphics);
+            assert_eq!(saved.frame_limit, 120);
+        }
+    }
+    #[test]
+    fn backdrop_round_trip_and_concurrent_merge() {
+        use crate::material::WindowMaterial;
+        let old = Prefs::default();
+        assert_eq!(
+            Prefs::parse_text("window_material=unsupported").window_material,
+            WindowMaterial::Solid
+        );
+        for m in WindowMaterial::ALL {
+            let mut current = old.clone();
+            current.window_material = m;
+            assert_eq!(Prefs::parse_text(&current.encode()).window_material, m);
+            let mut other = old.clone();
+            other.dark = !old.dark;
+            assert_eq!(other.merge_into(&old, current.clone()).window_material, m);
+            assert_eq!(current.merge_into(&old, other).window_material, m);
+        }
     }
 
     #[test]

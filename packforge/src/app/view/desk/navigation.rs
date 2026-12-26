@@ -1,21 +1,21 @@
 //! 主导航与设置分页。
 use super::*;
-pub(in crate::app::view) fn nav(app: &mut App, ctx: &egui::Context, p: &Pal) {
+pub(in crate::app::view) fn nav(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     let can_expand = ctx.screen_rect().width() >= theme::WIDE_WINDOW;
     let wide = can_expand && !app.ui.nav_collapsed;
     let phase = widgets::panel_motion(ctx, "main-nav-width", wide);
-    let opacity = egui::remap_clamp(phase, 0.6..=1., 0.0..=1.);
+    let opacity = mioui::remap_clamp(phase, 0.6..=1., 0.0..=1.);
     let rail = p.sidebar_palette();
-    egui::SidePanel::left("rail")
-        .resizable(false)
+    mioui::SidePanel::left("rail")
         .exact_width(64. + (theme::NAV_WIDTH - 64.) * phase)
         .show_separator_line(false)
         .frame(
             Frame::new()
-                .fill(rail.surface)
+                .fill(app.shell_fill(p))
                 .inner_margin(widgets::rail_margin(ctx.available_rect().height())),
         )
         .show(ctx, |ui| {
+            ui.set_display_cache(Some(&app.ui.page_labels));
             let p = &rail;
             let page = app.ui.page;
             use widgets::RailRole;
@@ -60,7 +60,7 @@ pub(in crate::app::view) fn nav(app: &mut App, ctx: &egui::Context, p: &Pal) {
                     app.ui.page = pg;
                 }
             }
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            ui.with_layout(mioui::Layout::bottom_up(mioui::Align::Min), |ui| {
                 let (settings, toggle) = nav.footer(ui, active == RailRole::Settings);
                 if settings {
                     app.ui.page = Page::Settings;
@@ -163,11 +163,11 @@ pub(super) fn general(app: &mut App, ui: &mut Ui, p: &Pal) {
                     column.horizontal(|ui| {
                         ui.set_min_height(36.);
                         ui.label(
-                            egui::RichText::new(*action)
+                            mioui::RichText::new(*action)
                                 .font(theme::ui(13.))
                                 .color(p.text2),
                         );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
                             widgets::keycap(ui, p, keys)
                         });
                     });

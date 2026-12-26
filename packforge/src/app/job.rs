@@ -32,7 +32,7 @@ impl App {
         winfx::attention(self.taskwin.hwnd.or(self.sys.hwnd).unwrap_or(0));
     }
 
-    pub(super) fn start(&mut self, ctx: &egui::Context) {
+    pub(super) fn start(&mut self, ctx: &mioui::Context) {
         if self.quick && self.busy() {
             return;
         }
@@ -179,7 +179,7 @@ impl App {
         record
     }
 
-    pub(super) fn launch_job(&mut self, ctx: &egui::Context, record: PendingJob) {
+    pub(super) fn launch_job(&mut self, ctx: &mioui::Context, record: PendingJob) {
         if record.elevated {
             self.request_elevation(ctx, record);
         } else {
@@ -236,7 +236,7 @@ impl App {
         ));
     }
 
-    pub(super) fn poll(&mut self, ctx: &egui::Context) {
+    pub(super) fn poll(&mut self, ctx: &mioui::Context) {
         let mut events = Vec::new();
         if let Some(job) = &self.task.job {
             while let Ok(e) = job.rx.try_recv() {

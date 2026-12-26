@@ -1,6 +1,6 @@
 [package]
 name = "miocompression"
-version = "0.9.0"
+version = "1.0.0"
 edition = "2021"
 description = "MioCompression - 现代多核硬件加速压缩工具"
 authors = ["MioruRin"]
@@ -14,16 +14,11 @@ path = "src/main.rs"
 # 保留控制台窗口，便于运行 --selftest 查看输出
 console = []
 # 渲染两帧后保存 PNG 并退出（用于自动化视觉检查）
-shot = ["eframe/__screenshot"]
+shot = ["mioui/capture"]
+profiling = ["shot","mioui/profiling"]
 
 [dependencies]
-eframe = { version = "0.31", default-features = false, features = [
-    "default_fonts",
-    "glow",
-    "wayland",
-    "x11",
-] }
-egui = "0.31"
+mioui = { path = "vendor/mioui", version = "=0.1.0", default-features = false, features = ["windows-d2d"] }
 
 rayon = "1.10"
 num_cpus = "1.16"
@@ -97,8 +92,6 @@ windows-sys = { version = "0.59", features = [
 sevenz-rust2 = { version = "0.27.0", default-features = false, features = ["aes256", "brotli", "bzip2", "deflate", "lz4", "ppmd", "util", "zstd"] }
 tempfile = "3.27.0"
 
-[build-dependencies]
-kurbo = "0.13.1"
 
 [profile.release]
 opt-level = 3
@@ -107,3 +100,10 @@ lto = "thin"
 codegen-units = 16
 panic = "abort"
 strip = true
+
+[profile.dev.package.mioui]
+opt-level = 2
+[profile.dev.package.ab_glyph_rasterizer]
+opt-level = 2
+[profile.dev.package.ttf-parser]
+opt-level = 2

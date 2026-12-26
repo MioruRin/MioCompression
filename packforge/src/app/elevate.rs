@@ -37,7 +37,7 @@ impl App {
     /// 不继承环境变量，密码又不能进命令行），子进程按状态文件回传进度。
     /// 详见 `engine::elevate::JobSpec`。
     /// `ShellExecuteEx` 放在工作线程：它要等用户在 UAC 对话框上点确认，同步跑会卡住界面。
-    pub(super) fn request_elevation(&mut self, ctx: &egui::Context, record: queue::PendingJob) {
+    pub(super) fn request_elevation(&mut self, ctx: &mioui::Context, record: queue::PendingJob) {
         if self.task.elev_rx.is_some() || self.task.elev.is_some() {
             return;
         }
@@ -110,7 +110,7 @@ impl App {
     }
 
     /// UAC 对话框有结果了：拿到进程句柄就把任务窗口摆出来开始显示进度。
-    pub(super) fn poll_elev_start(&mut self, ctx: &egui::Context) {
+    pub(super) fn poll_elev_start(&mut self, ctx: &mioui::Context) {
         let Some(rx) = self.task.elev_rx.take() else {
             return;
         };
@@ -217,7 +217,7 @@ impl App {
     }
 
     /// 提权任务进行中：读状态文件还原进度，转交同名冲突，子进程退出后收尾。
-    pub(super) fn poll_elev(&mut self, ctx: &egui::Context) {
+    pub(super) fn poll_elev(&mut self, ctx: &mioui::Context) {
         let Some(elev) = &self.task.elev else {
             return;
         };

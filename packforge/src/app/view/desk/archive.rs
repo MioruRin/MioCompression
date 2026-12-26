@@ -28,7 +28,7 @@ pub(super) fn archive(app: &mut App, ui: &mut Ui, p: &Pal) {
                 );
             }
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 2.;
             let src = app.desk.source.clone();
             ui.add_enabled_ui(!app.busy(), |ui| {
@@ -186,7 +186,7 @@ pub(super) fn archive(app: &mut App, ui: &mut Ui, p: &Pal) {
                         let hit = rect.with_max_x(rect.right() - 46.);
                         let open = ui
                             .interact(hit, ui.id().with(("entry", i)), Sense::click())
-                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            .on_hover_cursor(mioui::CursorIcon::PointingHand);
                         let open = if cropped {
                             open.on_hover_text(&path)
                         } else {
@@ -195,12 +195,12 @@ pub(super) fn archive(app: &mut App, ui: &mut Ui, p: &Pal) {
                         .clicked();
                         if *file {
                             let mut actions = ui.new_child(
-                                egui::UiBuilder::new()
+                                mioui::UiBuilder::new()
                                     .max_rect(
                                         rect.with_min_x(rect.right() - 46.)
                                             .with_max_x(rect.right() - 4.),
                                     )
-                                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                                    .layout(mioui::Layout::right_to_left(mioui::Align::Center)),
                             );
                             if widgets::file_action(
                                 &mut actions,
@@ -276,7 +276,7 @@ pub(super) fn archive(app: &mut App, ui: &mut Ui, p: &Pal) {
 fn reading(ui: &mut Ui, p: &Pal) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.;
-        ui.add(egui::Spinner::new().size(14.));
+        ui.add(mioui::Spinner::new().size(14.));
         caption(ui, p, "正在读取目录…");
     });
 }

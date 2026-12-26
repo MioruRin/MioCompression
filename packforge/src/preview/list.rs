@@ -433,7 +433,13 @@ pub fn zip_dir(path: &Path, dir: &str, offset: usize, tx: &Sender<DirMsg>) {
     let mut ar = match zip::ZipArchive::new(std::io::BufReader::new(f)) {
         Ok(a) => a,
         Err(e) => {
-            let _ = tx.send(DirMsg::Failed(format!("不是有效的 ZIP：{e}")));
+            let detail = match e {
+                zip::result::ZipError::InvalidArchive(_) => {
+                    "未能读取 ZIP 目录，请检查文件是否完整或缺少分卷。".to_owned()
+                }
+                other => format!("读取 ZIP 失败：{other}"),
+            };
+            let _ = tx.send(DirMsg::Failed(detail));
             return;
         }
     };

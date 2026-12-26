@@ -1,0 +1,49 @@
+[package]
+name = "mioui"
+version = "0.1.0"
+edition = "2021"
+description = "Mio UI portable interface, controls and native window host"
+publish = false
+
+[features]
+default = []
+profiling = []
+desktop = [
+    "dep:winit", "dep:raw-window-handle", "dep:windows-sys",
+]
+windows-d2d = [
+    "desktop", "windows/implement", "dep:windows-core",
+    "windows/Foundation_Numerics", "windows/Win32_Graphics_Direct2D_Common",
+    "windows/Win32_Graphics_Direct3D11", "windows/Win32_Graphics_Direct3D",
+    "windows/Win32_Graphics_DirectWrite", "windows/Win32_Graphics_Dxgi_Common",
+    "windows/Win32_Graphics_DirectComposition", "windows/Win32_System_Com",
+]
+capture = ["desktop"]
+
+[[example]]
+name = "gallery"
+required-features = ["windows-d2d"]
+
+[[example]]
+name = "native_probe"
+required-features = ["windows-d2d"]
+
+[dependencies]
+ab_glyph = "0.2"
+raw-window-handle = {version = "0.6", optional = true}
+
+[target.'cfg(windows)'.dependencies]
+windows-core = { version = "0.58", optional = true }
+windows = { version = "0.58", features = ["UI_ViewManagement","Win32_Foundation","Win32_Graphics_Dwm","Win32_UI_Controls"] }
+windows-sys = {version = "0.59", optional = true, features = ["Win32_Foundation","Win32_Graphics_Gdi","Win32_UI_Shell","Win32_System_DataExchange","Win32_System_Memory","Win32_UI_WindowsAndMessaging"]}
+winit = {version="0.30", optional=true, default-features=false, features=["rwh_06"]}
+
+[profile.dev.package.ttf-parser]
+opt-level = 2
+[profile.dev.package.ab_glyph_rasterizer]
+opt-level = 2
+[profile.dev.package.mioui]
+opt-level = 2
+
+[build-dependencies]
+kurbo="0.13.1"

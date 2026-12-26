@@ -1,13 +1,13 @@
 //! 绝对定位绘制层。
 //!
-//! egui 的布局系统没有盒模型：`ui.horizontal/vertical` 每嵌套一层就叠一次
+//! mioui 的布局系统没有盒模型：`ui.horizontal/vertical` 每嵌套一层就叠一次
 //! `item_spacing`，再叠上取整误差，嵌套七八层之后左右边距就对不齐了；文字又按
 //! 行框居中，中文「字大行松」，标题和副标题永远贴在一起。
 //!
 //! 所以页面层不用它：按设计稿坐标直接画，间距只取 4/8/12/16/24 这几档，
 //! 横坐标以 1000 为设计宽、按窗口实际宽度映射，纵向保持 1:1。
 
-use egui::{
+use mioui::{
     Align2, Color32, CornerRadius, FontId, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
     Vec2,
 };
@@ -52,7 +52,7 @@ pub struct Sk<'a, 'b> {
 // ---- 滚动 ----------------------------------------------------------------
 //
 // 主界面页面、任务窗口的两页、卡内清单共用同一套：滚轮只吃「指针在自己视口内、
-// 内容确实超出」的那些，滚动条自己画、自己抓。egui 的 ScrollArea 在「先 allocate
+// 内容确实超出」的那些，滚动条自己画、自己抓。mioui 的 ScrollArea 在「先 allocate
 // 再自绘」的组合里会把内容放到错误的 y 上；浮动条又只有 3px 宽，鼠标基本抓不住。
 
 /// 滑块的可抓半宽：条本身 3px，鼠标左右各 7px 都算命中。
@@ -73,7 +73,7 @@ pub struct ScrollPos {
     pub acted: bool,
     view: Rect,
     bar_x: f32,
-    key: egui::Id,
+    key: mioui::Id,
 }
 
 impl ScrollPos {
@@ -180,7 +180,7 @@ fn scroll_drag(
     view: Rect,
     off: f32,
     max: f32,
-    key: egui::Id,
+    key: mioui::Id,
     bar_x: f32,
 ) -> (f32, bool) {
     if max <= 0.5 {
@@ -192,7 +192,7 @@ fn scroll_drag(
     );
     let resp = ui.interact(strip, key.with("bar"), Sense::click_and_drag());
     if resp.hovered() || resp.dragged() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+        ui.ctx().set_cursor_icon(mioui::CursorIcon::ResizeVertical);
     }
     let Some(q) = ui.ctx().pointer_latest_pos() else {
         return (off, false);
@@ -239,14 +239,14 @@ fn scroll_draw(ui: &Ui, pal: &Pal, sp: &ScrollPos, off: f32) {
         hot,
         widgets::Motion::Hover,
     );
-    let scroll = ui.spacing().scroll;
-    let width = egui::lerp(scroll.floating_width..=scroll.bar_width, t);
+    let scroll = &ui.spacing().scroll;
+    let width = mioui::lerp(scroll.floating_width..=scroll.bar_width, t);
     let idle = if ui.rect_contains_pointer(view) {
         scroll.active_handle_opacity
     } else {
         scroll.dormant_handle_opacity
     };
-    let opacity = egui::lerp(idle..=scroll.interact_handle_opacity, t);
+    let opacity = mioui::lerp(idle..=scroll.interact_handle_opacity, t);
     let p = ui.painter().with_clip_rect(view.intersect(ui.clip_rect()));
     let track = scroll_track(view);
     let radius = CornerRadius::same(theme::RADIUS);
@@ -303,14 +303,14 @@ impl<'a, 'b> Sk<'a, 'b> {
         Rect::from_min_size(Pos2::new(self.x(x), self.y(y)), Vec2::new(self.w(w), h))
     }
 
-    pub(super) fn id(&self, r: Rect) -> egui::Id {
+    pub(super) fn id(&self, r: Rect) -> mioui::Id {
         self.ui
             .id()
             .with((r.left().to_bits(), r.top().to_bits(), r.width().to_bits()))
     }
 
     // ---- 基础绘制 --------------------------------------------------------
-    pub fn painter(&self) -> egui::Painter {
+    pub fn painter(&self) -> mioui::Painter {
         self.ui.painter().with_clip_rect(self.clip)
     }
 
@@ -333,14 +333,14 @@ impl<'a, 'b> Sk<'a, 'b> {
         x: f32,
         y: f32,
         anchor: Align2,
-        s: impl ToString,
+        s: impl AsRef<str>,
         font: FontId,
         color: Color32,
     ) {
-        self.painter().text(
+        self.painter().text_ref(
             Pos2::new(self.x(x), self.y(y)),
             anchor,
-            s.to_string(),
+            s.as_ref(),
             font,
             color,
         );
@@ -360,11 +360,7 @@ impl<'a, 'b> Sk<'a, 'b> {
     }
 
     pub fn measure(&self, s: &str, font: &FontId) -> f32 {
-        self.ui
-            .fonts(|f| f.layout_no_wrap(s.to_owned(), font.clone(), Color32::WHITE))
-            .size()
-            .x
-            / self.k
+        self.ui.fonts(|f| f.text_width(s, font)) / self.k
     }
 
     pub fn icon(&self, center: Pos2, size: f32, ic: Ic, color: Color32, sw: f32, bg: Color32) {
@@ -384,8 +380,14 @@ impl<'a, 'b> Sk<'a, 'b> {
     // 密码库行尾的「填入 / 显示 / 编辑 / 删除」是标准样式：
     // 无边框、24 高、悬停显示细线、文字 11.5、动作间距 2。
     // 新增的行内入口（打开 / 清空 / 当前目录 …）一律走这两个方法，别再各画一套。
-    pub fn text_action(&self, r: Rect, id: egui::Id, label: &str, enabled: bool) -> egui::Response {
-        let resp = self.ui.interact(r, id, egui::Sense::click());
+    pub fn text_action(
+        &self,
+        r: Rect,
+        id: mioui::Id,
+        label: &str,
+        enabled: bool,
+    ) -> mioui::Response {
+        let resp = self.ui.interact(r, id, mioui::Sense::click());
         let hv = if enabled {
             widgets::action_motion(&resp)
         } else {
@@ -407,14 +409,14 @@ impl<'a, 'b> Sk<'a, 'b> {
         if enabled && resp.hovered() {
             self.ui
                 .ctx()
-                .set_cursor_icon(egui::CursorIcon::PointingHand);
+                .set_cursor_icon(mioui::CursorIcon::PointingHand);
         }
         resp
     }
 
     /// 只有图标的行内动作，末尾删除键用；`hot` 是 hover 时的强调色。
-    pub fn icon_action(&self, r: Rect, id: egui::Id, ic: Ic, hot: Color32) -> egui::Response {
-        let resp = self.ui.interact(r, id, egui::Sense::click());
+    pub fn icon_action(&self, r: Rect, id: mioui::Id, ic: Ic, hot: Color32) -> mioui::Response {
+        let resp = self.ui.interact(r, id, mioui::Sense::click());
         let hv = widgets::action_motion(&resp);
         if hv > 0.001 {
             self.fill(
@@ -435,7 +437,7 @@ impl<'a, 'b> Sk<'a, 'b> {
         if resp.hovered() {
             self.ui
                 .ctx()
-                .set_cursor_icon(egui::CursorIcon::PointingHand);
+                .set_cursor_icon(mioui::CursorIcon::PointingHand);
         }
         resp
     }
@@ -471,7 +473,7 @@ impl<'a, 'b> Sk<'a, 'b> {
         if resp.hovered() {
             self.ui
                 .ctx()
-                .set_cursor_icon(egui::CursorIcon::PointingHand);
+                .set_cursor_icon(mioui::CursorIcon::PointingHand);
         }
         resp
     }
@@ -506,14 +508,14 @@ impl<'a, 'b> Sk<'a, 'b> {
         if resp.hovered() {
             self.ui
                 .ctx()
-                .set_cursor_icon(egui::CursorIcon::PointingHand);
+                .set_cursor_icon(mioui::CursorIcon::PointingHand);
         }
         resp
     }
 
     /// 绝对定位的滚动列表：返回当前应当绘制的行的矩形（已扣掉滚动偏移）。
     ///
-    /// egui 的 ScrollArea 在「先 allocate 再自绘」的组合里会把内容放到错误的 y 上，
+    /// mioui 的 ScrollArea 在「先 allocate 再自绘」的组合里会把内容放到错误的 y 上，
     /// 这里索性自己算偏移：滚轮、裁剪、滚动条都由我们控制。
     pub fn scroll_rows(
         &mut self,
@@ -551,14 +553,14 @@ impl<'a, 'b> Sk<'a, 'b> {
 
 /// 覆盖层用的 Ui：直接挂到 Foreground 图层。
 ///
-/// 不能用 `egui::Area`——它在首帧的 sizing pass 里会把画笔永久标记为「渐变到透明」，
+/// 不能用 `mioui::Area`——它在首帧的 sizing pass 里会把画笔永久标记为「渐变到透明」，
 /// 之后 `set_opacity` 也救不回来，弹窗在自己实现的淡入动画里就整层消失了。
-pub fn overlay_ui(ctx: &egui::Context, id: &str, rect: Rect) -> Ui {
-    let lid = egui::LayerId::new(egui::Order::Foreground, egui::Id::new(id));
-    let mut ui = egui::Ui::new(
+pub fn overlay_ui(ctx: &mioui::Context, id: &str, rect: Rect) -> Ui {
+    let lid = mioui::LayerId::new(mioui::Order::Foreground, mioui::Id::new(id));
+    let mut ui = mioui::Ui::new(
         ctx.clone(),
-        egui::Id::new((id, "ui")),
-        egui::UiBuilder::new().layer_id(lid).max_rect(rect),
+        mioui::Id::new((id, "ui")),
+        mioui::UiBuilder::new().layer_id(lid).max_rect(rect),
     );
     ui.set_clip_rect(rect);
     ui

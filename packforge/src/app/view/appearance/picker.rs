@@ -1,5 +1,5 @@
 use super::*;
-use egui::{ecolor::Hsva, vec2, Color32, Id, Ui};
+use mioui::{vec2, Color32, Hsva, Id, Ui};
 
 // The picker operates on display RGB, matching the hex and byte fields.
 fn hsv(c: Color32) -> Hsva {
@@ -43,8 +43,8 @@ pub(super) fn swatch(
 ) -> bool {
     let id = uid.with("picker");
     let (r, mut hit) = ui.allocate_exact_size(Vec2::splat(theme::CONTROL_H), Sense::click());
-    hit = hit.on_hover_cursor(egui::CursorIcon::PointingHand);
-    hit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+    hit = hit.on_hover_cursor(mioui::CursorIcon::PointingHand);
+    hit.widget_info(|| mioui::WidgetInfo::labeled(mioui::WidgetType::Button, true, name));
     if hit.clicked() {
         ui.memory_mut(|m| m.toggle_popup(id));
     }
@@ -69,7 +69,7 @@ pub(super) fn swatch(
                 },
             ),
         ),
-        egui::StrokeKind::Inside,
+        mioui::StrokeKind::Inside,
     );
     if !open || !ui.is_rect_visible(r) {
         if open {
@@ -83,34 +83,34 @@ pub(super) fn swatch(
         inherited: !local,
         hsv: hsv(*color),
     });
-    let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let escape = ui.input(|i| i.key_pressed(mioui::Key::Escape));
     let screen = ui.ctx().screen_rect();
     let above = r.top() - screen.top();
     let below = screen.bottom() - r.bottom();
     let side = if below < 310. && above > below {
-        egui::AboveOrBelow::Above
+        mioui::AboveOrBelow::Above
     } else {
-        egui::AboveOrBelow::Below
+        mioui::AboveOrBelow::Below
     };
     hit.rect = hit.rect.expand2(vec2(0., 5.));
     let mut restore = escape;
-    egui::popup::popup_above_or_below_widget(
+    mioui::popup::popup_above_or_below_widget(
         ui,
         id,
         &hit,
         side,
-        egui::PopupCloseBehavior::CloseOnClickOutside,
+        mioui::PopupCloseBehavior::CloseOnClickOutside,
         |ui| {
-            egui::Frame::new().inner_margin(9).show(ui, |ui| {
+            mioui::Frame::new().inner_margin(9).show(ui, |ui| {
                 ui.set_width(248.);
                 ui.spacing_mut().item_spacing = vec2(8., 10.);
                 ui.horizontal(|ui| {
                     ui.label(
-                        egui::RichText::new(name)
+                        mioui::RichText::new(name)
                             .font(theme::semibold(14.))
                             .color(p.text),
                     );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
                         let (rect, close) = ui.allocate_exact_size(vec2(24., 24.), Sense::click());
                         widgets::icon(
                             ui.painter(),
@@ -122,7 +122,7 @@ pub(super) fn swatch(
                             p.card,
                         );
                         if close
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_cursor(mioui::CursorIcon::PointingHand)
                             .clicked()
                         {
                             ui.memory_mut(|m| m.close_popup());
@@ -142,12 +142,12 @@ pub(super) fn swatch(
                         pair,
                         theme::RADIUS,
                         Stroke::new(1., p.divider),
-                        egui::StrokeKind::Inside,
+                        mioui::StrokeKind::Inside,
                     );
                     ui.painter()
                         .vline(pair.center().x, pair.y_range(), Stroke::new(1., p.card));
                     if hit
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_cursor(mioui::CursorIcon::PointingHand)
                         .on_hover_text("左侧为原色，右侧为当前颜色。点击恢复原色")
                         .clicked()
                     {
@@ -178,7 +178,7 @@ pub(super) fn swatch(
                     for (i, label) in ["R", "G", "B"].iter().enumerate() {
                         let mut bytes = color.to_array();
                         ui.label(
-                            egui::RichText::new(*label)
+                            mioui::RichText::new(*label)
                                 .font(theme::mono(12.))
                                 .color(p.text2),
                         );
@@ -231,7 +231,7 @@ fn edit<T>(
         ui,
         p,
         width,
-        egui::TextEdit::singleline(&mut text).id(id).char_limit(9),
+        mioui::TextEdit::singleline(&mut text).id(id).char_limit(9),
     );
     let parsed = parse(&text);
     if field.has_focus() {
@@ -246,7 +246,7 @@ fn edit<T>(
 }
 
 fn gradient(ui: &Ui, r: Rect, left: Color32, right: Color32, vertical: bool) {
-    let mut mesh = egui::Mesh::default();
+    let mut mesh = mioui::Mesh::default();
     mesh.colored_vertex(r.left_top(), left);
     mesh.colored_vertex(r.right_top(), if vertical { left } else { right });
     mesh.colored_vertex(r.right_bottom(), right);
@@ -260,17 +260,17 @@ fn spectrum(ui: &mut Ui, hsv: &mut Hsva) {
     let (area, sv) = ui.allocate_exact_size(vec2(248., 132.), Sense::click_and_drag());
     let (strip, hue) = ui.allocate_exact_size(vec2(248., 14.), Sense::click_and_drag());
     if let Some(pos) = sv
-        .on_hover_cursor(egui::CursorIcon::Crosshair)
+        .on_hover_cursor(mioui::CursorIcon::Crosshair)
         .interact_pointer_pos()
     {
-        hsv.s = egui::remap_clamp(pos.x, area.x_range(), 0.0..=1.);
-        hsv.v = egui::remap_clamp(pos.y, area.y_range(), 1.0..=0.);
+        hsv.s = mioui::remap_clamp(pos.x, area.x_range(), 0.0..=1.);
+        hsv.v = mioui::remap_clamp(pos.y, area.y_range(), 1.0..=0.);
     }
     if let Some(pos) = hue
-        .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
+        .on_hover_cursor(mioui::CursorIcon::ResizeHorizontal)
         .interact_pointer_pos()
     {
-        hsv.h = egui::remap_clamp(pos.x, strip.x_range(), 0.0..=1.);
+        hsv.h = mioui::remap_clamp(pos.x, strip.x_range(), 0.0..=1.);
     }
     let pure = |h| rgb(Hsva::new(h, 1., 1., 1.));
     gradient(ui, area, Color32::WHITE, pure(hsv.h), false);
@@ -327,8 +327,8 @@ mod tests {
 
     #[test]
     fn escape_restores_inherited_color_and_outside_click_keeps_edits() {
-        use egui::{Event, Key, Modifiers, PointerButton, RawInput};
-        let ctx = egui::Context::default();
+        use mioui::{Event, Key, Modifiers, PointerButton, RawInput};
+        let ctx = mioui::Context::default();
         theme::install_fonts(&ctx);
         let p = theme::pal(false);
         theme::apply_style(&ctx, &p);
@@ -343,7 +343,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                    mioui::CentralPanel::default().show(ctx, |ui| {
                         ui.horizontal(|ui| {
                             restore = swatch(ui, &p, uid, "页面背景", color, false);
                         });
@@ -375,7 +375,7 @@ mod tests {
             ctx.memory_mut(|m| m.open_popup(popup));
             frame(&mut color, vec![]);
             frame(&mut color, vec![]);
-            frame(&mut color, click(egui::pos2(155., 180.)));
+            frame(&mut color, click(mioui::pos2(155., 180.)));
             assert_ne!(color, p.bg);
             let edited = color;
             if cancel {
@@ -391,7 +391,7 @@ mod tests {
                 ));
                 assert_eq!(color, p.bg);
             } else {
-                assert!(!frame(&mut color, click(egui::pos2(550., 490.))));
+                assert!(!frame(&mut color, click(mioui::pos2(550., 490.))));
                 assert_eq!(color, edited);
             }
             assert!(!ctx.memory(|m| m.is_popup_open(popup)));

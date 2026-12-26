@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn integrate(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
+pub(super) fn integrate(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
     poll_assoc(app, ui.ctx());
     #[cfg(feature = "shot")]
     if app.ui.assoc_cache.is_none() {
@@ -38,15 +38,15 @@ pub(super) fn integrate(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     let assoc_busy = app.ui.assoc_job.is_some() || !app.ui.assoc_queue.is_empty();
 
     let defaults = ui
-        .data(|d| d.get_temp::<bool>(egui::Id::new("assoc-tab")))
+        .data(|d| d.get_temp::<bool>(mioui::Id::new("assoc-tab")))
         .unwrap_or(false);
     #[cfg(feature = "shot")]
     let defaults = defaults || std::env::var_os("MIO_ASSOC_TAB").is_some();
     let mut tab = defaults;
     // 二级导航与页面标题左对齐，计数靠右。
     ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), 34.),
-        egui::Layout::left_to_right(egui::Align::Center),
+        mioui::vec2(ui.available_width(), 34.),
+        mioui::Layout::left_to_right(mioui::Align::Center),
         |ui| {
             ui.spacing_mut().item_spacing.x = 12.;
             if let Some(i) = widgets::segmented_choice(
@@ -59,7 +59,7 @@ pub(super) fn integrate(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
             ) {
                 tab = i == 1;
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
                 let count = if tab { &def } else { &reg }.iter().filter(|x| **x).count();
                 ui.colored_label(
                     p.text2,
@@ -74,7 +74,7 @@ pub(super) fn integrate(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
             });
         },
     );
-    ui.data_mut(|d| d.insert_temp(egui::Id::new("assoc-tab"), tab));
+    ui.data_mut(|d| d.insert_temp(mioui::Id::new("assoc-tab"), tab));
     let mut formats = widgets::scroll_stage(ui, "association-group", tab as usize);
     formats.scope(|ui| {
         widgets::description(
@@ -107,7 +107,7 @@ pub(super) fn integrate(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
                 if tab {
                     open_settings =
                         widgets::quiet_action(ui, p, "Windows 默认应用", false).clicked();
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
                         clear_all_default =
                             widgets::quiet_action(ui, p, "全部还原", false).clicked();
                         set_all_default =
@@ -120,7 +120,7 @@ pub(super) fn integrate(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
                     } else {
                         "关联所有格式"
                     };
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
                         do_unregister =
                             widgets::quiet_action(ui, p, "移除全部关联", true).clicked();
                         do_register = widgets::quiet_action(ui, p, label, false).clicked();
@@ -134,15 +134,15 @@ pub(super) fn integrate(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     widgets::hairline(ui, p);
     ui.add_space(6.);
     ui.scope(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(16., 2.);
+        ui.spacing_mut().item_spacing = mioui::vec2(16., 2.);
         ui.horizontal(|ui| {
             ui.label(
-                egui::RichText::new("资源管理器右键菜单")
+                mioui::RichText::new("资源管理器右键菜单")
                     .font(theme::semibold(13.))
                     .color(p.text),
             );
             ui.label(
-                egui::RichText::new(if menu_ok {
+                mioui::RichText::new(if menu_ok {
                     "已安装"
                 } else if menu_ready {
                     "未安装"
@@ -152,7 +152,7 @@ pub(super) fn integrate(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
                 .font(theme::ui(12.))
                 .color(if menu_ok { p.ok } else { p.text3 }),
             );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
                 if menu_ok {
                     menu_uninstall = widgets::quiet_action(ui, p, "卸载", true).clicked();
                 }
@@ -189,7 +189,7 @@ pub(super) fn integrate(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
             "MioCompression.exe --list <归档> [-p 密码]",
         ] {
             ui.label(
-                egui::RichText::new(line)
+                mioui::RichText::new(line)
                     .font(theme::mono(12.5))
                     .color(p.text2),
             );
@@ -298,7 +298,7 @@ type AssocSnap = (crate::assoc::State, usize, Vec<bool>, Vec<bool>);
 
 pub(super) static ASSOC_RESULT: std::sync::Mutex<Option<AssocSnap>> = std::sync::Mutex::new(None);
 
-pub(super) fn poll_assoc(app: &mut App, ctx: &egui::Context) {
+pub(super) fn poll_assoc(app: &mut App, ctx: &mioui::Context) {
     use std::sync::atomic::Ordering;
     // 后台线程查完了：收下结果
     if let Some(r) = ASSOC_RESULT.lock().ok().and_then(|mut g| g.take()) {
@@ -386,10 +386,12 @@ impl AssociationGrid {
             cell: room / columns as f32 - Self::GAP,
         }
     }
-    fn heading(&self, ui: &mut egui::Ui, p: &Pal, title: &str, count: &str) {
+    fn heading(&self, ui: &mut mioui::Ui, p: &Pal, title: &str, count: &str) {
         let height = if self.header > 0. { 26. } else { 20. };
-        let (r, _) =
-            ui.allocate_exact_size(egui::vec2(Self::HEADER - Self::GAP, height), Sense::hover());
+        let (r, _) = ui.allocate_exact_size(
+            mioui::vec2(Self::HEADER - Self::GAP, height),
+            Sense::hover(),
+        );
         ui.painter().text(
             r.left_center(),
             Align2::LEFT_CENTER,
@@ -398,7 +400,7 @@ impl AssociationGrid {
             p.text,
         );
         ui.painter().text(
-            r.right_center() - egui::vec2(16., 0.),
+            r.right_center() - mioui::vec2(16., 0.),
             Align2::RIGHT_CENTER,
             count,
             theme::ui(12.),
@@ -407,9 +409,9 @@ impl AssociationGrid {
     }
 }
 
-fn format_groups(ui: &mut egui::Ui, p: &Pal, defaults: bool, selected: &mut [bool]) -> Vec<usize> {
+fn format_groups(ui: &mut mioui::Ui, p: &Pal, defaults: bool, selected: &mut [bool]) -> Vec<usize> {
     let grid = AssociationGrid::new(ui.available_width());
-    ui.spacing_mut().item_spacing = egui::vec2(AssociationGrid::GAP, 4.);
+    ui.spacing_mut().item_spacing = mioui::vec2(AssociationGrid::GAP, 4.);
     let mut changed = Vec::new();
     for (g, title) in ["常用格式", "压缩格式", "镜像与软件包"].iter().enumerate() {
         ui.add_space(8.);
@@ -475,7 +477,7 @@ fn format_groups_share_columns_across_window_sizes() {
 #[test]
 fn format_labels_align_and_stay_inside_their_cells() {
     use crate::assoc::KINDS;
-    let ctx = egui::Context::default();
+    let ctx = mioui::Context::default();
     theme::install_fonts(&ctx);
     for (scale, width) in [
         (1., 820.),
@@ -490,9 +492,9 @@ fn format_labels_align_and_stay_inside_their_cells() {
         for defaults in [false, true] {
             let mut selected: Vec<_> = (0..KINDS.len()).map(|i| defaults && i % 2 == 0).collect();
             let output = ctx.run(Default::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+                mioui::CentralPanel::default().show(ctx, |ui| {
                     let rect = Rect::from_min_size(ui.cursor().min, Vec2::new(width, 600.));
-                    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                    ui.scope_builder(mioui::UiBuilder::new().max_rect(rect), |ui| {
                         assert!((ui.available_width() - width).abs() < 0.01);
                         assert!(
                             format_groups(ui, &theme::pal(defaults), defaults, &mut selected)
@@ -504,7 +506,7 @@ fn format_labels_align_and_stay_inside_their_cells() {
             let mut columns = vec![None::<f32>; grid.columns];
             let mut seen = [0; 3];
             for item in output.shapes {
-                let egui::Shape::Text(text) = item.shape else {
+                let mioui::Shape::Text(text) = item.shape else {
                     continue;
                 };
                 let Some(k) = KINDS

@@ -1,11 +1,8 @@
 //! 文件拖放区域和覆盖层共享的绘制逻辑。
 use super::*;
-use egui::vec2;
-/// Draw the folder and its two sheets in logical points, at the viewport's native DPI.
-#[path = "paper.rs"]
-mod paper;
-use paper::illustration;
-pub use paper::Paper;
+use mioui::design::paper::illustration;
+pub use mioui::design::paper::Paper;
+use mioui::vec2;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AddSource {
     Files,
@@ -40,7 +37,7 @@ pub fn empty_input(ui: &mut Ui, p: &Pal, extract: bool, keys: [&str; 2]) -> Opti
     // Only the illustration and headline open the picker. The rest
     // of the workspace remains a drop target without a click action.
     let art = Rect::from_center_size(
-        egui::pos2(center.x, y - if large { 91. } else { 49. }),
+        mioui::pos2(center.x, y - if large { 91. } else { 49. }),
         vec2(
             if extract { 146. } else { 174. },
             if large { 152. } else { 34. },
@@ -51,8 +48,8 @@ pub fn empty_input(ui: &mut Ui, p: &Pal, extract: bool, keys: [&str; 2]) -> Opti
     let mut open_files = false;
     if with_title {
         let back = ui
-            .interact(art, id, Sense::CLICK)
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
+            .interact(art, id, Sense::pointer_click())
+            .on_hover_cursor(mioui::CursorIcon::PointingHand);
         open_files = back.clicked();
         if large {
             illustration(
@@ -119,29 +116,12 @@ fn add_button(
     kind: BtnKind,
 ) -> Response {
     let id = ui.id().with(("add", source == AddSource::Files));
-    let hit = ui.interact(r, id, Sense::click());
-    hit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
     let ic = if source == AddSource::Folder {
         Ic::FolderPlus
     } else {
         Ic::FilePlus
     };
-    paint_button(
-        ui.painter(),
-        r,
-        p,
-        label,
-        Some(ic),
-        kind,
-        ButtonState {
-            hover: action_motion(&hit),
-            press: press_motion(&hit),
-            intent: icon_intent(&hit),
-            enabled: ui.is_enabled(),
-        },
-    );
-    focus_ring(ui, p, &hit);
-    hit.on_hover_cursor(egui::CursorIcon::PointingHand)
+    button_at(ui, p, r, id, label, ic, kind)
 }
 
 pub fn preview_paper(ui: &Ui, p: &Pal, r: Rect) {
@@ -155,7 +135,7 @@ pub fn preview_paper(ui: &Ui, p: &Pal, r: Rect) {
         0.,
     );
 }
-pub fn dashed(p: &egui::Painter, r: Rect, radius: f32, stroke: Stroke) {
+pub fn dashed(p: &mioui::Painter, r: Rect, radius: f32, stroke: Stroke) {
     const DASH: f32 = 6.0;
     const GAP: f32 = 4.0;
     const STEP: f32 = 1.2;
@@ -201,7 +181,7 @@ pub fn dashed(p: &egui::Painter, r: Rect, radius: f32, stroke: Stroke) {
         let limit = if on { DASH } else { GAP };
         if acc >= limit {
             if on && seg.len() >= 2 {
-                p.add(egui::Shape::line(std::mem::take(&mut seg), stroke));
+                p.add(mioui::Shape::line(std::mem::take(&mut seg), stroke));
             }
             seg.clear();
             seg.push(w[1]);
@@ -210,7 +190,7 @@ pub fn dashed(p: &egui::Painter, r: Rect, radius: f32, stroke: Stroke) {
         }
     }
     if on && seg.len() >= 2 {
-        p.add(egui::Shape::line(seg, stroke));
+        p.add(mioui::Shape::line(seg, stroke));
     }
 }
 
@@ -248,7 +228,7 @@ pub fn drop_target(
     let r = current_area(ctx)
         .filter(|r| r.height() > 225.)
         .unwrap_or_else(|| screen.with_min_y(screen.top() + chrome).shrink(16.));
-    let mut brush = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, key));
+    let mut brush = ctx.layer_painter(mioui::LayerId::new(mioui::Order::Foreground, key));
     brush.set_opacity(t);
     let card = r.shrink(2.);
     brush.rect_filled(card, theme::PANEL_RADIUS, theme::mix(p.bg, p.mark, 0.025));
@@ -312,7 +292,7 @@ pub fn empty_action(
     let region = r.shrink2(vec2(1., 6.));
     let hit = ui.interact(region, ui.id().with("empty-action"), Sense::click());
     hit.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), action)
+        mioui::WidgetInfo::labeled(mioui::WidgetType::Button, ui.is_enabled(), action)
     });
     let t = action_motion(&hit);
     let paint = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
@@ -371,5 +351,5 @@ pub fn empty_action(
         },
     );
     focus_ring(ui, p, &hit);
-    hit.on_hover_cursor(egui::CursorIcon::PointingHand)
+    hit.on_hover_cursor(mioui::CursorIcon::PointingHand)
 }

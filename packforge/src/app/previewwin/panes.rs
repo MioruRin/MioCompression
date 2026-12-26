@@ -19,8 +19,37 @@ fn manual_panes_fit_minimum_window() {
     }
 }
 
-pub(super) fn body(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
-    let full = ui.available_rect_before_wrap();
+pub(super) fn body(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
+    let spacing = mioui::design::SurfaceSpacing::DESKTOP;
+    let available = ui.available_rect_before_wrap();
+    let full = spacing.below_header(available);
+    if let preview::Preview::Failed(reason) = &app.pv.data {
+        // A failed tab has no list, filters or selectable entry. Never write
+        // back a temporary pane collapse into the other tabs' preferences.
+        let sheet = spacing.sheet(available);
+        widgets::paint_sheet(ui, p, sheet);
+        let can = app.pv.staged.is_empty()
+            && app.pv.applying.is_none()
+            && app.ui.pickq.is_none()
+            && app.ui.pick_job.is_none();
+        let exe = app
+            .pv
+            .path
+            .as_ref()
+            .and_then(|v| v.extension())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
+        let [pick, retry] = ui
+            .add_enabled_ui(can, |ui| {
+                widgets::archive_failure(ui, p, sheet, reason, exe)
+            })
+            .inner;
+        if pick.clicked() {
+            app.pick(PendingPick::PreviewOpen);
+        } else if retry.clicked() {
+            retry_read(app);
+        }
+        return;
+    }
     let is_list = matches!(app.pv.data, preview::Preview::List { .. });
     let show_panel = app.pv.panel;
     let show_tree = app.pv.side && is_list;
@@ -47,9 +76,9 @@ pub(super) fn body(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     sk.fill(full, 0., p.sidebar);
 
     if side_w > 0. {
-        let mut child = sk.ui.new_child(egui::UiBuilder::new().max_rect(side));
+        let mut child = sk.ui.new_child(mioui::UiBuilder::new().max_rect(side));
         child.set_clip_rect(side.intersect(full));
-        child.set_opacity(egui::remap_clamp(tree_t, 0.4..=1., 0.0..=1.));
+        child.set_opacity(mioui::remap_clamp(tree_t, 0.4..=1., 0.0..=1.));
         let mut sk = Sk::new(&mut child, p, Pos2::ZERO, 1.);
         let head_y = side.top() + CRUMB_H * 0.5;
         sk.text(
@@ -63,9 +92,9 @@ pub(super) fn body(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         let tools =
             Rect::from_center_size(Pos2::new(side.right() - 47., head_y), Vec2::new(80., 30.));
         let mut actions = sk.ui.new_child(
-            egui::UiBuilder::new()
+            mioui::UiBuilder::new()
                 .max_rect(tools)
-                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                .layout(mioui::Layout::right_to_left(mioui::Align::Center)),
         );
         let collapse = app.pv.expanded.iter().any(|s| !s.is_empty());
         if !app.pv.dirs_all.is_empty()
@@ -101,15 +130,22 @@ pub(super) fn body(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         draw_side(app, &mut sk.sub(tree), p, tree);
     }
     if panel_w > 0. {
-        let mut child = sk.ui.new_child(egui::UiBuilder::new().max_rect(panel));
-        child.set_clip_rect(panel.intersect(full));
-        child.set_opacity(egui::remap_clamp(peek_t, 0.45..=1., 0.0..=1.));
-        let mut sk = Sk::new(&mut child, p, Pos2::ZERO, 1.);
-        sk.fill(
-            panel.shrink2(Vec2::new(8., 1.)),
-            theme::PANEL_RADIUS as f32,
-            p.panel(),
+        let face = Rect::from_min_max(
+            panel.min + Vec2::new(spacing.gap, 0.),
+            panel.max - Vec2::new(spacing.edge, 0.),
         );
+        let mut brush = sk.ui.painter().with_clip_rect(available);
+        brush.set_opacity(mioui::remap_clamp(peek_t, 0.45..=1., 0.0..=1.));
+        brush.add(
+            mioui::design::Elevation::Panel
+                .frame(p, p.panel(), brush.pixels_per_point())
+                .corner_radius(theme::PANEL_RADIUS)
+                .paint(face),
+        );
+        let mut child = sk.ui.new_child(mioui::UiBuilder::new().max_rect(panel));
+        child.set_clip_rect(panel.intersect(full));
+        child.set_opacity(mioui::remap_clamp(peek_t, 0.45..=1., 0.0..=1.));
+        let mut sk = Sk::new(&mut child, p, Pos2::ZERO, 1.);
         let head_y = panel.top() + CRUMB_H * 0.5;
         sk.text(
             panel.left() + theme::PAGE_INSET,
@@ -124,7 +160,7 @@ pub(super) fn body(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
             Vec2::splat(26.),
         );
         if sk
-            .icon_action(close, egui::Id::new("hide-peek"), Ic::Close, p.text)
+            .icon_action(close, mioui::Id::new("hide-peek"), Ic::Close, p.text)
             .clicked()
         {
             app.pv.panel = false;
@@ -153,11 +189,11 @@ pub(super) fn body(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         draw_panel(app, &mut body, p, peek);
     }
     // The viewport animates, but wrapping uses the destination geometry.
-    let inset_left = 10. * (1. - tree_t);
-    let inset_right = 10. * (1. - peek_t);
+    let inset_left = spacing.edge * (1. - tree_t);
+    let inset_right = spacing.edge * (1. - peek_t);
     let paper = Rect::from_min_max(
-        content.min + Vec2::new(inset_left, 1.),
-        content.max - Vec2::new(inset_right, 1.),
+        content.min + Vec2::new(inset_left, 0.),
+        content.max - Vec2::new(inset_right, 0.),
     );
     widgets::paint_sheet(sk.ui, p, paper);
     let content = paper.shrink2(Vec2::new(8., 6.));
@@ -170,10 +206,8 @@ pub(super) fn body(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     let target_width = full.width()
         - target_side
         - target_panel
-        - if show_tree { 0. } else { 10. }
-        - if show_panel { 0. } else { 10. }
+        - if show_tree { 0. } else { spacing.edge }
+        - if show_panel { 0. } else { spacing.edge }
         - 16.;
     draw_content(app, &mut sk, p, content, target_width);
-
-    // 分界线最后画，压在两边底色上
 }

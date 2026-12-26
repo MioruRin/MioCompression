@@ -33,10 +33,10 @@ pub fn tree_item(ui: &mut Ui, p: &Pal, row: Rect, node: TreeNode<'_>) -> Option<
     let cy = row.center().y;
     let hit = ui
         .interact(r, id, Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
+        .on_hover_cursor(mioui::CursorIcon::PointingHand);
     hit.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::WidgetType::SelectableLabel,
+        mioui::WidgetInfo::selected(
+            mioui::WidgetType::SelectableLabel,
             ui.is_enabled(),
             node.current,
             node.label,
@@ -55,9 +55,9 @@ pub fn tree_item(ui: &mut Ui, p: &Pal, row: Rect, node: TreeNode<'_>) -> Option<
         theme::mix(p.text2, p.text, hover)
     };
     if active {
-        painter.add(selection(p, r, 1.));
+        painter.add(selection(p, r, 1., painter.pixels_per_point()));
     } else {
-        painter.rect_filled(r, theme::RADIUS, fade(p.hover, hover));
+        hover_surface(painter, p, r, hover);
     }
     let mut previous = -1.;
     for level in 0..node.depth.min(8) {
@@ -195,8 +195,7 @@ fn crumb(
         },
     );
     if !current {
-        ui.painter()
-            .rect_filled(r, theme::RADIUS, fade(p.hover, action_motion(&response)));
+        hover_surface(ui.painter(), p, r, action_motion(&response));
         focus_ring(ui, p, &response);
     }
     let font = if current {
@@ -215,7 +214,7 @@ fn crumb(
     let response = if current {
         response
     } else {
-        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+        response.on_hover_cursor(mioui::CursorIcon::PointingHand)
     };
     if short != label {
         response.on_hover_text(full)
@@ -236,14 +235,7 @@ pub fn breadcrumbs(ui: &mut Ui, p: &Pal, r: Rect, root: &str, path: &str) -> Opt
         }
         offset = end + 1;
     }
-    let measure = |s: &str| {
-        ui.painter()
-            .layout_no_wrap(s.into(), theme::semibold(13.), p.text)
-            .size()
-            .x
-            .ceil()
-            + 14.
-    };
+    let measure = |s: &str| ui.painter().text_width(s, &theme::semibold(13.)).ceil() + 14.;
     let widths: Vec<_> = parts.iter().map(|(name, _)| measure(name)).collect();
     let cap = if parts.is_empty() {
         r.width()
@@ -295,15 +287,15 @@ pub fn breadcrumbs(ui: &mut Ui, p: &Pal, r: Rect, root: &str, path: &str) -> Opt
             ui.memory_mut(|m| m.close_popup());
             return Some(parts[index].1.to_owned());
         }
-        egui::popup::popup_below_widget(
+        mioui::popup::popup_below_widget(
             ui,
             id,
             &hit,
-            egui::PopupCloseBehavior::CloseOnClickOutside,
+            mioui::PopupCloseBehavior::CloseOnClickOutside,
             |ui| {
                 ui.set_width(242.);
                 ui.spacing_mut().item_spacing.y = 0.;
-                let mut area = egui::ScrollArea::vertical();
+                let mut area = mioui::ScrollArea::vertical();
                 if let Some(i) = cursor {
                     area = area.vertical_scroll_offset(i.saturating_sub(4) as f32 * MENU_ROW);
                 }
@@ -316,7 +308,7 @@ pub fn breadcrumbs(ui: &mut Ui, p: &Pal, r: Rect, root: &str, path: &str) -> Opt
                                 Sense::hover(),
                             );
                             let mut row = ui.new_child(
-                                egui::UiBuilder::new()
+                                mioui::UiBuilder::new()
                                     .max_rect(r.with_min_x(r.left() + indent(r.width() - 44., i))),
                             );
                             if menu_item(&mut row, p, name, Some(Ic::Folder), cursor == Some(i))

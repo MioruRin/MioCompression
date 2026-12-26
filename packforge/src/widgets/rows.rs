@@ -12,7 +12,7 @@ pub(crate) struct Row {
 /// keyboard focus and pointer taps in the pane padding, never across a scroll edge.
 pub const FORM_BLEED: f32 = 8.;
 pub fn form_gutters(ui: &mut Ui) {
-    let bounds = ui.max_rect().expand2(egui::vec2(FORM_BLEED, 0.));
+    let bounds = ui.max_rect().expand2(mioui::vec2(FORM_BLEED, 0.));
     let clip = ui.clip_rect();
     let visible = clip
         .with_min_x(clip.left().min(bounds.left()))
@@ -21,7 +21,7 @@ pub fn form_gutters(ui: &mut Ui) {
 }
 impl Row {
     pub(crate) fn field_hit(ui: &Ui, id: Id, r: Rect) -> Response {
-        let target = r.expand2(egui::vec2(FORM_BLEED, 0.));
+        let target = r.expand2(mioui::vec2(FORM_BLEED, 0.));
         let mut response = ui.interact(target, id, Sense::click());
         response.rect = r;
         response
@@ -29,20 +29,20 @@ impl Row {
 
     pub fn new(hit: Rect, grouped: bool) -> Self {
         let pad = if grouped {
-            egui::vec2(6., 4.)
+            mioui::vec2(6., 4.)
         } else {
-            egui::vec2(0., 1.)
+            mioui::vec2(0., 1.)
         };
         let face = hit.shrink2(pad);
-        let content = face.shrink2(egui::vec2(12., 0.));
+        let content = face.shrink2(mioui::vec2(12., 0.));
         Self { hit, face, content }
     }
     /// Keep labels on the field edge. Only the hover surface extends into the gutter.
     pub fn field(ui: &Ui, content: Rect) -> Self {
         let outer = content
-            .expand2(egui::vec2(FORM_BLEED, 0.))
+            .expand2(mioui::vec2(FORM_BLEED, 0.))
             .intersect(ui.clip_rect());
-        let face = outer.shrink2(egui::vec2(0., 1.));
+        let face = outer.shrink2(mioui::vec2(0., 1.));
         Self {
             hit: outer,
             face,
@@ -50,28 +50,13 @@ impl Row {
         }
     }
     pub fn switch(self) -> Pos2 {
-        self.content.right_center() - egui::vec2(16., 0.)
+        self.content.right_center() - mioui::vec2(16., 0.)
     }
     pub fn feedback(self, ui: &Ui, p: &Pal, response: &Response) -> f32 {
-        let h = action_motion(response);
-        let strength = if p.dark { 15. } else { 10. };
-        let paint = ui
-            .painter()
-            .with_clip_rect(self.hit.intersect(ui.clip_rect()));
-        paint.rect_filled(
-            self.face,
-            theme::RADIUS,
-            theme::alpha(p.text, (h * strength) as u8),
-        );
-        if response.has_focus() && response.enabled() {
-            paint.rect_stroke(
-                self.face.shrink(0.75),
-                theme::RADIUS,
-                Stroke::new(1.5, p.accent),
-                StrokeKind::Inside,
-            );
-        }
-        h
+        let paint = ui.painter().with_clip_rect(self.hit);
+        let state = Feedback::for_response(response, false);
+        state.paint(&paint, p, self.face, SurfaceRole::Action);
+        state.hover
     }
 }
 
@@ -91,49 +76,29 @@ pub fn preference(ui: &Ui, p: &Pal, bounds: Rect, item: Preference<'_>) -> bool 
         swatch,
         on,
     } = item;
-    let row = Row::field(ui, bounds.shrink2(egui::vec2(0., 3.)));
+    let row = Row::field(ui, bounds.shrink2(mioui::vec2(0., 3.)));
     let res = ui
         .interact(row.hit, ui.id().with(("setting", label)), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
+        .on_hover_cursor(mioui::CursorIcon::PointingHand);
     res.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), on, label)
+        mioui::WidgetInfo::selected(mioui::WidgetType::Checkbox, ui.is_enabled(), on, label)
     });
     let h = row.feedback(ui, p, &res);
     let t = motion(ui.ctx(), res.id.with("state"), on, Motion::Control);
     let at = row.content.left_center();
     animated_icon(
         ui.painter(),
-        at + egui::vec2(10., 0.),
+        at + mioui::vec2(10., 0.),
         18.,
         ic,
         theme::mix(p.text2, p.text, h),
         1.45,
         icon_intent(&res),
     );
-    let x = at.x + 34.;
     let last = row.switch().x - if swatch.is_some() { 64. } else { 30. };
-    let text = |dy, value: &str, font: FontId, color| {
-        let line = ellipsize(ui, value, &font, (last - x).max(1.));
-        ui.painter().text(
-            Pos2::new(x, at.y + dy),
-            Align2::LEFT_CENTER,
-            &line,
-            font,
-            color,
-        );
-        line != value
-    };
-    let mut clipped = text(
-        if note.is_some() { -10. } else { 0. },
-        label,
-        theme::semibold(13.),
-        p.text,
-    );
-    if let Some((hint, color)) = note {
-        clipped |= text(10., hint, theme::ui(12.), color);
-    }
+    let clipped = preference_copy(ui, p, at, last, label, note);
     if let Some(color) = swatch {
-        let center = row.switch() - egui::vec2(40., 0.);
+        let center = row.switch() - mioui::vec2(40., 0.);
         ui.painter().circle_filled(center, 7., color);
         ui.painter()
             .circle_stroke(center, 7., Stroke::new(1., theme::alpha(p.text, 30)));
@@ -146,10 +111,56 @@ pub fn preference(ui: &Ui, p: &Pal, bounds: Rect, item: Preference<'_>) -> bool 
     res.clicked()
 }
 
+use mioui::preference_copy;
+
+/// Shared preference row for values that need a dropdown instead of a short strip.
+pub fn preference_menu<V: Copy + PartialEq>(
+    ui: &mut Ui,
+    p: &Pal,
+    key: &str,
+    item: (Ic, &str, &str),
+    value: &mut V,
+    choices: &[(V, &str)],
+) {
+    let (icon, label, note) = item;
+    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 54.), Sense::hover());
+    let at = r.left_center();
+    controls::icons::icon(
+        ui.painter(),
+        at + mioui::vec2(10., 0.),
+        18.,
+        icon,
+        p.text2,
+        1.45,
+        p.bg,
+    );
+    let width = (r.width() * 0.45).min(304.);
+    let field = Rect::from_center_size(
+        r.right_center() - mioui::vec2(width * 0.5, 0.),
+        mioui::vec2(width, theme::CONTROL_H),
+    );
+    if preference_copy(
+        ui,
+        p,
+        at,
+        field.left() - theme::GAP_4,
+        label,
+        Some((note, p.text3)),
+    ) {
+        ui.interact(
+            r.with_max_x(field.left() - 4.),
+            ui.id().with((key, "note")),
+            Sense::hover(),
+        )
+        .on_hover_text(note);
+    }
+    let mut buttons = pane(ui, key, field);
+    choice(&mut buttons, p, key, value, choices);
+}
 /// 分隔线只占一个物理像素，避免分数缩放时半像素占位挤进相邻两行。
 pub fn row_divider(ui: &mut Ui, p: &Pal) {
     let px = controls::hairline_width(ui);
-    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), px), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(mioui::vec2(ui.available_width(), px), Sense::hover());
     let y = (r.top() / px).round() * px;
     ui.painter()
         .rect_filled(r.with_min_y(y).with_max_y(y + px), 0, p.divider);
@@ -166,8 +177,8 @@ fn row_insets_survive_scaling_and_panel_resizes() {
             for grouped in [false, true] {
                 let r = Row::new(
                     Rect::from_min_size(
-                        egui::pos2(9.5, 8.5),
-                        egui::vec2(width, if grouped { 64. } else { 36. }),
+                        mioui::pos2(9.5, 8.5),
+                        mioui::vec2(width, if grouped { 64. } else { 36. }),
                     ),
                     grouped,
                 );
@@ -177,7 +188,7 @@ fn row_insets_survive_scaling_and_panel_resizes() {
                 assert!(r.hit.contains_rect(r.face));
                 assert!(r
                     .face
-                    .contains_rect(Rect::from_center_size(r.switch(), egui::vec2(32., 18.))));
+                    .contains_rect(Rect::from_center_size(r.switch(), mioui::vec2(32., 18.))));
             }
         }
     }
@@ -185,11 +196,11 @@ fn row_insets_survive_scaling_and_panel_resizes() {
 
 #[test]
 fn form_text_and_switches_follow_field_edges_at_every_width() {
-    let ctx = egui::Context::default();
-    let _ = ctx.run(egui::RawInput::default(), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let ctx = mioui::Context::default();
+    let _ = ctx.run(mioui::RawInput::default(), |ctx| {
+        mioui::CentralPanel::default().show(ctx, |ui| {
             for width in [220., 292., 362., 544.] {
-                let r = Rect::from_min_size(egui::pos2(28., 33.), egui::vec2(width, 32.));
+                let r = Rect::from_min_size(mioui::pos2(28., 33.), mioui::vec2(width, 32.));
                 let mut pane = super::pane(ui, "field-test", r);
                 form_gutters(&mut pane);
                 let field = Row::field(&pane, r);

@@ -1,5 +1,5 @@
 use super::*;
-pub(super) fn drop_overlay(app: &mut App, ctx: &egui::Context, p: &Pal) {
+pub(super) fn drop_overlay(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty()) || app.ui.demo_drop;
     let archives = !app.quick
         && app.files.comp_inputs.is_empty()

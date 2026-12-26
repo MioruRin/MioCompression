@@ -220,7 +220,7 @@ fn encryption(app: &mut App, ui: &mut Ui, p: &Pal) {
             );
             widgets::reveal_area(ui, "mismatch", app.pw.comp_pw != app.pw.comp_pw2, |ui| {
                 ui.add(
-                    egui::Label::new(T::new("两次输入的密码不一致").size(12.).color(p.err))
+                    mioui::Label::new(T::new("两次输入的密码不一致").size(12.).color(p.err))
                         .truncate(),
                 );
             });
@@ -255,7 +255,7 @@ pub(super) fn clear_pw(app: &mut App) {
 mod advanced;
 use advanced::advanced;
 
-fn rail<N: egui::emath::Numeric>(
+fn rail<N: mioui::math::Numeric>(
     ui: &mut Ui,
     p: &Pal,
     title: &str,
@@ -267,7 +267,7 @@ fn rail<N: egui::emath::Numeric>(
 }
 #[test]
 fn rail_keeps_position_across_presets_and_accepts_keyboard_and_double_click() {
-    use egui::{Event, Key, PointerButton, RawInput};
+    use mioui::{Event, Key, PointerButton, RawInput};
     for (width, scale, dark, main) in [
         (200., 1., false, true),
         (220., 1.25, true, true),
@@ -276,7 +276,7 @@ fn rail_keeps_position_across_presets_and_accepts_keyboard_and_double_click() {
         (410., 1., true, false),
         (760., 1.5, false, true),
     ] {
-        let ctx = egui::Context::default();
+        let ctx = mioui::Context::default();
         theme::install_fonts(&ctx);
         ctx.set_pixels_per_point(scale);
         let p = theme::pal(dark);
@@ -289,8 +289,8 @@ fn rail_keeps_position_across_presets_and_accepts_keyboard_and_double_click() {
                     ..Default::default()
                 },
                 |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        let builder = egui::UiBuilder::new().id_salt(("form", main));
+                    mioui::CentralPanel::default().show(ctx, |ui| {
+                        let builder = mioui::UiBuilder::new().id_salt(("form", main));
                         let form = Rect::from_min_size(ui.cursor().min, vec2(width, 600.));
                         ui.scope_builder(builder.max_rect(form), |ui| {
                             let _ = preference_row(ui, &p, (level == 3).then_some(1), false);
@@ -475,13 +475,7 @@ pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
                         .margin(theme::FIELD_PAD)
                         .desired_width(f32::INFINITY),
                 );
-                if ui
-                    .painter()
-                    .layout_no_wrap(name.clone(), theme::ui(13.), p.text)
-                    .size()
-                    .x
-                    > field.rect.width()
-                {
+                if ui.painter().text_width(&name, &theme::ui(13.)) > field.rect.width() {
                     field.on_hover_text(name);
                 }
             },
@@ -564,7 +558,7 @@ pub(super) fn options(app: &mut App, ui: &mut Ui, p: &Pal) {
         ui.horizontal(|ui| {
             ui.spacing_mut().interact_size.y = 24.;
             ui.label(T::new("解压密码").font(theme::ui(13.)).color(p.text2));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
                 if widgets::inline_link(ui, p, "密码库").clicked() {
                     app.pw.picker = true;
                     app.ui.pw_session += 1;

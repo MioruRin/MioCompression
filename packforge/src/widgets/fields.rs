@@ -31,14 +31,14 @@ pub fn switch_row(ui: &mut Ui, p: &Pal, value: &mut bool, label: &str) -> bool {
         );
     }
     res.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *value, label)
+        mioui::WidgetInfo::selected(mioui::WidgetType::Checkbox, ui.is_enabled(), *value, label)
     });
-    res.on_hover_cursor(egui::CursorIcon::PointingHand);
+    res.on_hover_cursor(mioui::CursorIcon::PointingHand);
     changed
 }
 
 /// Keep a separate draft while editing so partial numbers never resize the field.
-pub fn integer_field<N: egui::emath::Numeric>(
+pub fn integer_field<N: mioui::math::Numeric>(
     ui: &mut Ui,
     p: &Pal,
     value: &mut N,
@@ -63,7 +63,7 @@ pub fn integer_field<N: egui::emath::Numeric>(
         ui,
         p,
         width,
-        egui::TextEdit::singleline(&mut draft)
+        mioui::TextEdit::singleline(&mut draft)
             .id(id)
             .hint_text(zero_hint)
             .clip_text(true),
@@ -91,13 +91,13 @@ pub fn integer_field<N: egui::emath::Numeric>(
 }
 
 /// TextEdit 的 rect 只包含文字，交互区还包括左右留白和密码显示按钮。
-fn field_surface(ui: &Ui, p: &Pal, bg: egui::layers::ShapeIdx, resp: &Response) {
+fn field_surface(ui: &Ui, p: &Pal, bg: mioui::layers::ShapeIdx, resp: &Response) {
     let rect = resp.interact_rect;
     if !rect.is_positive() {
         return;
     }
     ui.painter()
-        .set(bg, egui::Shape::rect_filled(rect, theme::RADIUS, p.card));
+        .set(bg, mioui::Shape::rect_filled(rect, theme::RADIUS, p.card));
     field_line(ui, p, rect, resp.id, resp.has_focus(), p.field);
 }
 
@@ -127,7 +127,7 @@ pub fn password_field(
 }
 
 pub fn search_field(ui: &mut Ui, p: &Pal, value: &mut String, hint: &str, width: f32) -> Response {
-    let margin = egui::Margin {
+    let margin = mioui::Margin {
         left: 32,
         right: 34,
         ..theme::FIELD_PAD
@@ -135,7 +135,7 @@ pub fn search_field(ui: &mut Ui, p: &Pal, value: &mut String, hint: &str, width:
     let mut field = line_edit(
         ui,
         p,
-        egui::TextEdit::singleline(value)
+        mioui::TextEdit::singleline(value)
             .hint_text(hint)
             .margin(margin)
             .desired_width((width - margin.sum().x).max(1.)),
@@ -151,7 +151,7 @@ pub fn search_field(ui: &mut Ui, p: &Pal, value: &mut String, hint: &str, width:
     );
     if ui.is_enabled()
         && !ui.memory(|m| m.any_popup_open())
-        && ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::F))
+        && ui.input_mut(|i| i.consume_key(mioui::Modifiers::CTRL, mioui::Key::F))
     {
         field.request_focus();
     }
@@ -160,9 +160,9 @@ pub fn search_field(ui: &mut Ui, p: &Pal, value: &mut String, hint: &str, width:
             field.rect.right_center() + Vec2::new(17., 0.),
             Vec2::splat(32.),
         );
-        let mut clear = ui.new_child(egui::UiBuilder::new().max_rect(r));
+        let mut clear = ui.new_child(mioui::UiBuilder::new().max_rect(r));
         let clicked = file_action(&mut clear, p, Some(Ic::Close), "清空搜索", 0., false).clicked();
-        if clicked || field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if clicked || field.lost_focus() && ui.input(|i| i.key_pressed(mioui::Key::Escape)) {
             value.clear();
             field.mark_changed();
             field.request_focus();
@@ -176,7 +176,7 @@ pub fn fixed_edit(
     p: &Pal,
     r: Rect,
     inner: Rect,
-    edit: egui::TextEdit<'_>,
+    edit: mioui::TextEdit<'_>,
 ) -> Response {
     ui.painter().rect_filled(r, theme::RADIUS, p.card);
     let resp = ui.put(inner, edit.frame(false));
@@ -184,7 +184,7 @@ pub fn fixed_edit(
     resp
 }
 
-pub fn sized_edit(ui: &mut Ui, p: &Pal, width: f32, edit: egui::TextEdit<'_>) -> Response {
+pub fn sized_edit(ui: &mut Ui, p: &Pal, width: f32, edit: mioui::TextEdit<'_>) -> Response {
     line_edit(
         ui,
         p,
@@ -194,41 +194,19 @@ pub fn sized_edit(ui: &mut Ui, p: &Pal, width: f32, edit: egui::TextEdit<'_>) ->
     )
 }
 
-pub fn line_edit(ui: &mut Ui, p: &Pal, edit: egui::TextEdit<'_>) -> Response {
-    let bg = ui.painter().add(egui::Shape::Noop);
+pub fn line_edit(ui: &mut Ui, p: &Pal, edit: mioui::TextEdit<'_>) -> Response {
+    let bg = ui.painter().add(mioui::Shape::Noop);
     let resp = ui.add(
         edit.frame(false)
             .min_size(Vec2::new(0., theme::CONTROL_H))
-            .vertical_align(egui::Align::Center),
+            .vertical_align(mioui::Align::Center),
     );
     field_surface(ui, p, bg, &resp);
     resp
 }
 
-pub fn paint_switch(painter: &egui::Painter, center: Pos2, p: &theme::Pal, t: f32) {
-    let track = Rect::from_center_size(center, Vec2::new(32., 18.));
-    let off = theme::mix(p.surface, p.text, if p.dark { 0.19 } else { 0.24 });
-    let fill = theme::mix(off, p.mark, t);
-    painter.rect_filled(track, 9, fill);
-    painter.rect_stroke(
-        track,
-        9,
-        Stroke::new(1., theme::alpha(p.text, 14)),
-        StrokeKind::Inside,
-    );
-    let c = center + Vec2::new(14. * t - 7., 0.);
-    let knob = theme::mix(Color32::WHITE, theme::contrast_ink(p.mark), t);
-    painter.circle_filled(c + Vec2::new(0., 0.7), 6.85, Color32::from_black_alpha(32));
-    painter.circle_filled(c, 6.55, knob);
-}
-
 pub fn check(ui: &mut Ui, p: &Pal, value: &mut bool, label: &str) -> Response {
-    let w = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), theme::ui(13.), p.text2)
-        .size()
-        .x
-        + 32.;
+    let w = ui.painter().text_width(label, &theme::ui(13.)) + 32.;
     check_cell(ui, p, value, label, w)
 }
 pub fn check_cell(ui: &mut Ui, p: &Pal, value: &mut bool, label: &str, width: f32) -> Response {

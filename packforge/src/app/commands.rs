@@ -1,6 +1,6 @@
 //! 主窗口命令和快捷键。菜单、工具栏、快捷键说明和键盘使用同一份定义。
 use super::{inputs::Remove, App, Page, PendingPick};
-use egui::{Context, Event, Key};
+use mioui::{Context, Event, Key};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Command {
@@ -124,7 +124,7 @@ impl Command {
 }
 
 /// 只消费精确匹配的首次按下，避免长按连续打开文件或重复提交。
-pub(super) fn take_key(ctx: &Context, mods: egui::Modifiers, key: Key) -> bool {
+pub(super) fn take_key(ctx: &Context, mods: mioui::Modifiers, key: Key) -> bool {
     ctx.input_mut(|i| {
         let hit = i.events.iter().position(|event| {
             let Event::Key {
@@ -152,15 +152,15 @@ pub(super) fn take_key(ctx: &Context, mods: egui::Modifiers, key: Key) -> bool {
     })
 }
 
-/// egui 在帧开始时会清掉 Esc 所在输入框的焦点。保留上一帧的归属，避免再取消任务。
+/// mioui 在帧开始时会清掉 Esc 所在输入框的焦点。保留上一帧的归属，避免再取消任务。
 pub(super) fn remember_focus(ctx: &Context) {
     let focused = ctx.wants_keyboard_input();
-    let id = egui::Id::new(("keyboard-owner", ctx.viewport_id()));
+    let id = mioui::Id::new(("keyboard-owner", ctx.viewport_id()));
     ctx.data_mut(|d| d.insert_temp(id, focused));
 }
 
 pub(super) fn editing(ctx: &Context) -> bool {
-    let id = egui::Id::new(("keyboard-owner", ctx.viewport_id()));
+    let id = mioui::Id::new(("keyboard-owner", ctx.viewport_id()));
     ctx.wants_keyboard_input()
         || (ctx.input(|i| i.key_pressed(Key::Escape))
             && ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false))
@@ -263,7 +263,7 @@ fn command_bindings_are_unambiguous_and_ignore_held_keys() {
             physical_key: None,
             pressed: true,
             repeat,
-            modifiers: egui::Modifiers {
+            modifiers: mioui::Modifiers {
                 ctrl: b.ctrl,
                 command: b.ctrl,
                 shift: b.shift,

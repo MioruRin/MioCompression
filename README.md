@@ -3,14 +3,14 @@
   <h1>MioCompression</h1>
   <p>Windows 压缩工具，支持批量解压、归档预览和任务排队。</p>
   <p>
-    <a href="https://github.com/MioruRin/MioCompression/releases/download/v0.9.0/MioCompression-Setup.exe"><b>下载安装版</b></a>　·
-    <a href="https://github.com/MioruRin/MioCompression/releases/tag/v0.9.0">v0.9.0 更新日志</a>
+    <a href="https://github.com/MioruRin/MioCompression/releases/download/v1.0.0/MioCompression-Setup.exe"><b>下载安装版</b></a>　·
+    <a href="https://github.com/MioruRin/MioCompression/releases/tag/v1.0.0">v1.0.0 更新日志</a>
   </p>
 </div>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui-spec/r12/compress-empty-dark.png">
-  <img src="docs/images/ui-spec/r12/compress-empty-light.png" width="100%" alt="压缩主界面，左侧切换功能，中间可拖入文件，右侧选择 ZIP 和平衡档位">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/v1.0.0/compress-empty-dark.png">
+  <img src="docs/images/v1.0.0/compress-empty-light.png" width="100%" alt="压缩主界面，左侧切换功能，中间可拖入文件，右侧选择 ZIP 和平衡档位">
 </picture>
 
 把文件或文件夹拖进清单，在右侧选择格式、压缩偏好和保存位置。确认底部显示的输出路径后，点击「开始压缩」或按 `Ctrl+Enter`。
@@ -23,7 +23,7 @@
 
 运行 `MioCompression-Setup.exe`，默认安装到当前用户的 `%LOCALAPPDATA%\Programs\MioCompression`。
 
-下载后可用 PowerShell 的 `Get-FileHash` 核对 [发行说明](https://github.com/MioruRin/MioCompression/releases/tag/v0.9.0)中的 SHA-256。
+下载后可用 PowerShell 的 `Get-FileHash` 核对 [发行说明](https://github.com/MioruRin/MioCompression/releases/tag/v1.0.0)中的 SHA-256。
 
 ## 压缩
 
@@ -49,8 +49,8 @@
 把 `demo.zip` 拖入「解压」页，列表下方就能查看包内目录。右侧选择解压方式、输出位置和同名文件处理规则。
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui-spec/r12/extract-empty-dark.png">
-  <img src="docs/images/ui-spec/r12/extract-empty-light.png" width="100%" alt="解压工作区，拖入压缩包后可在右侧选择解压方式、保存位置和同名处理规则">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/v1.0.0/extract-empty-dark.png">
+  <img src="docs/images/v1.0.0/extract-empty-light.png" width="100%" alt="解压工作区，拖入压缩包后可在右侧选择解压方式、保存位置和同名处理规则">
 </picture>
 
 | 解压方式 | 输出位置 |
@@ -70,8 +70,8 @@
 只想取出一张图时，点击标题栏右侧的「打开归档」，或点击解压页的「浏览归档」。打开右上角的预览栏，单击 `banner.png` 确认内容，再点「解压所选」。
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/v0.9.0/archive-dark.png">
-  <img src="docs/images/v0.9.0/archive-light.png" width="100%" alt="归档管理中选中 banner.png，左侧显示目录树，右侧显示图片预览">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/v1.0.0/pv-image-dark.png">
+  <img src="docs/images/v1.0.0/pv-image-light.png" width="100%" alt="归档管理中选中 banner.png，左侧显示目录树，右侧显示图片预览">
 </picture>
 
 - **切换目录**　点击目录箭头展开或收起，点击名称进入目录。在目录树内用上下键移动，左右键展开或收起。路径栏中的「…」可直接跳转到任意隐藏的上级目录。
@@ -114,11 +114,15 @@
 
 在「设置 → 外观」选择浅色、深色或跟随系统。可独立启用 Windows 主题色，也可以关闭界面动画。打开「自定义配色」，可以点色块取色，也可以输入六位色值。先设全局默认，再为压缩、解压、归档管理等页面单独调整。明暗模式分别保存。
 
+在「窗口材质」中选择纯色、Mica 或 Mica Alt。系统关闭透明效果时使用纯色。自定义侧栏颜色优先于窗口材质。
+
+在「设置 → 性能与引擎 → 界面渲染」调整渲染方式、图形设备和帧率上限。默认由 Windows 分配显卡，帧率跟随当前显示器刷新率。帧率上限即时生效，渲染方式和显卡在下次启动时生效。[查看渲染配置](docs/CONFIG.md)
+
 在「归档文件图标」中切换 Mio 归档盒、折角拉链、精装书脊或封箱纸带。选择只影响交由 MioCompression 管理的文件图标，默认打开方式保持不变。
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui-spec/r12/appearance-dark.png">
-  <img src="docs/images/ui-spec/r12/appearance-light.png" width="100%" alt="外观设置中的浅深色预览、四套归档图标和系统强调色选项">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/v1.0.0/appearance-dark.png">
+  <img src="docs/images/v1.0.0/appearance-light.png" width="100%" alt="外观设置中的浅深色预览、四套归档图标和窗口材质选项">
 </picture>
 
 ## 开发与反馈

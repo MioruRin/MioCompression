@@ -1,6 +1,6 @@
 //! 目标路径编辑器。折叠路径只用于显示，编辑与复制始终使用完整值。
 use super::{compact_destination, field_content, field_outline, mix, underline, Pal, RADIUS};
-use eframe::egui::{self, Align2, FontId, Sense, Ui, Vec2};
+use crate::{Align2, FontId, Sense, Ui, Vec2};
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum Address {
@@ -28,7 +28,7 @@ pub fn address(
     let inner = field_content(rect, super::TEXT_INSET, action.left() - 4.);
     let focused = ui.memory(|m| m.has_focus(id));
     let was_editing = ui.data(|d| d.get_temp::<String>(original)).is_some();
-    let cancel = was_editing && ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let cancel = was_editing && ui.input(|i| i.key_pressed(crate::Key::Escape));
     if cancel {
         if let Some(old) = ui.data_mut(|d| d.remove_temp::<String>(original)) {
             *text = old;
@@ -44,11 +44,11 @@ pub fn address(
     if focused && !cancel {
         let resp = ui.put(
             inner,
-            egui::TextEdit::singleline(text)
+            crate::TextEdit::singleline(text)
                 .id(id)
                 .frame(false)
                 .margin(0.)
-                .vertical_align(egui::Align::Center)
+                .vertical_align(crate::Align::Center)
                 .font(font.clone())
                 .text_color(ink)
                 .desired_width(f32::INFINITY)
@@ -76,7 +76,7 @@ pub fn address(
         );
         let hit = ui
             .interact(rect.with_max_x(action.left()), id, Sense::click())
-            .on_hover_cursor(egui::CursorIcon::Text)
+            .on_hover_cursor(crate::CursorIcon::Text)
             .on_hover_text(label);
         if hit.clicked() {
             hit.request_focus();
@@ -88,15 +88,14 @@ pub fn address(
     }
     let hit = ui
         .interact(action, id.with("browse"), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
+        .on_hover_cursor(crate::CursorIcon::PointingHand);
     let hot = super::motion::state(
         ui.ctx(),
         hit.id,
         hit.hovered() || hit.has_focus(),
         super::motion::Motion::Hover,
     );
-    ui.painter()
-        .rect_filled(action.shrink(3.), RADIUS, p.hover.gamma_multiply(hot));
+    super::feedback::hover_surface(ui.painter(), p, action.shrink(3.), hot);
     let label = ui.painter().text(
         action.center(),
         Align2::CENTER_CENTER,

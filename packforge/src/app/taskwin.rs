@@ -17,7 +17,7 @@
 //!   这扇窗，先停在「准备页」（选位置、输密码、压缩再选格式与算法），点「开始」才跑。
 //!   见 [`render`] 与 [`setup`]。
 
-use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Vec2};
+use mioui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Vec2};
 
 use crate::engine::{Row, RowState};
 use crate::theme::{self, Pal};
@@ -41,9 +41,9 @@ pub const QUICK_H_MID: f32 = 532.;
 
 /// 任务窗口当根窗口时的参数：标题、无边框、上次的位置。初始尺寸 560 × [`quick_h`]。
 /// `main` 在建 `App` 之前就要它，所以单独成函数。
-pub(crate) fn root_viewport() -> egui::ViewportBuilder {
+pub(crate) fn root_viewport() -> mioui::ViewportBuilder {
     let h0 = quick_h();
-    let mut b = egui::ViewportBuilder::default()
+    let mut b = mioui::ViewportBuilder::default()
         .with_title(TITLE)
         .with_inner_size([560.0, h0])
         .with_min_inner_size([MIN_W, MIN_H])
@@ -69,12 +69,67 @@ fn quick_h() -> f32 {
     }
 }
 
-pub fn show(app: &mut App, ctx: &egui::Context, p: &Pal) {
+/// Only successful, immutable results may reuse the compositor surface.
+/// Weak identity distinguishes successive jobs even when row counts agree.
+pub(super) struct FinishedView {
+    progress: std::sync::Weak<crate::engine::Progress>,
+    version: u64,
+    palette: Pal,
+    animations: bool,
+    details: bool,
+}
+
+impl FinishedView {
+    fn current(app: &App, p: &Pal) -> Option<Self> {
+        let progress = app.task.prog.as_ref()?;
+        if !app.taskwin.placed
+            || app.taskwin.hwnd.is_none()
+            || app.running()
+            || app.taskwin.setup
+            || !app.task.last_ok
+            || app.task.last.is_none()
+            || app.taskwin.err.is_some()
+            || app.task.conflict.is_some()
+            || app.desk.failed.is_some()
+            || app.ui.pickq.is_some()
+        {
+            return None;
+        }
+        Some(Self {
+            progress: std::sync::Arc::downgrade(progress),
+            version: progress.row_ver(),
+            palette: *p,
+            animations: app.ui.prefs.animations,
+            details: app.desk.details,
+        })
+    }
+    fn matches(&self, next: &Self) -> bool {
+        self.progress.ptr_eq(&next.progress)
+            && self.version == next.version
+            && self.palette == next.palette
+            && self.animations == next.animations
+            && self.details == next.details
+    }
+}
+
+pub fn show(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     if !app.taskwin.open || app.quick {
         return;
     }
-    let view = egui::ViewportId::from_hash_of("mio-task");
-    let mut builder = egui::ViewportBuilder::default()
+    let view = mioui::ViewportId::from_hash_of("mio-task");
+    let settled = FinishedView::current(app, p);
+    if app
+        .taskwin
+        .settled
+        .as_ref()
+        .zip(settled.as_ref())
+        .is_some_and(|(old, new)| old.matches(new))
+        && ctx.retain_viewport(view)
+    {
+        return;
+    }
+    app.taskwin.settled = settled;
+    let mut builder = mioui::ViewportBuilder::default()
         .with_title(TITLE)
         .with_app_id("MioCompression.Task")
         .with_inner_size([560., QUICK_H_MID])
@@ -95,22 +150,11 @@ pub fn show(app: &mut App, ctx: &egui::Context, p: &Pal) {
     }
 
     ctx.show_viewport_immediate(view, builder, |ctx, _class| {
-        // 第二 viewport 是独立 Context：字体和样式都得再装一次。
-        // set_fonts 很贵，只在该 Context 的第一帧做。
-        let key = egui::Id::new("mio-task-ready");
-        let ready = ctx.data(|d| d.get_temp::<bool>(key).unwrap_or(false));
-        if !ready {
-            theme::install_fonts(ctx);
-
-            ctx.data_mut(|d| d.insert_temp(key, true));
-        }
         if ctx.input(|i| i.viewport().close_requested()) {
             close_window(app);
         }
-        let old = ctx.style();
         theme::apply_style(ctx, p);
         render(app, ctx, p);
-        ctx.set_style(old);
     });
 }
 
@@ -118,7 +162,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, p: &Pal) {
 ///
 /// 程序内模式在子 viewport 里调（[`show`]），快捷模式直接画在根窗口上（`update`）。
 /// 快捷模式没有主窗口，关闭确认框和所有轻提示也都落在这扇窗上。
-pub fn render(app: &mut App, ctx: &egui::Context, p: &Pal) {
+pub fn render(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     app.taskwin.placed = true;
     remember_geom(app, ctx);
     chrome(app, ctx);
@@ -129,7 +173,7 @@ pub fn render(app: &mut App, ctx: &egui::Context, p: &Pal) {
 
 /// 记下窗口现在的位置与大小（逻辑像素）：关闭后下次还在这里弹出。
 /// 位置取外框（含系统看不见的边），大小取内框（和 `with_inner_size` 同一口径）。
-fn remember_geom(app: &mut App, ctx: &egui::Context) {
+fn remember_geom(app: &mut App, ctx: &mioui::Context) {
     let (outer, inner) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect));
     let Some(outer) = outer else {
         return;
@@ -147,13 +191,18 @@ fn remember_geom(app: &mut App, ctx: &egui::Context) {
 fn close_window(app: &mut App) {
     app.pw.pw_ask = None;
     app.taskwin.open = false;
+    // 重开任务时还会用到业务快照，排版和绘制记录只属于本次窗口。
+    if let Some(snapshot) = &app.taskwin.rows {
+        snapshot.labels.clear();
+    }
     app.taskwin.placed = false;
+    app.taskwin.settled = None;
     app.taskwin.hwnd = None;
 }
 
 /// 无边框窗口的补正：圆角、深色标题栏、去掉系统按钮。
 /// HWND 只能靠标题找，找到一次就记住。
-fn chrome(app: &mut App, ctx: &egui::Context) {
+fn chrome(app: &mut App, ctx: &mioui::Context) {
     if app.taskwin.hwnd.is_none() {
         app.taskwin.hwnd = if app.quick || app.task_root {
             app.sys.hwnd
@@ -164,23 +213,34 @@ fn chrome(app: &mut App, ctx: &egui::Context) {
     super::edge_resize(ctx);
 }
 
-pub(crate) fn app_icon() -> std::sync::Arc<egui::IconData> {
-    use crate::icons;
-    std::sync::Arc::new(egui::IconData {
-        rgba: icons::logo_rgba(64),
-        width: 64,
-        height: 64,
-    })
+#[test]
+fn window_icon_pixels_are_shared() {
+    let icon = app_icon();
+    assert!(std::sync::Arc::ptr_eq(&icon, &app_icon()));
+    assert_eq!(icon.rgba.len(), (icon.width * icon.height * 4) as usize);
 }
 
-fn frame(app: &mut App, ctx: &egui::Context, p: &Pal) {
+pub(crate) fn app_icon() -> std::sync::Arc<mioui::IconData> {
+    use std::sync::{Arc, OnceLock};
+    static ICON: OnceLock<Arc<mioui::IconData>> = OnceLock::new();
+    ICON.get_or_init(|| {
+        Arc::new(mioui::IconData {
+            rgba: crate::icons::logo_rgba(64),
+            width: 64,
+            height: 64,
+        })
+    })
+    .clone()
+}
+
+fn frame(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     titlebar(app, ctx, p);
     if app.pw.pw_ask.is_none() {
         footer(app, ctx, p);
     }
     if app.pw.pw_ask.is_some() {
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(p.sidebar))
+        mioui::CentralPanel::default()
+            .frame(mioui::Frame::NONE.fill(p.sidebar))
             .show(ctx, |_| {});
         return;
     }
@@ -271,7 +331,7 @@ fn frame(app: &mut App, ctx: &egui::Context, p: &Pal) {
     });
 }
 
-fn failed_archives(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
+fn failed_archives(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
     let Some(batch) = &app.desk.failed else {
         return;
     };
@@ -279,11 +339,11 @@ fn failed_archives(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     let mut password = None;
     ui.horizontal(|ui| {
         ui.label(
-            egui::RichText::new(format!("待处理归档  ·  {} 项", batch.items.len()))
+            mioui::RichText::new(format!("待处理归档  ·  {} 项", batch.items.len()))
                 .font(theme::semibold(16.))
                 .color(p.text),
         );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
             if batch.items.len() > 1
                 && widgets::button(ui, p, "重试全部失败项", None, false, true, 30.).clicked()
             {
@@ -293,7 +353,7 @@ fn failed_archives(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     });
     ui.add_space(10.);
     widgets::file_head(ui, p, 92.);
-    egui::ScrollArea::vertical().show(ui, |ui| {
+    mioui::ScrollArea::vertical().show(ui, |ui| {
         for (index, reason) in &batch.items {
             use crate::engine::Fail;
             let path = &batch.record.opts.inputs[*index];
@@ -323,9 +383,9 @@ fn failed_archives(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
             );
             resp.on_hover_text(path.display().to_string());
             let mut actions = ui.new_child(
-                egui::UiBuilder::new()
+                mioui::UiBuilder::new()
                     .max_rect(rect.with_min_x(rect.right() - 92.))
-                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                    .layout(mioui::Layout::right_to_left(mioui::Align::Center)),
             );
             let needs_pw = matches!(reason, Fail::NeedPassword | Fail::WrongPassword);
             let label = if needs_pw { "输入密码" } else { "重试" };
@@ -338,7 +398,7 @@ fn failed_archives(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
             ui.horizontal_wrapped(|ui| {
                 ui.add_space(32.);
                 ui.label(
-                    egui::RichText::new(reason.to_string())
+                    mioui::RichText::new(reason.to_string())
                         .size(12.5)
                         .color(p.err),
                 );
@@ -376,7 +436,7 @@ fn setup_foot(app: &App) -> (String, Color32) {
 // 标题栏
 // ---------------------------------------------------------------------------
 
-fn titlebar(app: &mut App, ctx: &egui::Context, p: &Pal) {
+fn titlebar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     let running = app.running();
     // 还没开始时按当前页面判断：设置阶段 run_is_extract 还没被置上，只看它会
     // 把解压的任务窗口写成「压缩任务」
@@ -414,18 +474,18 @@ fn titlebar(app: &mut App, ctx: &egui::Context, p: &Pal) {
         super::window_button(ui, p, r, Ic::Close, true, "task-close")
     }) {
         close_window(app);
-        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        ctx.send_viewport_cmd(mioui::ViewportCommand::Close);
     }
 }
 
 /// 系统标题栏 / 任务栏上的标题跟着进度走。文字没变就不下发，别每帧都动窗口。
 ///
 /// 认领到 HWND 之前不能动标题：`winfx::find_window` 靠 [`TITLE`] 找这扇窗。
-fn set_native_title(app: &App, ctx: &egui::Context, text: &str) {
+fn set_native_title(app: &App, ctx: &mioui::Context, text: &str) {
     let Some(hwnd) = app.taskwin.hwnd else {
         return;
     };
-    let key = egui::Id::new("task-native-title");
+    let key = mioui::Id::new("task-native-title");
     if ctx.data(|d| d.get_temp::<String>(key)).as_deref() == Some(text) {
         return;
     }
@@ -444,13 +504,13 @@ fn set_native_title(app: &App, ctx: &egui::Context, text: &str) {
 // 进度页的每一行都由这里定高，和准备页、主界面一样是「算出来的版式」。
 
 /// 定高的一整行：行高由这里定
-fn row_rect(ui: &mut egui::Ui, h: f32) -> Rect {
+fn row_rect(ui: &mut mioui::Ui, h: f32) -> Rect {
     let w = ui.available_width();
     ui.allocate_exact_size(Vec2::new(w, h), Sense::hover()).0
 }
 
 /// 在 `r` 这一行里放一段文字：水平按 `align`，垂直居中，超宽省略
-fn put(ui: &egui::Ui, r: Rect, align: Align2, text: &str, font: egui::FontId, color: Color32) {
+fn put(ui: &mioui::Ui, r: Rect, align: Align2, text: &str, font: mioui::FontId, color: Color32) {
     let shown = widgets::ellipsize(ui, text, &font, r.width());
     ui.painter().text(
         Pos2::new(
@@ -473,15 +533,12 @@ fn put(ui: &egui::Ui, r: Rect, align: Align2, text: &str, font: egui::FontId, co
 /// `put` 左右两段都按整行宽度截断，窗口缩窄后两边会从中间压到一起；
 /// 任务窗口最小 460 宽，哈希那种长串一定会撞上左边的标签。
 fn put_pair(
-    ui: &egui::Ui,
+    ui: &mioui::Ui,
     r: Rect,
-    left: (&str, egui::FontId, Color32),
-    right: (&str, egui::FontId, Color32),
+    left: (&str, mioui::FontId, Color32),
+    right: (&str, mioui::FontId, Color32),
 ) {
-    let rw = ui
-        .fonts(|f| f.layout_no_wrap(right.0.to_owned(), right.1.clone(), Color32::WHITE))
-        .size()
-        .x;
+    let rw = ui.fonts(|f| f.text_width(right.0, &right.1));
     let room = (r.width() - rw - 12.0).max(48.0);
     let shown = widgets::ellipsize(ui, left.0, &left.1, room);
     let painter = ui.painter();
@@ -540,7 +597,7 @@ fn completion_stats_handle_empty_and_larger_archives() {
     assert_eq!(space_change(10, 10).0, "大小不变");
 }
 
-fn head(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
+fn head(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
     let Some(pr) = app.task.prog.clone() else {
         // 还没跑过任务：给一行说明，别留白板
         let r = row_rect(ui, 24.0);
@@ -563,7 +620,7 @@ fn head(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     if !running {
         if let Some(batch) = &app.desk.failed {
             ui.label(
-                egui::RichText::new(format!("批量解压 · {} 个归档待处理", batch.items.len()))
+                mioui::RichText::new(format!("批量解压 · {} 个归档待处理", batch.items.len()))
                     .font(theme::semibold(18.))
                     .color(p.warn),
             );
@@ -614,8 +671,8 @@ fn head(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         widgets::controls::task_heading(ui, p, height, heading);
         if let Some(path) = file {
             let hit = Rect::from_min_size(
-                top + egui::vec2(50., height * 0.5),
-                egui::vec2(ui.available_width() - 50., height * 0.5),
+                top + mioui::vec2(50., height * 0.5),
+                mioui::vec2(ui.available_width() - 50., height * 0.5),
             );
             ui.interact(hit, ui.id().with("finished-path"), Sense::hover())
                 .on_hover_text(path.display().to_string());
@@ -771,7 +828,7 @@ fn head(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     }
 }
 
-fn hash_rows(app: &App, ui: &mut egui::Ui, p: &Pal) {
+fn hash_rows(app: &App, ui: &mut mioui::Ui, p: &Pal) {
     let Some(list) = app.task.last.as_ref().and_then(|s| s.hashes.as_ref()) else {
         return;
     };
@@ -780,22 +837,22 @@ fn hash_rows(app: &App, ui: &mut egui::Ui, p: &Pal) {
     }
 }
 
-fn alert(ui: &mut egui::Ui, p: &Pal, msg: &str, hard: bool) {
+fn alert(ui: &mut mioui::Ui, p: &Pal, msg: &str, hard: bool) {
     let color = if hard { p.text } else { p.text2 };
-    egui::Frame::NONE
+    mioui::Frame::NONE
         .fill(p.panel())
         .corner_radius(theme::RADIUS)
-        .inner_margin(egui::Margin::symmetric(12, 10))
+        .inner_margin(mioui::Margin::symmetric(12, 10))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            egui::ScrollArea::vertical()
+            mioui::ScrollArea::vertical()
                 .id_salt("task-alert")
                 .auto_shrink([false, true])
                 .max_height(72.)
                 .show(ui, |ui| {
                     ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(msg.trim())
+                        mioui::Label::new(
+                            mioui::RichText::new(msg.trim())
                                 .font(theme::ui(13.))
                                 .color(color),
                         )
@@ -809,30 +866,69 @@ fn alert(ui: &mut egui::Ui, p: &Pal, msg: &str, hard: bool) {
 // 文件状态列表
 // ---------------------------------------------------------------------------
 
-fn list(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
-    // 行快照按版本号缓存：版本没变就不重拷；之后一律借用，不再每帧克隆整张表
-    let mut ver = app.taskwin.rows.as_ref().map(|(v, _)| *v).unwrap_or(0);
-    let changed = app
-        .task
-        .prog
-        .as_ref()
-        .and_then(|pr| pr.rows_if_changed(&mut ver));
-    if let Some(rows) = changed {
-        app.taskwin.rows = Some((ver, rows));
+/// Rebuild counts and the failure index once per progress version. Scrolling
+/// then visits just the visible rows, including in the filtered view.
+#[derive(Default)]
+pub(super) struct TaskRows {
+    labels: mioui::DisplayCache,
+    version: u64,
+    rows: Vec<Row>,
+    failed: Vec<usize>,
+    active: usize,
+}
+
+impl TaskRows {
+    fn update(&mut self, progress: &crate::engine::Progress) {
+        let Some(rows) = progress.rows_if_changed(&mut self.version) else {
+            return;
+        };
+        self.active = 0;
+        self.failed.clear();
+        for (index, row) in rows.iter().enumerate() {
+            match row.state {
+                RowState::Failed => self.failed.push(index),
+                RowState::Active => self.active += 1,
+                _ => {}
+            }
+        }
+        self.rows = rows;
     }
-    let (fails, active, total) = {
-        let rows: &[Row] = app
-            .taskwin
-            .rows
-            .as_ref()
-            .map(|(_, r)| r.as_slice())
-            .unwrap_or(&[]);
-        (
-            rows.iter().filter(|r| r.state == RowState::Failed).count(),
-            rows.iter().filter(|r| r.state == RowState::Active).count(),
-            rows.len(),
-        )
-    };
+
+    fn get(&self, index: usize, only_failed: bool) -> &Row {
+        &self.rows[if only_failed {
+            self.failed[index]
+        } else {
+            index
+        }]
+    }
+}
+
+#[test]
+fn filtered_task_rows_follow_the_progress_version() {
+    let progress = crate::engine::Progress::new();
+    let mut snapshot = TaskRows::default();
+    let first = progress.push_row("first", 20);
+    let second = progress.push_row("second", 10);
+    progress.touch_row(first);
+    progress.set_row(second, RowState::Failed, "failed");
+    snapshot.update(&progress);
+    assert_eq!(snapshot.active, 1);
+    assert_eq!(snapshot.get(0, false).id, first);
+    assert_eq!(snapshot.get(0, true).id, second);
+    progress.set_row(first, RowState::Failed, "failed");
+    progress.set_row(second, RowState::Done, "");
+    snapshot.update(&progress);
+    assert_eq!(snapshot.active, 0);
+    assert_eq!(snapshot.failed, [0]);
+    assert_eq!(snapshot.get(0, true).id, first);
+}
+
+fn list(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
+    let snapshot = app.taskwin.rows.get_or_insert_with(TaskRows::default);
+    if let Some(progress) = &app.task.prog {
+        snapshot.update(progress);
+    }
+    let (fails, active, total) = (snapshot.failed.len(), snapshot.active, snapshot.rows.len());
     let mut only_err = app.taskwin.only_err;
 
     // 段标题：标题 + 分割线 + 右侧说明，与准备页 / 主界面的段标题同一款式。
@@ -844,7 +940,7 @@ fn list(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     let mut right_w = 0.0;
     ui.allocate_ui_with_layout(
         Vec2::new(w, head_h),
-        egui::Layout::right_to_left(egui::Align::Center),
+        mioui::Layout::right_to_left(mioui::Align::Center),
         |ui| {
             if fails > 0 {
                 let on = only_err;
@@ -865,7 +961,7 @@ fn list(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
             };
             if !note.is_empty() {
                 ui.label(
-                    egui::RichText::new(note)
+                    mioui::RichText::new(note)
                         .font(theme::ui(11.5))
                         .color(p.text3),
                 );
@@ -892,19 +988,15 @@ fn list(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
     app.taskwin.only_err = only_err;
     let only = only_err && fails > 0;
     let running = app.running();
-    let rows: &[Row] = app
-        .taskwin
-        .rows
-        .as_ref()
-        .map(|(_, r)| r.as_slice())
-        .unwrap_or(&[]);
+    let count = if only { fails } else { total };
+    let rows = app.taskwin.rows.as_ref().unwrap();
 
     // 文件表与底栏之间留 8。
     widgets::reveal_area(ui, "task-details", running || app.desk.details, |ui| {
         ui.add_space(2.);
         let height = ui.available_height().max(72.);
-        egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(0, 6))
+        mioui::Frame::new()
+            .inner_margin(mioui::Margin::symmetric(0, 6))
             .show(ui, |ui| {
                 ui.set_height((height - 12.0).max(48.0));
                 let (header, _) = ui.allocate_exact_size(
@@ -914,11 +1006,7 @@ fn list(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
                 let area = ui.available_rect_before_wrap();
                 let lines = (area.height() / ROW_H).floor().max(1.);
                 let view = area.with_max_y((area.top() + lines * ROW_H).min(area.bottom()));
-                let vis: Vec<&Row> = rows
-                    .iter()
-                    .filter(|r| !only || r.state == RowState::Failed)
-                    .collect();
-                let content = (vis.len() as f32 * ROW_H).max(view.height());
+                let content = (count as f32 * ROW_H).max(view.height());
                 let sp = crate::layout::scroll_begin(
                     ui,
                     view,
@@ -949,20 +1037,20 @@ fn list(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
                 let viewport = sp.content_rect();
                 widgets::paint_file_head(ui, p, header, 44. + header.right() - viewport.right());
                 let mut child = ui.new_child(
-                    egui::UiBuilder::new()
+                    mioui::UiBuilder::new()
                         .max_rect(Rect::from_min_size(
                             Pos2::new(view.left(), view.top() - off),
                             Vec2::new(viewport.width(), content),
                         ))
-                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                        .layout(mioui::Layout::top_down(mioui::Align::Min)),
                 );
                 child.shrink_clip_rect(viewport);
                 child.spacing_mut().item_spacing.y = 0.;
                 // 筛完一行不剩（空表，或「只看失败」却没有失败行）
-                if vis.is_empty() {
+                if count == 0 {
                     child.add_space(10.0);
                     child.label(
-                        egui::RichText::new(if only {
+                        mioui::RichText::new(if only {
                             "没有失败的文件"
                         } else if running {
                             "等待文件清单…"
@@ -978,12 +1066,15 @@ fn list(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
                 let first = (off / ROW_H).floor() as usize;
                 let end = ((off + viewport.height()) / ROW_H).ceil() as usize;
                 child.add_space(first as f32 * ROW_H);
-                for r in vis.iter().take(end).skip(first) {
+                for i in first..end.min(count) {
+                    let r = rows.get(i, only);
                     let redundant = app
                         .taskwin
                         .err
                         .as_ref()
                         .is_some_and(|(msg, _)| !r.note.is_empty() && msg.contains(&r.note));
+                    // Error notes may include private content. Keep them out of the row cache.
+                    child.set_display_cache(r.note.is_empty().then_some(&rows.labels));
                     row(&mut child, p, r, redundant);
                 }
                 crate::layout::scroll_end(ui, sp.at(off), p);
@@ -994,7 +1085,7 @@ fn list(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
 
 /// 段标题：左侧标题、一条分割线、右侧是调用方已经摆好的控件（宽 `right_w`）。
 /// 与准备页的 [`sec_line`] 同一款式，只是按屏幕坐标画
-fn sec_head(painter: &egui::Painter, p: &Pal, r: Rect, title: &str, right_w: f32) {
+fn sec_head(painter: &mioui::Painter, p: &Pal, r: Rect, title: &str, right_w: f32) {
     let tf = theme::ui(12.0);
     painter.text(
         Pos2::new(r.left(), r.center().y),
@@ -1003,10 +1094,7 @@ fn sec_head(painter: &egui::Painter, p: &Pal, r: Rect, title: &str, right_w: f32
         tf.clone(),
         p.text3,
     );
-    let tw = painter
-        .layout_no_wrap(title.to_owned(), tf, Color32::WHITE)
-        .size()
-        .x;
+    let tw = painter.text_width(title, &tf);
     let from = r.left() + tw + 12.0;
     let to = r.right() - right_w - 12.0;
     if to > from + 20.0 {
@@ -1023,7 +1111,7 @@ fn sec_head(painter: &egui::Painter, p: &Pal, r: Rect, title: &str, right_w: f32
 
 const ROW_H: f32 = widgets::FILE_ROW_H;
 
-fn row(ui: &mut egui::Ui, p: &Pal, r: &Row, redundant: bool) {
+fn row(ui: &mut mioui::Ui, p: &Pal, r: &Row, redundant: bool) {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, ROW_H), Sense::hover());
     let painter = ui.painter().clone();
@@ -1073,42 +1161,25 @@ fn row(ui: &mut egui::Ui, p: &Pal, r: &Row, redundant: bool) {
 }
 
 /// 底栏始终按当前阶段分配操作与状态文字的空间。
-fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
-    let setup = app.taskwin.setup;
-    let height = if setup {
-        widgets::controls::FOOTER
-    } else {
-        FOOT_H
-    };
-    widgets::controls::task_footer(ctx, height, p, |ui| {
+fn footer(app: &mut App, ctx: &mioui::Context, p: &Pal) {
+    widgets::controls::task_footer(ctx, FOOT_H, p, |ui| {
         let running = app.running();
         let setup = app.taskwin.setup;
         // 左：已用时间 / 结果摘要 / 准备页的产出说明。
-        // 分三档：完整版 → 短版 → 不画。按钮是右对齐的，给摘要的宽度必须
-        // 按按钮的实际占宽算，否则窗口一窄就压到按钮下面
-        let (full, short, color): (String, Option<String>, Color32) =
-            match (&app.task.prog, running) {
-                (Some(pr), true) => {
-                    let used = widgets::human_time(pr.elapsed());
-                    (
-                        format!("已用 {used}"),
-                        Some(format!("已用 {used}")),
-                        p.text3,
-                    )
-                }
-                _ if setup => {
-                    let (t, c) = setup_foot(app);
-                    (t, None, c)
-                }
-                // 完成页头部已经写明结果与文件数，底栏左侧不再重复。
-                _ => (String::new(), None, p.text3),
-            };
+        let (full, color) = match (&app.task.prog, running) {
+            (Some(pr), true) => (
+                format!("已用 {}", widgets::human_time(pr.elapsed())),
+                p.text3,
+            ),
+            _ if setup => setup_foot(app),
+            _ => (String::new(), p.text3),
+        };
         // 先把右侧按钮摆好，量出最左那颗落在哪里；左边的说明再按剩下的宽度省略。
         // 以前给按钮留死 240，四颗按钮时（打开归档 / 打开文件夹 / 校验 / 关闭）
         // 实际占得更宽，窗口一缩窄，文字就压到按钮底下。
-        let row = ui.min_rect();
+        let row = ui.available_rect_before_wrap();
         let mut btn_left = f32::INFINITY;
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
             if setup {
                 // 准备页：主键「开始」贴右，「取消」在它左边（取消 = 不做了，关窗退出）
                 let en = !app.busy() && app.start_blocker().is_none();
@@ -1124,7 +1195,7 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 btn_left = btn_left.min(b.rect.left());
                 if b.clicked() {
                     close_window(app);
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    ui.ctx().send_viewport_cmd(mioui::ViewportCommand::Close);
                 }
             } else if running {
                 if app.desk.current.as_ref().is_some_and(|r| {
@@ -1184,7 +1255,7 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 btn_left = btn_left.min(b.rect.left());
                 if b.clicked() {
                     close_window(app);
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    ui.ctx().send_viewport_cmd(mioui::ViewportCommand::Close);
                 }
                 // 只在本次任务正常结束时才有「它解出来的那个目录」可开；
                 // 失败或取消后 last 留的是上一次的结果，不能指过去
@@ -1241,27 +1312,12 @@ fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
         if !full.is_empty() {
             let room = btn_left - 12.0 - row.left();
             let f = theme::mono(11.0);
-            let fits = |s: &str| {
-                ui.fonts(|fo| {
-                    fo.layout_no_wrap(s.to_owned(), f.clone(), Color32::WHITE)
-                        .size()
-                        .x
-                }) <= room
-            };
-            let text = if room < 24.0 {
-                None
-            } else if fits(&full) {
-                Some(full.clone())
-            } else if let Some(s) = short.filter(|s| fits(s)) {
-                Some(s)
-            } else {
-                Some(if setup {
+            if room >= 24.0 {
+                let t = if setup {
                     widgets::compact_destination(ui, &full, &f, room)
                 } else {
                     widgets::ellipsize(ui, &full, &f, room)
-                })
-            };
-            if let Some(t) = text {
+                };
                 ui.painter().text(
                     Pos2::new(row.left(), row.center().y),
                     Align2::LEFT_CENTER,

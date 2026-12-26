@@ -106,7 +106,7 @@ impl App {
     pub(super) fn enqueueing(&self) -> bool {
         !self.quick && (self.busy() || !self.desk.queue.waiting.is_empty())
     }
-    pub(super) fn advance_queue(&mut self, ctx: &egui::Context) {
+    pub(super) fn advance_queue(&mut self, ctx: &mioui::Context) {
         let busy = self.busy() || self.ui.confirm_close || self.task.elev_pending.is_some();
         if let Some(mut record) = self.desk.queue.next(busy) {
             self.desk.failed = None;
@@ -117,7 +117,7 @@ impl App {
     }
 }
 
-pub(super) fn panel(app: &mut App, ui: &mut egui::Ui) {
+pub(super) fn panel(app: &mut App, ui: &mut mioui::Ui) {
     let p = &app.pal();
 
     if app.desk.current.is_none() && app.desk.queue.waiting.is_empty() {
@@ -138,21 +138,21 @@ pub(super) fn panel(app: &mut App, ui: &mut egui::Ui) {
             let paused = app.task.prog.as_ref().is_some_and(|prog| prog.paused());
             ui.horizontal(|ui| {
                 widgets::section_title(ui, p, if paused { "已暂停" } else { "正在处理" });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
                     if widgets::inline_link(ui, p, "查看进度").clicked() {
                         app.taskwin.open = true;
                     }
                     if let Some(prog) = &app.task.prog {
                         ui.label(
-                            egui::RichText::new(format!("{:.0}%", prog.ratio() * 100.))
+                            mioui::RichText::new(format!("{:.0}%", prog.ratio() * 100.))
                                 .font(theme::semibold(14.)),
                         );
                     }
                 });
             });
             let (slot, hit) = ui.allocate_exact_size(
-                egui::vec2(ui.available_width(), widgets::SOURCE_H),
-                egui::Sense::hover(),
+                mioui::vec2(ui.available_width(), widgets::SOURCE_H),
+                mioui::Sense::hover(),
             );
             let compress = record.opts.mode == Mode::Compress;
             let icon = if compress {
@@ -178,10 +178,10 @@ pub(super) fn panel(app: &mut App, ui: &mut egui::Ui) {
     }
     ui.horizontal(|ui| {
         ui.label(
-            egui::RichText::new(format!("等待处理   {}", queue.waiting.len()))
+            mioui::RichText::new(format!("等待处理   {}", queue.waiting.len()))
                 .font(theme::semibold(15.)),
         );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
             if widgets::inline_link(
                 ui,
                 p,
@@ -196,7 +196,7 @@ pub(super) fn panel(app: &mut App, ui: &mut egui::Ui) {
                 queue.hold = !queue.hold;
             }
             ui.label(
-                egui::RichText::new(if queue.hold {
+                mioui::RichText::new(if queue.hold {
                     "已暂缓"
                 } else {
                     "按顺序处理"
@@ -216,19 +216,19 @@ pub(super) fn panel(app: &mut App, ui: &mut egui::Ui) {
     for (i, r) in queue.waiting.iter().enumerate() {
         let rect = ui
             .allocate_exact_size(
-                egui::vec2(ui.available_width(), row_h),
-                egui::Sense::hover(),
+                mioui::vec2(ui.available_width(), row_h),
+                mioui::Sense::hover(),
             )
             .0;
-        let origin = egui::pos2(rect.left(), start);
+        let origin = mioui::pos2(rect.left(), start);
         let mut row = widgets::ordered_item(ui, r.id, i, origin, rect);
         let ui = &mut row;
         let rect = ui.max_rect();
-        let line = rect.shrink2(egui::vec2(0., 3.));
+        let line = rect.shrink2(mioui::vec2(0., 3.));
         let drag = ui.interact(
             line.with_max_x(rect.right() - 48.),
             ui.id().with("sort"),
-            egui::Sense::drag(),
+            mioui::Sense::drag(),
         );
         if n > 1 {
             let grab = drag.dragged();
@@ -246,17 +246,17 @@ pub(super) fn panel(app: &mut App, ui: &mut egui::Ui) {
                 }
                 if grab {
                     ui.scroll_to_rect(
-                        egui::Rect::from_center_size(
-                            egui::pos2(rect.center().x, y),
-                            egui::vec2(1., 58.),
+                        mioui::Rect::from_center_size(
+                            mioui::pos2(rect.center().x, y),
+                            mioui::vec2(1., 58.),
                         ),
                         None,
                     );
                 }
             }
-            drag.on_hover_cursor(egui::CursorIcon::Grab);
+            drag.on_hover_cursor(mioui::CursorIcon::Grab);
             if grab {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                ui.ctx().set_cursor_icon(mioui::CursorIcon::Grabbing);
             }
         }
         let moving = ui.ctx().is_being_dragged(ui.id().with("sort"));
@@ -284,7 +284,7 @@ pub(super) fn panel(app: &mut App, ui: &mut egui::Ui) {
         if n > 1 {
             for dx in [7., 11.] {
                 for dy in [-4., 0., 4.] {
-                    paint.circle_filled(egui::pos2(line.left() + dx, y + dy), 1., grip);
+                    paint.circle_filled(mioui::pos2(line.left() + dx, y + dy), 1., grip);
                 }
             }
         }
@@ -304,12 +304,12 @@ pub(super) fn panel(app: &mut App, ui: &mut egui::Ui) {
             widgets::Ic::Folder
         };
         if widgets::source_location(ui, p, slot, ic, &r.name, &operation, &dir) {
-            ui.interact(slot, ui.id().with("queue-name"), egui::Sense::hover())
+            ui.interact(slot, ui.id().with("queue-name"), mioui::Sense::hover())
                 .on_hover_text(format!("{}\n{dir}", r.name));
         }
         paint.text(
-            egui::pos2(line.right() - 54., y),
-            egui::Align2::RIGHT_CENTER,
+            mioui::pos2(line.right() - 54., y),
+            mioui::Align2::RIGHT_CENTER,
             format!("{:02}", i + 1),
             theme::mono(11.5),
             p.text3,
@@ -317,9 +317,9 @@ pub(super) fn panel(app: &mut App, ui: &mut egui::Ui) {
         let mut buttons = widgets::pane(
             ui,
             "order",
-            egui::Rect::from_center_size(
-                rect.right_center() - egui::vec2(20., 0.),
-                egui::Vec2::splat(30.),
+            mioui::Rect::from_center_size(
+                rect.right_center() - mioui::vec2(20., 0.),
+                mioui::Vec2::splat(30.),
             ),
         );
         let more = widgets::file_action(&mut buttons, p, None, "排序与移除", 0., false);
@@ -344,7 +344,7 @@ pub(super) fn panel(app: &mut App, ui: &mut egui::Ui) {
     }
     if let Some(y) = guide {
         ui.painter()
-            .hline(ui.max_rect().x_range(), y, egui::Stroke::new(2., p.mark));
+            .hline(ui.max_rect().x_range(), y, mioui::Stroke::new(2., p.mark));
     }
     if let Some((i, d)) = action {
         if d == 0 {

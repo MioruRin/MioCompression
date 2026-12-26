@@ -22,7 +22,7 @@ pub(super) fn grid(
     p: &Pal,
     r: Rect,
     dirs: &[String],
-    files: &[Row],
+    files: &[preview::Item],
     target_width: f32,
 ) -> bool {
     let (cols, card_width, step) = grid_metrics(target_width);
@@ -53,25 +53,6 @@ pub(super) fn grid(
         )
     };
     let visible = first * cols..(last * cols).min(n);
-    let marker = if let [selected] = app.pv.sel.as_slice() {
-        visible
-            .clone()
-            .find(|&i| {
-                if i < dirs.len() {
-                    dirs[i] == *selected
-                } else {
-                    files[i - dirs.len()].name == *selected
-                }
-            })
-            .map(|i| {
-                let id =
-                    s.ui.id()
-                        .with(("grid-selection", &app.pv.path, &app.pv.dir, cols));
-                widgets::slide_rect(s.ui.ctx(), id, selected, cell_at(0).min, cell_at(i))
-            })
-    } else {
-        None
-    };
     for i in visible {
         let cell = cell_at(i);
         if cell.bottom() < r.top() || cell.top() > r.bottom() {
@@ -82,37 +63,13 @@ pub(super) fn grid(
         } else {
             (files[i - dirs.len()].name.clone(), false)
         };
-        let resp =
-            s.ui.interact(cell, egui::Id::new(("pv-cell", i)), Sense::click_and_drag());
-
-        let on = app.pv.sel.contains(&name);
-        let hv = widgets::motion(
-            s.ui.ctx(),
-            resp.id.with("h"),
-            s.ui.rect_contains_pointer(cell),
-            widgets::Motion::Hover,
+        let resp = s.ui.interact(
+            cell.intersect(r),
+            selection::item_id(app, &name),
+            Sense::click_and_drag(),
         );
-        if on && marker.is_none() {
-            s.fill(cell, theme::RADIUS as f32, p.accent_dim);
-            s.stroke(cell, theme::RADIUS as f32, p.accent, 1.2);
-        } else if hv > 0.001 {
-            s.fill(
-                cell,
-                theme::RADIUS as f32,
-                theme::alpha(p.text, (14.0 * hv) as u8),
-            );
-        }
 
-        if let Some(tile) = marker.filter(|tile| tile.intersects(cell)) {
-            let paint = s.painter().with_clip_rect(cell);
-            paint.rect_filled(tile, crate::theme::RADIUS, p.accent_dim);
-            paint.rect_stroke(
-                tile,
-                theme::RADIUS,
-                Stroke::new(1.2, p.accent),
-                egui::StrokeKind::Inside,
-            );
-        }
+        let on = selection::paint_card(app, &s, p, &resp, &name, cell);
         let thumb = Rect::from_min_size(
             Pos2::new(cell.left() + 6.0, cell.top() + 6.0),
             Vec2::new(card_width - 12.0, thumb_h),
@@ -179,7 +136,7 @@ pub(super) fn grid(
         }
 
         if resp.hovered() {
-            s.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            s.ui.ctx().set_cursor_icon(mioui::CursorIcon::PointingHand);
         }
         handle_row(app, &name, is_dir, &resp, i, dirs);
     }

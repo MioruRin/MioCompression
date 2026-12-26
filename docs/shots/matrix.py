@@ -24,6 +24,8 @@ def make_demo():
                      "设计资料/项目文件/桌面客户端/原型/readme.txt", "素材/底图.png", "素材/旧版本/图标.txt",
                      DEEP+"/图标规范.md", DEEP+"/使用说明.txt", DEEP+"/切图/导出清单.txt"]:
             z.writestr(name, "MioCompression")
+    (SCRATCH / "Example.exe").write_bytes(b"MZ" + bytes(128))
+    (SCRATCH / "incomplete.zip").write_bytes(b"PK\x03\x04" + bytes(12))
     if DEMO.exists():
         return
     with zipfile.ZipFile(DEMO, "w", zipfile.ZIP_DEFLATED) as z:
@@ -50,14 +52,14 @@ def make_demo():
 def shot(out, env, args=(), taskroot=False):
     e = os.environ.copy()
     for k in list(e):
-        if k.startswith("EFRAME_") or k.startswith("MIO_"):
+        if k.startswith("MIO_"):
             del e[k]
     e["MIO_NOANIM"] = "1"
     e.update(env)
     if any(k in e for k in ("MIO_OPEN", "MIO_POINTER", "MIO_OPTIONS_SCROLL", "MIO_PAGE_SCROLL")):
         e["MIO_POPUP_SHOT"] = str(out)
     else:
-        e["EFRAME_SCREENSHOT_TO"] = str(out)
+        e["MIO_SCREENSHOT_TO"] = str(out)
     previous = out.stat().st_mtime_ns if out.exists() else None
     if taskroot:
         e["MIO_TASKSHOT"] = "1"
@@ -75,6 +77,9 @@ def shot(out, env, args=(), taskroot=False):
 
 
 CASES = [
+    ("pv-unknown", {"MIO_PREVIEW": (SCRATCH / "Example.exe").as_posix(), "MIO_PVSHOT":"1", "MIO_WAIT_CONTENT":"1"}, False),
+    ("pv-unknown-narrow", {"MIO_PREVIEW": RES + "/StoreLogo.png", "MIO_PVSHOT":"1", "MIO_WAIT_CONTENT":"1", "MIO_W":"760", "MIO_H":"580"}, False),
+    ("pv-corrupt", {"MIO_PREVIEW": (SCRATCH / "incomplete.zip").as_posix(), "MIO_PVSHOT":"1", "MIO_WAIT_CONTENT":"1"}, False),
     ("queue-active", {"MIO_PAGE": "queue", "MIO_PENDING_DEMO": "1", "MIO_ACTIVE_DEMO": "1"}, False),
     ("queue-paused", {"MIO_PAGE": "queue", "MIO_PENDING_DEMO": "1", "MIO_ACTIVE_DEMO": "1",
                       "MIO_W":"760", "MIO_H":"580", "MIO_PAUSED":"1"}, False),
@@ -113,6 +118,9 @@ CASES = [
     ("pv-tabs", {"MIO_PREVIEW": ZIPIN, "MIO_PV_FIRST": TREE.as_posix(), "MIO_PVSHOT": "1", "MIO_PV_WAIT": "1",
                  "MIO_W": "800", "MIO_H": "590"}, False),
     ("vault-empty", {"MIO_PAGE": "vault"}, False),
+    ("engine-renderer", {"MIO_PAGE":"engine","MIO_OPEN":"ui-renderer"},False),
+    ("engine-adapter", {"MIO_PAGE":"engine","MIO_OPEN":"ui-adapter"},False),
+    ("engine-fps-narrow", {"MIO_PAGE":"engine","MIO_W":"760","MIO_H":"580","MIO_OPEN":"ui-fps"},False),
     ("engine-narrow", {"MIO_PAGE": "engine", "MIO_W": "760", "MIO_H": "580"}, False),
     ("integrate-narrow", {"MIO_PAGE": "integrate", "MIO_W": "760", "MIO_H": "580"}, False),
     ("open-archive-hover", {"MIO_W":"760","MIO_H":"580","MIO_POINTER":"546,24"},False),
@@ -160,6 +168,11 @@ CASES = [
     ("appearance-narrow", {"MIO_PAGE": "appearance", "MIO_CUSTOM": "1", "MIO_PAGE_SCROLL":"555", "MIO_W": "760", "MIO_H": "680"}, False),
     ("integrate", {"MIO_PAGE": "integrate"}, False),
     ("about", {"MIO_PAGE": "about"}, False),
+    *[("pv-selection-" + view, {"MIO_PREVIEW": ZIPIN, "MIO_PVSHOT": "1",
+       "MIO_WAIT_CONTENT": "1", "MIO_PV_DIR": "docs", "MIO_PV_SELECTION": "docs/changelog.md;docs/手册.txt",
+       "MIO_" + view.upper(): "1"}, False) for view in ("grid", "list")],
+    ("pv-selection-search", {"MIO_PREVIEW": ZIPIN, "MIO_PVSHOT": "1", "MIO_WAIT_CONTENT": "1",
+                              "MIO_SEARCH": "png", "MIO_PV_SELECTION": "images/banner.png"}, False),
     ("pv-list", {"MIO_PREVIEW": ZIPIN, "MIO_PVSHOT": "1", "MIO_PV_WAIT": "1"}, False),
     ("pv-tree", {"MIO_PREVIEW": TREE.as_posix(), "MIO_PVSHOT": "1", "MIO_WAIT_CONTENT": "1",
                  "MIO_PV_DIR": "设计资料/项目文件"}, False),

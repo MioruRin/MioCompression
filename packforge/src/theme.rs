@@ -4,7 +4,7 @@
 
 /// 控件和外层分组按各自尺寸使用不同圆角。
 pub use crate::widgets::controls::RADIUS;
-pub const PANEL_RADIUS: u8 = 10;
+pub use mioui::design::theme::PANEL_RADIUS;
 // Shared logical points. See docs/DESIGN.md.
 pub use crate::widgets::controls::{CONTROL_H, TEXT_INSET};
 pub const NAV_WIDTH: f32 = 162.;
@@ -12,29 +12,23 @@ pub const WIDE_WINDOW: f32 = 960.;
 pub const TITLE_SIZE: f32 = 20.;
 pub const BODY_SIZE: f32 = 13.;
 pub const ACTION_H: f32 = 38.;
-pub const FIELD_GAP: egui::Vec2 = egui::vec2(12., 10.);
-pub const FIELD_PAD: egui::Margin = egui::Margin::symmetric(TEXT_INSET as i8, 4);
+pub const FIELD_GAP: mioui::Vec2 = mioui::vec2(12., 10.);
+pub const FIELD_PAD: mioui::Margin = mioui::Margin::symmetric(TEXT_INSET as i8, 4);
 /// 4 点间距阶梯：控件内 4、同组 8、组内段 12、组间 16、大段 24。
 pub const GAP_1: f32 = 4.;
 pub const GAP_2: f32 = 8.;
 pub const GAP_3: f32 = 12.;
-pub const GAP_4: f32 = 16.;
+
 /// 主窗口与归档管理的统一左右内边距。
 pub const PAGE_INSET: f32 = 24.;
 
-use egui::{Color32, Context, FontData, FontDefinitions, FontFamily, FontId, TextStyle};
+use mioui::{Color32, Context, FontData, FontDefinitions, FontFamily, FontId, TextStyle};
 
 // ───────── colour palette ─────────
 
 pub use crate::widgets::controls::{mix, pal, Pal};
 
-/// Match the gamma-space blending of egui's overlay shapes. The caller
-/// supplies the final opacity (including for an already translucent shadow).
-pub fn alpha(c: Color32, a: u8) -> Color32 {
-    let [r, g, b, _] = c.to_srgba_unmultiplied();
-    Color32::from_rgb(r, g, b).gamma_multiply(f32::from(a) / 255.)
-}
-
+pub use mioui::design::theme::{alpha, font_bold, semibold, ui, GAP_4};
 pub fn blend(a: &Pal, b: &Pal, t: f32) -> Pal {
     if t <= 0. {
         return *a;
@@ -183,86 +177,7 @@ impl Colors {
         p
     }
 }
-fn lum(c: Color32) -> f32 {
-    let linear = |x: u8| {
-        let x = x as f32 / 255.;
-        if x <= 0.04045 {
-            x / 12.92
-        } else {
-            ((x + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b())
-}
-/// Continuous tone for decorative surfaces while the theme is changing.
-/// Text and action foregrounds still use contrast_ink and readable.
-pub fn surface_shade(color: Color32) -> f32 {
-    1. - egui::remap_clamp(lum(color).sqrt(), 0.14..=0.88, 0.0..=1.0)
-}
-
-pub fn accent_strength(c: Color32) -> f32 {
-    let spread = c.r().max(c.g()).max(c.b()) - c.r().min(c.g()).min(c.b());
-    egui::remap_clamp(spread as f32, 8.0..=48.0, 0.0..=1.0)
-}
-
-pub fn contrast_ink(c: Color32) -> Color32 {
-    if lum(c) > 0.179 {
-        rgb(0x101212)
-    } else {
-        rgb(0xFAFAF9)
-    }
-}
-fn readable(mut c: Color32, bg: Color32, target: f32) -> Color32 {
-    let ink = contrast_ink(bg);
-    for _ in 0..24 {
-        let (a, b) = (lum(c), lum(bg));
-        if (a.max(b) + 0.05) / (a.min(b) + 0.05) >= target {
-            break;
-        }
-        c = mix(c, ink, 0.12);
-    }
-    c
-}
-impl Pal {
-    /// The settings group sits above the canvas. Editable controls retain card.
-    pub fn section(&self) -> Color32 {
-        if lum(self.card) < 0.18 {
-            mix(self.card, self.bg, 0.3)
-        } else {
-            mix(self.card, self.text, 0.024)
-        }
-    }
-    pub fn panel(&self) -> Color32 {
-        mix(self.bg, self.surface, 0.86)
-    }
-    /// Keep form hosts distinct from the standard input fill, including in custom palettes.
-    pub fn form_surface(&self) -> Color32 {
-        if lum(self.card) < 0.18 {
-            mix(self.card, Color32::BLACK, 0.24)
-        } else {
-            mix(self.card, self.text, 0.055)
-        }
-    }
-    pub fn sidebar_palette(mut self) -> Self {
-        if contrast_ink(self.sidebar) != contrast_ink(self.bg) {
-            let base = pal(contrast_ink(self.sidebar).r() > 128);
-            self.card = base.card;
-            self.text = base.text;
-            self.text2 = mix(self.sidebar, self.text, 0.85);
-            self.hover = base.hover;
-            self.accent = readable(self.mark, self.card, 4.5);
-        }
-        self.surface = self.sidebar;
-        self
-    }
-    fn accents(&mut self) {
-        self.accent = readable(self.mark, self.bg, 4.5);
-        self.accent_hover = mix(self.accent, self.text, 0.2);
-        self.on_accent = contrast_ink(self.accent);
-        self.accent_dim = mix(self.bg, self.accent, 0.09);
-        self.field = mix(self.card, readable(self.mark, self.card, 3.), 0.63);
-    }
-}
+pub use mioui::design::{contrast_ink, lum, readable};
 impl Colors {
     /// 系统强调色临时覆盖操作色，明暗和分页面配置仍然独立保存。
     pub fn effective(&self, dark: bool, scope: &str, accent: Option<Color32>) -> Pal {
@@ -291,28 +206,6 @@ impl Colors {
 fn contrast(a: Color32, b: Color32) -> f32 {
     let (a, b) = (lum(a), lum(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
-}
-
-impl Pal {
-    pub fn close_hover(&self) -> Color32 {
-        Color32::from_rgb(0xE8, 0x3B, 0x2A)
-    }
-    pub fn on_status(&self) -> Color32 {
-        Color32::WHITE
-    }
-    pub fn modal_scrim(&self) -> Color32 {
-        Color32::from_black_alpha(if self.dark { 140 } else { 92 })
-    }
-    pub fn accent_pressed(&self) -> Color32 {
-        mix(self.primary, self.primary_ink, 0.1)
-    }
-    pub fn danger_fill(&self, press: f32, hover: f32) -> Color32 {
-        mix(
-            self.form_surface(),
-            self.err,
-            0.045 + hover * 0.055 + press * 0.035,
-        )
-    }
 }
 
 #[test]
@@ -362,29 +255,6 @@ fn system_accent_preserves_contrast_and_semantic_colors() {
 
 const MISANS: &[u8] = include_bytes!("../res/MiSans-Medium.ttf");
 const MISANS_SB: &[u8] = include_bytes!("../res/MiSans-Demibold.ttf");
-pub fn font_ui() -> FontFamily {
-    FontFamily::Proportional
-}
-
-pub fn font_bold() -> FontFamily {
-    FontFamily::Name("ui-semibold".into())
-}
-
-pub fn ui(size: f32) -> FontId {
-    FontId::new(size, font_ui())
-}
-
-pub fn semibold(size: f32) -> FontId {
-    FontId::new(
-        size,
-        if size >= 16. {
-            FontFamily::Name("heading".into())
-        } else {
-            font_bold()
-        },
-    )
-}
-
 pub fn mono(size: f32) -> FontId {
     FontId::new(size, FontFamily::Monospace)
 }
@@ -452,10 +322,10 @@ pub fn apply_style(ctx: &Context, p: &Pal) {
     .into();
 
     style.spacing.item_spacing = FIELD_GAP;
-    style.spacing.button_padding = egui::vec2(12.0, 6.0);
+    style.spacing.button_padding = mioui::vec2(12.0, 6.0);
     style.spacing.interact_size.y = CONTROL_H;
     style.spacing.slider_width = 160.0;
-    style.spacing.menu_margin = egui::Margin::same(crate::widgets::controls::MENU_PAD);
+    style.spacing.menu_margin = mioui::Margin::same(crate::widgets::controls::MENU_PAD);
     style.spacing.indent = 16.0;
     // Animate the thumb inside a reserved gutter, keeping content width stable.
     let scroll = &mut style.spacing.scroll;
@@ -473,34 +343,28 @@ pub fn apply_style(ctx: &Context, p: &Pal) {
     scroll.interact_handle_opacity = 0.70;
 
     let mut v = if p.dark {
-        egui::Visuals::dark()
+        mioui::Visuals::dark()
     } else {
-        egui::Visuals::light()
+        mioui::Visuals::light()
     };
-    v.window_corner_radius = egui::CornerRadius::same(12);
-    v.menu_corner_radius = egui::CornerRadius::same(9);
+    v.window_corner_radius = mioui::CornerRadius::same(12);
+    v.menu_corner_radius = mioui::CornerRadius::same(9);
     v.button_frame = false;
     v.panel_fill = p.bg;
     v.window_fill = p.form_surface();
-    v.window_stroke = egui::Stroke::new(1.0, p.border);
+    v.window_stroke = mioui::Stroke::new(1.0, p.border);
     v.extreme_bg_color = p.card_alt;
     v.faint_bg_color = p.card_alt;
     v.override_text_color = None;
     v.hyperlink_color = p.accent;
     v.selection.bg_fill = p.accent_dim;
-    v.selection.stroke = egui::Stroke::new(1.0, p.accent);
-    v.window_shadow = egui::epaint::Shadow {
-        offset: [0, 8],
-        blur: 28,
-        spread: 0,
-        color: p.shadow,
-    };
-    v.popup_shadow = egui::epaint::Shadow {
-        offset: [0, 4],
-        blur: 14,
-        color: alpha(p.shadow, if p.dark { 82 } else { 23 }),
-        ..v.window_shadow
-    };
+    v.selection.stroke = mioui::Stroke::new(1.0, p.accent);
+    v.window_shadow = mioui::design::Elevation::Overlay
+        .frame(p, v.window_fill, ctx.pixels_per_point())
+        .shadow;
+    v.popup_shadow = mioui::design::Elevation::Floating
+        .frame(p, p.card, ctx.pixels_per_point())
+        .shadow;
 
     for w in [
         &mut v.widgets.noninteractive,
@@ -510,27 +374,27 @@ pub fn apply_style(ctx: &Context, p: &Pal) {
         &mut v.widgets.open,
     ] {
         w.expansion = 0.;
-        w.corner_radius = egui::CornerRadius::same(RADIUS);
+        w.corner_radius = mioui::CornerRadius::same(RADIUS);
     }
     v.widgets.noninteractive.bg_fill = p.card;
     v.widgets.noninteractive.weak_bg_fill = p.card;
-    v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, p.divider);
-    v.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, p.text);
+    v.widgets.noninteractive.bg_stroke = mioui::Stroke::new(1.0, p.divider);
+    v.widgets.noninteractive.fg_stroke = mioui::Stroke::new(1.0, p.text);
 
     v.widgets.inactive.weak_bg_fill = p.card_alt;
     v.widgets.inactive.bg_fill = p.card_alt;
-    v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, p.border);
-    v.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, p.text);
+    v.widgets.inactive.bg_stroke = mioui::Stroke::new(1.0, p.border);
+    v.widgets.inactive.fg_stroke = mioui::Stroke::new(1.0, p.text);
 
     v.widgets.hovered.weak_bg_fill = p.hover_strong;
     v.widgets.hovered.bg_fill = v.widgets.hovered.weak_bg_fill;
-    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, mix(p.border, p.accent, 0.4));
-    v.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, p.text);
+    v.widgets.hovered.bg_stroke = mioui::Stroke::new(1.0, mix(p.border, p.accent, 0.4));
+    v.widgets.hovered.fg_stroke = mioui::Stroke::new(1.0, p.text);
 
     v.widgets.active.weak_bg_fill = p.accent_dim;
     v.widgets.active.bg_fill = p.accent_dim;
-    v.widgets.active.bg_stroke = egui::Stroke::new(1.0, p.accent);
-    v.widgets.active.fg_stroke = egui::Stroke::new(1.0, p.text);
+    v.widgets.active.bg_stroke = mioui::Stroke::new(1.0, p.accent);
+    v.widgets.active.fg_stroke = mioui::Stroke::new(1.0, p.text);
 
     style.visuals = v;
     ctx.set_style(style);

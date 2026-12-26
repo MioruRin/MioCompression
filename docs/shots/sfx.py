@@ -11,7 +11,7 @@ EXE = SFX / "target/visual/release/mio-sfx.exe"
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("MIO_", "EFRAME_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MIO_")}
     env["MIO_SFX_TEST_OUT"] = str(OUT)
     subprocess.run(["cargo", "test", "--locked", "--bins", "standalone_roundtrip"], env=env,
                    cwd=PACK, check=True)
@@ -21,7 +21,7 @@ def main():
         for theme in ("light", "dark"):
             sample = "true" if state in ("encrypted", "failed") else "false"
             env.update(MIO_SFX_SAMPLE=str(OUT / f"example-{sample}.exe"), MIO_THEME=theme,
-                       MIO_SFX_STATE=state, EFRAME_SCREENSHOT_TO=str(OUT / f"{state}-{theme}.png"))
+                       MIO_SFX_STATE=state, MIO_SCREENSHOT_TO=str(OUT / f"{state}-{theme}.png"))
             subprocess.run([EXE], env=env, cwd=SFX, check=True, timeout=20)
             print(state, theme, flush=True)
 

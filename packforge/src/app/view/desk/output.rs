@@ -33,10 +33,10 @@ pub(super) fn output_status(app: &mut App, ui: &mut Ui, p: &Pal, r: Rect, ext: b
     widgets::refresh_content(ui, "output-path", (empty, app.opt.format.code(), ext));
     if empty {
         let mut tools = ui.new_child(
-            egui::UiBuilder::new()
+            mioui::UiBuilder::new()
                 .id_salt("input-keys")
                 .max_rect(r)
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                .layout(mioui::Layout::left_to_right(mioui::Align::Center)),
         );
         tools.spacing_mut().item_spacing.x = 8.;
         let mut shortcut = |keys: &str, action: &str| {
@@ -71,9 +71,9 @@ pub(super) fn output_status(app: &mut App, ui: &mut Ui, p: &Pal, r: Rect, ext: b
     let compact = r.width() < 532.;
     if !per_source {
         let mut actions = ui.new_child(
-            egui::UiBuilder::new()
+            mioui::UiBuilder::new()
                 .max_rect(r)
-                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                .layout(mioui::Layout::right_to_left(mioui::Align::Center)),
         );
         actions.spacing_mut().item_spacing.x = 3.;
         if widgets::quiet_action(&mut actions, p, "浏览…", false).clicked() {

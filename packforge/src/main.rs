@@ -2,7 +2,7 @@
     all(not(debug_assertions), not(feature = "console")),
     windows_subsystem = "windows"
 )]
-// egui 大量使用 `impl Into<f32>` 参数，浮点字面量回退到 f32 是预期行为
+// mioui 大量使用 `impl Into<f32>` 参数，浮点字面量回退到 f32 是预期行为
 #![allow(float_literal_f32_fallback)]
 
 mod app;
@@ -11,6 +11,7 @@ mod cli;
 mod engine;
 mod icons;
 mod layout;
+mod material;
 mod menu;
 mod prefs;
 mod preview;
@@ -25,9 +26,11 @@ mod vault;
 mod widgets;
 mod winfx;
 
-use eframe::egui;
+#[cfg(feature = "shot")]
+#[path = "../shared/capture.rs"]
+mod capture;
 
-fn main() -> eframe::Result<()> {
+fn main() -> mioui::desktop::Result<()> {
     // 上次异常退出可能留下分卷合并的临时文件，先清掉过期的
     crate::engine::archive::clean_volume_cache();
     // 本程序以 GUI 子系统链接（双击不弹黑框），但带参数运行时需要能打印到终端：
@@ -56,11 +59,12 @@ fn main() -> eframe::Result<()> {
     // 快捷模式：右键菜单 / 双击关联文件 / 拖到 exe 上拉起时不出主界面，
     // 根窗口直接就是任务窗口（标题、尺寸、无边框都按任务窗口的来）。
     let quick = app::startup_args().0.is_some() || app::hooks::quick().is_some();
+    let prefs = crate::prefs::Prefs::load();
     let viewport = if quick || app::hooks::task_root() {
         app::taskwin::root_viewport()
     } else {
         #[allow(unused_mut)]
-        let mut vp = egui::ViewportBuilder::default()
+        let mut vp = mioui::ViewportBuilder::default()
             .with_inner_size([w, h])
             .with_min_inner_size([760.0, 580.0])
             .with_decorations(false)
@@ -74,7 +78,7 @@ fn main() -> eframe::Result<()> {
         #[cfg(not(feature = "shot"))]
         let no_restore = false;
         if !no_restore {
-            if let Some([x, y, sw, sh]) = crate::prefs::Prefs::load().main_geom {
+            if let Some([x, y, sw, sh]) = prefs.main_geom {
                 vp = vp
                     .with_position([x as f32, y as f32])
                     .with_inner_size([(sw as f32).max(760.0), (sh as f32).max(580.0)]);
@@ -86,21 +90,45 @@ fn main() -> eframe::Result<()> {
     // 不要系统标题栏：标题、拖拽、窗口按钮都由界面自己画，导航栏和内容区的底色
     // 才能一直通到窗口顶端。
     //
-    // **不要开 with_transparent**：窗口带 per-pixel alpha 之后，GL 画面没覆盖到的
-    // 边缘会露出窗口类的默认背景刷——失焦（比如弹出系统文件对话框）时 DWM 重画，
-    // 四周就出现一圈 8px 的纯白。圆角由 `winfx::prepare` 的
-    // DWMWA_WINDOW_CORNER_PREFERENCE 负责，不依赖透明。
-    let options = eframe::NativeOptions {
-        viewport,
-        vsync: true,
-        ..Default::default()
+    // 系统材质由 DWM 提供，原生合成面使用预乘透明度。
+    let start = |graphics| {
+        mioui::desktop::run_native(
+            "MioCompression",
+            mioui::desktop::NativeOptions {
+                viewport: viewport.clone(),
+                vsync: true,
+            },
+            mioui::raster::direct2d(graphics),
+            Box::new(|cc| Ok(Box::new(app::App::new(cc)))),
+        )
     };
-
-    let r = eframe::run_native(
-        "MioCompression",
-        options,
-        Box::new(|cc| Ok(Box::new(app::App::new(cc)))),
-    );
+    let mut r = start(prefs.graphics);
+    // 严格模式只在创建设备失败、尚未创建事件循环时询问一次。
+    // 运行中的任务和命令行参数绝不因重试重复执行。
+    if prefs.graphics.mode == mioui::render::Acceleration::Hardware
+        && r.as_ref()
+            .is_err_and(|e| e.is::<mioui::desktop::GraphicsStartupError>())
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            MessageBoxW, IDYES, MB_ICONWARNING, MB_YESNO,
+        };
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
+        let question=wide("无法启用指定的硬件加速。是否仅本次使用 WARP 软件渲染？\n可在“性能与引擎”中更改图形设备。");
+        if unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                question.as_ptr(),
+                wide("MioCompression").as_ptr(),
+                MB_ICONWARNING | MB_YESNO,
+            )
+        } == IDYES
+        {
+            r = start(mioui::render::Options {
+                mode: mioui::render::Acceleration::Software,
+                adapter: None,
+            });
+        }
+    }
     crate::engine::archive::clear_volume_cache();
     r
 }
@@ -120,9 +148,9 @@ pub fn logo_data() -> &'static [u8] {
 
 pub const LOGO_SIZE: usize = 128;
 
-/// `egui::IconData`（winit 要求未预乘的 RGBA）
-fn app_icon() -> egui::IconData {
-    egui::IconData {
+/// `mioui::IconData`（winit 要求未预乘的 RGBA）
+fn app_icon() -> mioui::IconData {
+    mioui::IconData {
         rgba: logo_data().to_vec(),
         width: LOGO_SIZE as u32,
         height: LOGO_SIZE as u32,

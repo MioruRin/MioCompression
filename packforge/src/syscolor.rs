@@ -16,14 +16,17 @@ pub fn dark() -> Option<bool> {
     dword(SUB, "AppsUseLightTheme").map(|v| v == 0)
 }
 
+/// 透明效果和高对比度由系统决定。不能确定可用时保留实色背景。
+pub use mioui::windows::effects_enabled;
+
 /// Windows 应用强调色。只读取应用样式，系统设置和窗口边框保持不变。
-pub fn accent() -> Option<egui::Color32> {
+pub fn accent() -> Option<mioui::Color32> {
     use windows::UI::ViewManagement::{UIColorType, UISettings};
     let c = UISettings::new()
         .ok()?
         .GetColorValue(UIColorType::Accent)
         .ok()?;
-    Some(egui::Color32::from_rgb(c.R, c.G, c.B))
+    Some(mioui::Color32::from_rgb(c.R, c.G, c.B))
 }
 
 #[test]

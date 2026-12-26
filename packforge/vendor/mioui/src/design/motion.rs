@@ -1,5 +1,5 @@
 //! Shared by both executables. Only this layer owns visual clocks.
-use eframe::egui::{self, Context, Id};
+use crate::{Context, Id};
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
@@ -67,9 +67,10 @@ fn system_allows_animation() -> bool {
 
 pub fn configure(ctx: &Context, enabled: bool) {
     static PREF: std::sync::Mutex<Option<(Instant, bool)>> = std::sync::Mutex::new(None);
+    let changed = ctx.input(|i| i.viewport().system_changed);
     let mut cache = PREF.lock().unwrap_or_else(|e| e.into_inner());
     let allowed = match *cache {
-        Some((checked, v)) if checked.elapsed() < Duration::from_secs(1) => v,
+        Some((checked, v)) if !changed && checked.elapsed() < Duration::from_secs(1) => v,
         _ => {
             let v = system_allows_animation();
             *cache = Some((Instant::now(), v));
@@ -91,6 +92,34 @@ pub fn configure(ctx: &Context, enabled: bool) {
         ctx.style_mut(|s| s.animation_time = animation);
     }
 }
+/// Compositor timelines share the reduced-motion policy and duration tokens.
+impl Motion {
+    pub fn transition(
+        self,
+        key: Id,
+        offset: crate::Vec2,
+        opacity: f32,
+        scale: f32,
+    ) -> crate::render::Transition {
+        crate::render::Transition {
+            key,
+            offset,
+            opacity,
+            scale,
+            duration: self.seconds(),
+            reverse: false,
+        }
+    }
+    pub fn dialog(self, key: Id) -> crate::render::Transition {
+        self.transition(key, crate::vec2(0., 4.), 0., 0.988)
+    }
+    pub fn scrim(self, key: Id) -> crate::render::Transition {
+        self.transition(key.with("backdrop"), crate::Vec2::ZERO, 0., 1.)
+    }
+    pub fn menu(self, key: Id, up: bool) -> crate::render::Transition {
+        self.transition(key, crate::vec2(0., if up { 3. } else { -3. }), 0.24, 0.99)
+    }
+}
 pub fn noanim() -> bool {
     static FORCED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     REDUCED.load(Ordering::Relaxed)
@@ -109,6 +138,15 @@ pub fn state(ctx: &Context, id: Id, active: bool, kind: Motion) -> f32 {
 
 /// A one-shot, scoped to the actual visible object. New scroll rows start at rest.
 pub fn change(ctx: &Context, id: Id, value: impl std::hash::Hash, kind: Motion) -> f32 {
+    change_phase(ctx, id, value, kind, false)
+}
+pub fn change_phase(
+    ctx: &Context,
+    id: Id,
+    value: impl std::hash::Hash,
+    kind: Motion,
+    independent: bool,
+) -> f32 {
     if noanim() {
         return 1.;
     }
@@ -133,12 +171,18 @@ pub fn change(ctx: &Context, id: Id, value: impl std::hash::Hash, kind: Motion) 
     });
     let phase = smooth((now - start) as f32 / kind.seconds());
     if phase < 1. {
-        ctx.request_repaint();
+        if independent && ctx.compositor() {
+            ctx.request_repaint_after(Duration::from_secs_f32(
+                (kind.seconds() - (now - start) as f32).max(0.),
+            ));
+        } else {
+            ctx.request_repaint();
+        }
     }
     phase
 }
 
-pub fn icon_intent(response: &egui::Response) -> f32 {
+pub fn icon_intent(response: &crate::Response) -> f32 {
     if noanim() {
         return 0.;
     }
@@ -219,7 +263,7 @@ pub fn arrival(ctx: &Context, key: Id, kind: Motion) -> f32 {
 }
 
 /// Keep a contextual acknowledgement next to the command. No polling while idle.
-pub fn acknowledged(ui: &egui::Ui, key: Id, triggered: bool) -> bool {
+pub fn acknowledged(ui: &crate::Ui, key: Id, triggered: bool) -> bool {
     let id = key.with(("ack", ui.ctx().viewport_id()));
     if triggered {
         ui.data_mut(|d| d.insert_temp(id, Instant::now()));
@@ -243,12 +287,19 @@ pub enum Route {
     Back,
     Directory(usize),
 }
-pub fn stage(ui: &mut egui::Ui, key: &str, value: impl std::hash::Hash, route: Route) -> egui::Ui {
+pub fn stage(
+    ui: &mut crate::Ui,
+    key: &str,
+    value: impl std::hash::Hash,
+    route: Route,
+) -> crate::Ui {
     let id = ui.make_persistent_id(("stage", key));
-    let phase = change(ui.ctx(), id, value, Motion::Page);
+    let value = Id::new(value);
+    let progress = change_phase(ui.ctx(), id, value, Motion::Page, true);
+    let phase = if ui.ctx().compositor() { 1. } else { progress };
     let delta = match route {
-        Route::Forward => egui::vec2(0., 5.),
-        Route::Back => egui::vec2(0., -5.),
+        Route::Forward => crate::vec2(0., 5.),
+        Route::Back => crate::vec2(0., -5.),
         Route::Directory(depth) => {
             let sign = ui.data_mut(|d| {
                 let state = d.get_temp_mut_or_insert_with(id.with("depth"), || (depth, 1.));
@@ -258,15 +309,18 @@ pub fn stage(ui: &mut egui::Ui, key: &str, value: impl std::hash::Hash, route: R
                 }
                 state.1
             });
-            egui::vec2(5. * sign, 0.)
+            crate::vec2(5. * sign, 0.)
         }
     };
     let area = ui.available_rect_before_wrap();
     let mut child = ui.new_child(
-        egui::UiBuilder::new()
+        crate::UiBuilder::new()
             .id_salt(id)
             .max_rect(area.translate(delta * (1. - phase))),
     );
+    if progress < 1. && ui.ctx().compositor() {
+        child.set_transition(Motion::Page.transition(id.with(value), delta, 0.55, 1.));
+    }
     child.shrink_clip_rect(area);
     child.multiply_opacity(0.55 + 0.45 * phase);
     child
@@ -277,21 +331,21 @@ pub fn stage(ui: &mut egui::Ui, key: &str, value: impl std::hash::Hash, route: R
 #[derive(Clone)]
 struct MenuImage {
     id: Id,
-    anchor: egui::Rect,
-    card: egui::Color32,
-    frame: egui::Rect,
+    anchor: crate::Rect,
+    card: crate::Color32,
+    frame: crate::Rect,
     pass: u64,
-    parts: std::sync::Arc<[egui::epaint::ClippedShape]>,
+    parts: std::sync::Arc<[crate::ClippedShape]>,
 }
 fn menu_key(ctx: &Context) -> Id {
     Id::new(("outgoing-menu", ctx.viewport_id()))
 }
 pub fn remember_menu(
-    ui: &egui::Ui,
+    ui: &crate::Ui,
     id: Id,
-    anchor: egui::Rect,
-    frame: egui::Rect,
-    after: egui::layers::ShapeIdx,
+    anchor: crate::Rect,
+    frame: crate::Rect,
+    after: crate::layers::ShapeIdx,
 ) {
     if noanim() {
         return;
@@ -320,7 +374,7 @@ pub fn remember_menu(
         ctx.data_mut(|d| d.insert_temp(key, image));
     }
 }
-pub fn dismiss_menu(ui: &egui::Ui, id: Id, anchor: egui::Rect, phase: f32) {
+pub fn dismiss_menu(ui: &crate::Ui, id: Id, anchor: crate::Rect, phase: f32) {
     let ctx = ui.ctx();
     let key = menu_key(ctx);
     let pass = ctx.cumulative_pass_nr();
@@ -352,10 +406,17 @@ pub fn dismiss_menu(ui: &egui::Ui, id: Id, anchor: egui::Rect, phase: f32) {
     } else {
         last.frame.with_min_y(anchor.bottom())
     };
-    let shift = egui::vec2(0., (if up { 1. } else { -1. }) * 5. * (1. - phase));
+    let phase = if ctx.compositor() { 1. } else { phase };
+    let shift = crate::vec2(0., (if up { 1. } else { -1. }) * 5. * (1. - phase));
     let mut painter = ctx
-        .layer_painter(egui::LayerId::new(egui::Order::Foreground, key))
+        .layer_painter(crate::LayerId::new(crate::Order::Foreground, key))
         .with_clip_rect(edge);
+    if ctx.compositor() {
+        let mut m = Motion::Menu.menu(id, up);
+        m.reverse = true;
+        m.opacity = 0.;
+        painter = painter.with_transition(m);
+    }
     painter.set_opacity(phase * phase);
     painter.rect_filled(last.frame.translate(shift), super::MENU_RADIUS, last.card);
     for part in last.parts.iter() {

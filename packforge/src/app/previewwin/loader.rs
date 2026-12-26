@@ -4,7 +4,7 @@ use super::*;
 // 内容读取（后台）
 // ---------------------------------------------------------------------------
 
-pub(super) fn pump(app: &mut App, ctx: &egui::Context) {
+pub(super) fn pump(app: &mut App, ctx: &mioui::Context) {
     use std::sync::mpsc::TryRecvError;
 
     // 0) 收「应用改动」的回执
@@ -120,8 +120,8 @@ pub(super) fn pump(app: &mut App, ctx: &egui::Context) {
     if let Some((name, pk)) = done {
         app.pv.loading = None;
         if let Peek::Image { rgba, w, h } = &pk {
-            let img = egui::ColorImage::from_rgba_unmultiplied([*w as usize, *h as usize], rgba);
-            let t = ctx.load_texture(format!("pv-{name}"), img, egui::TextureOptions::LINEAR);
+            let img = mioui::ColorImage::from_rgba_unmultiplied([*w as usize, *h as usize], rgba);
+            let t = ctx.load_texture(format!("pv-{name}"), img, mioui::TextureOptions::LINEAR);
             // 纹理缓存不设上限会把整包图片都拉进显存：超过 180 张整体清一次，
             // 之后按需重建（看到哪读到哪）
             if app.pv.tex.len() > 180 {
@@ -147,16 +147,16 @@ pub(super) fn pump(app: &mut App, ctx: &egui::Context) {
     } else {
         None
     };
-    let sel_is_dir = sel_name
-        .as_ref()
-        .is_some_and(|n| app.pv.subdirs.contains(n))
-        || app
-            .pv
-            .visible_items()
-            .iter()
-            .find(|it| Some(&it.name) == sel_name.as_ref())
-            .is_some_and(|it| it.is_dir);
-    let want = if sel_is_dir { None } else { sel_name };
+    // No selection is the common idle state. Avoid a full directory scan.
+    let want = sel_name.filter(|name| {
+        !app.pv.subdirs.contains(name)
+            && !app
+                .pv
+                .visible_items()
+                .iter()
+                .find(|it| it.name == *name)
+                .is_some_and(|it| it.is_dir)
+    });
     if app.pv.peek_name != want {
         app.pv.peek_name = want;
         app.pv.peek = None;
@@ -254,9 +254,9 @@ fn apply_dir(app: &mut App, msg: preview::DirMsg) {
             if dir != app.pv.dir {
                 return;
             }
-            app.pv.subdirs = subdirs;
+            app.pv.subdirs = subdirs.into();
             if offset == 0 {
-                app.pv.rows.clear();
+                app.pv.rows = Default::default();
                 if !all_dirs.is_empty() {
                     let mut merged = std::mem::take(&mut app.pv.dirs_all);
                     merged.extend(all_dirs);
@@ -278,7 +278,7 @@ fn apply_dir(app: &mut App, msg: preview::DirMsg) {
                 enter_dir(app, child);
                 return;
             }
-            app.pv.rows.extend(items);
+            std::sync::Arc::make_mut(&mut app.pv.rows).extend(items);
             app.pv.dir_files = files;
             app.pv.dir_bytes = bytes;
             app.pv.dir_more = more;
@@ -303,8 +303,8 @@ fn apply_dir(app: &mut App, msg: preview::DirMsg) {
         }
         preview::DirMsg::Locked { wrong } => {
             // 目录被加密时列表区换成解锁卡，旧目录内容不能再留着
-            app.pv.rows.clear();
-            app.pv.subdirs.clear();
+            app.pv.rows = Default::default();
+            app.pv.subdirs = Default::default();
             app.pv.dir_files = 0;
             app.pv.dir_bytes = 0;
             app.pv.dir_more = false;
@@ -317,7 +317,7 @@ fn apply_dir(app: &mut App, msg: preview::DirMsg) {
 }
 
 /// 归档内搜索：后台按目录分页扫一遍归档，按名字（不区分大小写）匹配。
-pub(super) fn start_search(app: &mut App, ctx: &egui::Context) {
+pub(super) fn start_search(app: &mut App, ctx: &mioui::Context) {
     app.pv.sel.clear();
     app.pv.anchor = None;
     app.pv.menu = None;

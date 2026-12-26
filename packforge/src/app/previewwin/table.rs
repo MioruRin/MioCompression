@@ -28,7 +28,7 @@ pub(super) fn table(
     p: &Pal,
     r: Rect,
     dirs: &[String],
-    files: &[Row],
+    files: &[preview::Item],
 ) -> bool {
     let n = dirs.len() + files.len();
     let header = Rect::from_min_size(r.min, Vec2::new(r.width(), widgets::FILE_HEAD_H));
@@ -72,36 +72,20 @@ pub(super) fn table(
             Vec2::new(r.width(), ROW_H),
         )
     };
-    let row_at = |i: usize| {
-        if (first..last).contains(&i) {
-            places[i - first].rect(target(i))
-        } else {
-            target(i)
-        }
-    };
-    paint_selection(app, &s, p, first..last, row_at, |i| {
-        if i < dirs.len() {
-            Some(dirs[i].as_str())
-        } else {
-            Some(files[i - dirs.len()].name.as_str())
-        }
-    });
     for i in first..last {
         let is_dir = i < dirs.len();
         let file = (!is_dir).then(|| &files[i - dirs.len()]);
         let name = file.map_or_else(|| dirs[i].as_str(), |f| f.name.as_str());
         let mut child = s.ui.new_child(
-            egui::UiBuilder::new()
+            mioui::UiBuilder::new()
                 .id_salt((name, i))
                 .max_rect(target(i)),
         );
+        child.shrink_clip_rect(r);
         let row = places[i - first].apply(&mut child, target(i));
         let s = Sk::new(&mut child, s.pal, s.o, s.k);
-        let resp = s.ui.interact(
-            row,
-            egui::Id::new(("pv-row", name, i)),
-            Sense::click_and_drag(),
-        );
+        let resp =
+            s.ui.interact(row, selection::item_id(app, name), Sense::click_and_drag());
         paint_entry(
             app,
             &s,
@@ -158,42 +142,6 @@ pub(super) fn paint_header(sk: &Sk, p: &Pal, header: Rect, r: Rect) {
     );
 }
 
-fn selected_row(sk: &Sk, p: &Pal, r: Rect) {
-    let r = r.shrink2(Vec2::new(0., 1.));
-    sk.fill(r, theme::RADIUS as f32, p.sel);
-    sk.fill(
-        Rect::from_min_size(r.min + egui::vec2(1., 8.), egui::vec2(3., r.height() - 16.)),
-        0.,
-        p.mark,
-    );
-}
-
-pub(super) fn paint_selection<'a>(
-    app: &App,
-    s: &Sk,
-    p: &Pal,
-    mut range: std::ops::Range<usize>,
-    row: impl Fn(usize) -> Rect,
-    name: impl Fn(usize) -> Option<&'a str>,
-) {
-    let [selected] = app.pv.sel.as_slice() else {
-        return;
-    };
-    if let Some(i) = range.find(|&i| name(i) == Some(selected.as_str())) {
-        let id = s.ui.id().with((
-            "file-selection",
-            &app.pv.path,
-            &app.pv.dir,
-            app.pv.hits.is_some(),
-        ));
-        let marker = widgets::slide_rect(s.ui.ctx(), id, selected, row(0).min, row(i));
-        let t = 1. - ((marker.top() - row(i).top()).abs() / row(i).height().max(1.)).min(1.);
-        let mut palette = *p;
-        palette.sel = p.sel.gamma_multiply(0.7 + 0.3 * t);
-        selected_row(s, &palette, marker);
-    }
-}
-
 pub(super) fn paint_entry(
     app: &App,
     s: &Sk,
@@ -201,7 +149,7 @@ pub(super) fn paint_entry(
     row: Rect,
     name: &str,
     file: Option<(u64, Option<i64>)>,
-    resp: &egui::Response,
+    resp: &mioui::Response,
 ) {
     let is_dir = file.is_none();
     let display = if app.pv.hits.is_some() {
@@ -211,29 +159,11 @@ pub(super) fn paint_entry(
     };
     let cy = row.center().y;
     let cols = Columns::at(row);
-    let on = app.pv.sel.iter().any(|n| n == name);
-    let hv = widgets::motion(
-        s.ui.ctx(),
-        resp.id.with("h"),
-        s.ui.rect_contains_pointer(row),
-        widgets::Motion::Hover,
-    );
-    if on {
-        if app.pv.sel.len() > 1 {
-            selected_row(s, p, row);
-        }
-    } else if hv > 0.001 {
-        s.fill(
-            row,
-            theme::RADIUS as f32,
-            theme::alpha(p.text, (14.0 * hv) as u8),
-        );
-    }
-
+    selection::paint_card(app, s, p, resp, name, row.shrink2(Vec2::new(0., 1.)));
     widgets::entry_glyph(
         &s.painter(),
         p,
-        egui::pos2(s.x(row.left() + 20.), s.y(cy)),
+        mioui::pos2(s.x(row.left() + 20.), s.y(cy)),
         widgets::file_icon(name, is_dir),
     );
     let name_w = cols.name_width();
@@ -293,7 +223,7 @@ pub(super) fn paint_entry(
         theme::mix(p.bg, p.divider, 0.25),
     );
     if resp.hovered() {
-        s.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        s.ui.ctx().set_cursor_icon(mioui::CursorIcon::PointingHand);
     }
 }
 

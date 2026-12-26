@@ -4,19 +4,20 @@ use super::*;
 // 窗口骨架
 // ---------------------------------------------------------------------------
 
-pub(super) fn titlebar(app: &mut App, ctx: &egui::Context, p: &Pal) {
-    egui::TopBottomPanel::top("pv-title")
+pub(super) fn titlebar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
+    mioui::TopBottomPanel::top("pv-title")
         .show_separator_line(false)
         .exact_height(TITLE_H)
-        .frame(egui::Frame::new().fill(p.sidebar))
+        .frame(mioui::Frame::new().fill(p.sidebar))
         .show(ctx, |ui| {
             let bar =
                 Rect::from_min_size(ui.min_rect().min, Vec2::new(ui.available_width(), TITLE_H));
             let painter = ui.painter().clone();
 
+            let read_only = !app.pv.editable && !app.pv.failed();
             let area = Rect::from_min_max(
                 bar.min + Vec2::new(168., 7.),
-                bar.max - Vec2::new(if app.pv.editable { 158. } else { 206. }, 6.),
+                bar.max - Vec2::new(if read_only { 206. } else { 158. }, 6.),
             );
             let logo = Rect::from_center_size(
                 Pos2::new(bar.left() + 24.0, bar.center().y),
@@ -32,7 +33,7 @@ pub(super) fn titlebar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 p.text,
             );
             // 标签页和窗口共用标题栏，右侧留出拖动区。
-            if !app.pv.editable {
+            if read_only {
                 painter.text(
                     bar.right_center() - Vec2::new(173., 0.),
                     Align2::CENTER_CENTER,
@@ -41,24 +42,24 @@ pub(super) fn titlebar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                     p.text3,
                 );
             }
-            let mut tabs_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
+            let mut tabs_ui = ui.new_child(mioui::UiBuilder::new().max_rect(area));
             tabs_ui.set_clip_rect(area);
             let used = tabs::bar(app, &mut tabs_ui);
             let occupied = area.with_max_x(area.right().min(area.left() + used + 4.));
             if super::super::window_controls(ui, p, bar, &[occupied]) {
                 close(app);
                 if !app.pv.open {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    ui.ctx().send_viewport_cmd(mioui::ViewportCommand::Close);
                 }
             }
         });
 }
 
-pub(super) fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
-    egui::TopBottomPanel::top("pv-tool")
+pub(super) fn toolbar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
+    mioui::TopBottomPanel::top("pv-tool")
         .show_separator_line(false)
         .exact_height(TOOL_H)
-        .frame(egui::Frame::new().fill(p.sidebar))
+        .frame(mioui::Frame::new().fill(p.sidebar))
         .show(ctx, |ui| {
             let bar =
                 Rect::from_min_size(ui.min_rect().min, Vec2::new(ui.available_width(), TOOL_H));
@@ -67,7 +68,6 @@ pub(super) fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
             if !matches!(app.pv.data, preview::Preview::List { .. }) {
                 let title = match app.pv.data {
                     preview::Preview::Locked { .. } => "解锁归档",
-                    preview::Preview::Failed(_) => "无法浏览归档",
                     _ => "归档信息",
                 };
                 sk.text(
@@ -78,17 +78,6 @@ pub(super) fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                     theme::semibold(14.),
                     p.text,
                 );
-                if matches!(app.pv.data, preview::Preview::Failed(_)) {
-                    let r = Rect::from_center_size(
-                        bar.right_center() - Vec2::new(60., 0.),
-                        Vec2::new(88., 30.),
-                    );
-                    if sk.button(r, "重新读取", None, Btn::Ghost).clicked() {
-                        if let Some(path) = app.pv.path.clone() {
-                            open(app, path);
-                        }
-                    }
-                }
                 return;
             }
             let cy = bar.center().y;
@@ -229,9 +218,9 @@ pub(super) fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 f.expanded = !f.expanded;
             }
             let mut search = sk.ui.new_child(
-                egui::UiBuilder::new()
+                mioui::UiBuilder::new()
                     .max_rect(sr)
-                    .layout(egui::Layout::top_down(egui::Align::Min)),
+                    .layout(mioui::Layout::top_down(mioui::Align::Min)),
             );
             widgets::search_field(
                 &mut search,
@@ -250,10 +239,11 @@ pub(super) fn toolbar(app: &mut App, ctx: &egui::Context, p: &Pal) {
         });
 }
 
-pub(super) fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
-    egui::TopBottomPanel::bottom("pv-foot")
+pub(super) fn footer(app: &mut App, ctx: &mioui::Context, p: &Pal) {
+    mioui::TopBottomPanel::bottom("pv-foot")
+        .separator_color(theme::mix(p.sidebar, p.divider, 0.65))
         .exact_height(FOOT_H)
-        .frame(egui::Frame::new().fill(p.sidebar))
+        .frame(mioui::Frame::new().fill(p.sidebar))
         .show(ctx, |ui| {
             let bar =
                 Rect::from_min_size(ui.min_rect().min, Vec2::new(ui.available_width(), FOOT_H));
@@ -271,7 +261,6 @@ pub(super) fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
             };
             let left = if app.pv.sel.is_empty() {
                 match &app.pv.data {
-                    preview::Preview::Failed(_) => "打开失败",
                     preview::Preview::Locked { .. } => "等待密码",
                     _ if app.pv.dir_rx.is_some() => "读取中…",
                     _ if app.pv.editable => "可编辑",
@@ -322,7 +311,7 @@ pub(super) fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 .to_string(),
                 preview::Preview::Info { .. } => "这类归档没有逐文件目录".to_string(),
                 preview::Preview::Locked { .. } => "目录已加密 · 输入密码后查看".to_string(),
-                preview::Preview::Failed(e) => e.clone(),
+                preview::Preview::Failed(_) => String::new(),
             };
             painter.text(
                 Pos2::new(bar.right() - theme::PAGE_INSET, bar.center().y),
@@ -336,25 +325,19 @@ pub(super) fn footer(app: &mut App, ctx: &egui::Context, p: &Pal) {
 
 /// 暂存操作条：列表底部独立一条，只在有改动 / 正在写入时出现。
 /// 高度、按钮字号与主界面按钮规范一致（30 高、8 间距、圆角 9）。
-pub(super) fn actions(app: &mut App, ctx: &egui::Context, p: &Pal) {
+pub(super) fn actions(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     let n = app.pv.staged().len();
     if n == 0 && app.pv.applying.is_none() {
         return;
     }
-    egui::TopBottomPanel::bottom("pv-actions")
+    mioui::TopBottomPanel::bottom("pv-actions")
+        .separator_color(p.divider)
         .exact_height(ACTION_H)
-        .frame(egui::Frame::new().fill(p.surface))
+        .frame(mioui::Frame::new().fill(p.surface))
         .show(ctx, |ui| {
             let bar =
                 Rect::from_min_size(ui.min_rect().min, Vec2::new(ui.available_width(), ACTION_H));
             let painter = ui.painter().clone();
-            painter.line_segment(
-                [
-                    Pos2::new(bar.left(), bar.top() + 0.5),
-                    Pos2::new(bar.right(), bar.top() + 0.5),
-                ],
-                Stroke::new(1.0, theme::mix(p.bg, p.divider, 0.7)),
-            );
 
             let mut del = 0;
             let mut ren = 0;

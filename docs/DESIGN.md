@@ -2,7 +2,23 @@
 
 本页是工程索引。所有新增功能与页面以 [R12 长期设计基准](UI-SPEC.md) 为准。尺寸、色值、时序和验收条件集中维护在规范及对应共享实现中。页面只提交目标状态和用户意图，跨窗口的反馈、时序、重排和中断策略由统一接口提供。
 
-从 [widgets.rs](../packforge/src/widgets.rs) 查控件，从 [commands.rs](../packforge/src/app/commands.rs) 查主窗口操作。可执行程序之间共用的基础控件在 [shared](../packforge/shared)，不依赖主程序的引擎或用户配置。
+从 [widgets.rs](../packforge/src/widgets.rs) 查控件，从 [commands.rs](../packforge/src/app/commands.rs) 查主窗口操作。可执行程序之间共用的基础控件在 [MioUI 设计组件](../packforge/vendor/mioui/src/design)，不依赖主程序的引擎或用户配置。
+
+## MioUI 接口与来源
+
+- [迁移计划与验收记录](MIOUI-MIGRATION.md)跟踪跨窗口回归。独立库位于同级 `../MioUI`。在产品根目录运行 `./packaging/sync-mioui.ps1` 同步构建所需源码，加 `-Check` 只校验。产品和自解压锁定同一份 [0.1.0 快照](../packforge/vendor/mioui/Cargo.toml)，快照不单独编辑。
+- [Context](../packforge/vendor/mioui/src/context.rs) 管理输入、焦点和按需唤醒，`set_frame_rate` 设置刷新上限。[绘制接口](../packforge/vendor/mioui/src/render.rs) 提供硬件加速、设备、回退策略与帧统计。主程序和自解压分别在入口向[桌面宿主](../packforge/vendor/mioui/src/desktop.rs)注入[可选的 Windows 适配](../packforge/vendor/mioui/src/raster.rs)。截图文件由 [capture.rs](../packforge/shared/capture.rs) 写入。
+- 仅测宽调用 [Painter::text_width](../packforge/vendor/mioui/src/paint.rs)。需要绘字或逐字定位时保留实际排版。窗口图标通过 [app_icon](../packforge/src/app/taskwin.rs) 共享。
+- [归档管理](../packforge/src/app/previewwin.rs) 和[已成功结束的任务](../packforge/src/app/taskwin.rs)在内容稳定后调用 `Context::retain_viewport`。主题、动画偏好、任务身份和行版本由应用判断。输入、系统通知、定时器和设备恢复由 MioUI 判断。异步回执、冲突、关窗确认和未完成的任务继续执行回调。
+- [性能与引擎](../packforge/src/app/view/engine_page.rs) 使用 `preference_menu`。加速与显卡下次启动生效，帧率变更即时生效。外观通知经系统事件失效。
+- [Feedback](../packforge/vendor/mioui/src/design/feedback.rs) 接收控件响应或稳定区域键，`SurfaceRole` 选取预览、列表项、命令、页签与模式。主窗和[归档文件](../packforge/src/app/previewwin/selection.rs)使用同一套选中和悬停绘制。行内按钮、菜单选项、导航指示分别复用共享反馈函数。
+- [材质策略](../packforge/src/material.rs) 结合 `window_material`、系统效果和自定义侧栏色决定实际背景。[Windows 适配](../packforge/vendor/mioui/src/windows.rs) 仅接收有效的本窗口句柄与材质意图。在 [paint.rs](../packforge/src/app/paint.rs) 应用和缓存系统结果。
+
+- [表面高度和间距](../packforge/vendor/mioui/src/design/elevation.rs) 统一决定面色、边缘、光照和底栏空隙。窗口先划出共同内容区再分栏，页面只选择角色和密度。
+- [分层指令](../packforge/vendor/mioui/src/render.rs) 由宿主声明能力，页面、菜单、弹窗与提示使用同一时长和减少动画规则。Windows 适配进行独立合成。布局、滚动、输入和任务进度按需更新。
+- [静态绘制](../packforge/vendor/mioui/src/paint.rs) 用于页面外壳、分区装饰、非敏感插图、指标卡及固定表格行。只把公开、可完整枚举依赖的内容放进共享指令缓存。设备缓存位于 [Resources](../packforge/vendor/mioui/src/raster/resources.rs)。
+- [控件失效与局部复用](../packforge/vendor/mioui/src/retain.rs) 分开布局、外观和合成更新。导航、工作区清单、设置、归档与任务行按视图使用 `DisplayCache`。文件名只在对应显示作用域短期保留。离开页面、清单移除、任务窗口关闭或归档替换时释放相关缓存。输入、密码、预览正文和日志不接入。列表重排复用 [design::flow](../packforge/vendor/mioui/src/design/flow.rs)，产品只提交可见身份、索引和总数。
+- [阶段统计](../packforge/vendor/mioui/src/profile.rs) 在 `packforge` 通过 `--features profiling,console` 启用。用 [render_probe.py](shots/render_probe.py) 的 `--suite` 分析调用次数。计时对照使用 `--features shot,console` 重新构建，带 `--compare`、`--exe` 和 `--repeat 3` 交替测量两个可执行文件。正式安装包关闭这两种探针。
 
 ## 页面结构
 
@@ -51,14 +67,14 @@
 | `motion`、`flow` | `PageTransition`、`ThemeTransition`、`stage`、`scroll_stage`、`motion`、`flow`、`refresh_content`、`panel_motion`、`slide_rect`、`transition_height` |
 | `toast`、`dialogs` | `Toast::post`、`Toast::show`、`modal_layer`、`dialog`、`confirm_danger` |
 | `format`、`progress` | `ellipsize`、`compact_filename`、`human_bytes`、`human_time`、`progress_bar_ex` |
-| `shared/icons.rs` | `icon`、`animated_icon`，共用 24 格母版 |
-| `shared/objects.rs`、`widgets/paper.rs` | `object`、`object_row`、`Paper`。紧凑对象与空状态插画 |
+| `design/icons.rs` | `icon`、`animated_icon`，共用 24 格母版 |
+| `design/objects.rs`、`design/paper.rs`、`design/recovery.rs` | `object`、`object_row`、`Paper`、`Recovery`。产品用 `widgets::archive_failure` 提供失败文案，归档页处理打开和重读 |
 
-主程序和自解压共用 [motion.rs](../packforge/shared/motion.rs) 与 [controls.rs](../packforge/shared/controls.rs)。控件从交互状态取得进度，动态表单调用 `reveal_area`，列表只传可见区稳定键与下标。两套入口由 [build_icons.rs](../packforge/build_icons.rs) 编译同一份 [矢量母版](../packforge/res/ui.paths)，运行时不依赖图标字体。
+主程序和自解压共用 [motion.rs](../packforge/vendor/mioui/src/design/motion.rs) 与 [mod.rs](../packforge/vendor/mioui/src/design/mod.rs)。控件从交互状态取得进度，动态表单调用 `reveal_area`，列表只传可见区稳定键与下标。两套入口由 [build_icons.rs](../packforge/vendor/mioui/build_icons.rs) 编译同一份 [矢量母版](../packforge/vendor/mioui/res/ui.paths)，运行时不依赖图标字体。
 
-- [shared/palette.rs](../packforge/shared/palette.rs) 提供基础明暗色板。`src/theme.rs` 负责主程序的主题预设、自定义范围、字体与间距。
-- [shared/controls.rs](../packforge/shared/controls.rs) 管理圆角、焦点轮廓、箭头、菜单选中底色、菜单键盘导航、进度条、任务标题栏、底栏和开始按钮。主程序与自解压器的常规正文优先使用 Segoe UI 与微软雅黑。独立解压器跟随系统明暗。
-- [shared/address.rs](../packforge/shared/address.rs) 负责完整路径的编辑、粘贴去引号、失焦整理、Esc 还原和浏览动作。缩略路径仅用于绘制，尽量保留盘符、完整末级目录和文件扩展名。
+- [design/palette.rs](../packforge/vendor/mioui/src/design/palette.rs) 提供基础明暗色板。`src/theme.rs` 负责主程序的主题预设、自定义范围、字体与间距。
+- [design/mod.rs](../packforge/vendor/mioui/src/design/mod.rs) 管理圆角、焦点轮廓、箭头、菜单选中底色、菜单键盘导航、进度条、任务标题栏、底栏和开始按钮。主程序与自解压器的常规正文优先使用 Segoe UI 与微软雅黑。独立解压器跟随系统明暗。
+- [design/address.rs](../packforge/vendor/mioui/src/design/address.rs) 负责完整路径的编辑、粘贴去引号、失焦整理、Esc 还原和浏览动作。缩略路径仅用于绘制，尽量保留盘符、完整末级目录和文件扩展名。
 - `src/layout.rs` 负责绝对定位、裁剪和滚动。`app/previewwin/tree.rs` 决定目录展开状态及键盘移动，绘制由 `TreeNode` 与 `tree_item` 完成。
 
 ## 尺寸与交互

@@ -91,7 +91,7 @@ impl Tools {
         &mut self,
         mode: usize,
         paths: Vec<PathBuf>,
-        ctx: &egui::Context,
+        ctx: &mioui::Context,
     ) {
         if !paths.is_empty() && self.mode == mode && !self.busy() {
             self.set_paths(paths, ctx.clone());
@@ -102,7 +102,7 @@ impl Tools {
     pub(super) fn drop_files(
         &mut self,
         paths: Vec<PathBuf>,
-        ctx: &egui::Context,
+        ctx: &mioui::Context,
     ) -> Result<(), &'static str> {
         if self.busy() {
             return Err("请等待工具任务完成");
@@ -117,7 +117,7 @@ impl Tools {
         Ok(())
     }
 
-    fn set_paths(&mut self, paths: Vec<PathBuf>, ctx: egui::Context) {
+    fn set_paths(&mut self, paths: Vec<PathBuf>, ctx: mioui::Context) {
         self.reveal_password = false;
         self.paths = paths;
         self.reveal_result = false;
@@ -172,7 +172,7 @@ impl Tools {
     pub fn busy(&self) -> bool {
         self.running.is_some()
     }
-    fn switch(&mut self, next: usize, ctx: &egui::Context) {
+    fn switch(&mut self, next: usize, ctx: &mioui::Context) {
         if next == self.mode || self.busy() {
             return;
         }
@@ -184,7 +184,7 @@ impl Tools {
         self.expected.clear();
         self.mode = next;
     }
-    fn export_snapshot(&mut self, ctx: egui::Context) {
+    fn export_snapshot(&mut self, ctx: mioui::Context) {
         if self.busy() || self.report.rows.is_empty() {
             return;
         }
@@ -200,7 +200,7 @@ impl Tools {
     }
     fn launch(
         &mut self,
-        ctx: egui::Context,
+        ctx: mioui::Context,
         run: impl FnOnce(&Arc<Progress>) -> Result<Report> + Send + 'static,
     ) {
         let (tx, rx) = mpsc::channel();
@@ -212,7 +212,7 @@ impl Tools {
             ctx.request_repaint();
         });
     }
-    fn start(&mut self, ctx: egui::Context) {
+    fn start(&mut self, ctx: mioui::Context) {
         self.report.clear();
         let paths = self.paths.clone();
         let mode = self.mode;
@@ -235,7 +235,7 @@ pub(super) use panel::{panel, tabs};
 
 #[test]
 fn tool_file_sizes_follow_latest_selection() {
-    let ctx = egui::Context::default();
+    let ctx = mioui::Context::default();
     let mut tools = Tools::default();
     tools.set_paths(vec![PathBuf::from("Cargo.lock")], ctx.clone());
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
@@ -255,7 +255,7 @@ fn tool_file_sizes_follow_latest_selection() {
 
 #[test]
 fn switching_verification_modes_retains_only_compatible_files() {
-    let ctx = egui::Context::default();
+    let ctx = mioui::Context::default();
     let mut tools = Tools {
         paths: vec!["input.zip".into()],
         expected: "test".into(),

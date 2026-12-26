@@ -1,11 +1,10 @@
 //! Windows 原生外观：无边框窗口的边框补正、系统信息读取。
 //!
-//! 不做任何背景材质/毛玻璃——纯不透明界面，配合自绘标题栏就是完整的无边框外观。
-//! 只保留两件事：清掉系统标题栏按钮（圆角 + 阴影依赖 WS_THICKFRAME）、
-//! 以及深色标题栏标记（任务栏预览和边框颜色吃这个设置）。
+//! 所有自绘窗口共用边框补正。主窗口可单独申请 DWM 系统背景。
 
 use std::ffi::c_void;
 
+use crate::material::WindowMaterial;
 use raw_window_handle::RawWindowHandle;
 
 type Hwnd = isize;
@@ -197,6 +196,13 @@ pub fn hwnd_from_raw(handle: RawWindowHandle) -> Option<Hwnd> {
     }
 }
 
+/// Windows 11 22621 起的公开接口。四个边距均为 -1 时，DWM 可在整个客户区的
+/// 透明像素下合成材质。任一步失败都撤销扩展，调用方继续画完整实色背景。
+pub fn set_backdrop(hwnd: Hwnd, material: WindowMaterial) -> bool {
+    // The window is owned by this thread and is rebound when recreated.
+    unsafe { mioui::windows::set_backdrop(hwnd, material) }
+}
+
 /// 初始化自绘窗口。只有首次绑定时才重算边框，切换主题只更新 DWM 颜色。
 pub fn prepare(hwnd: Hwnd, pal: &crate::theme::Pal) -> bool {
     unsafe {
@@ -284,7 +290,7 @@ fn set_border(hwnd: Hwnd, pal: &crate::theme::Pal) {
 
 /// 按窗口标题找本进程自己开的窗口。
 ///
-/// 第二 viewport（任务窗口）拿不到 eframe 的 `Frame`，也就没有 raw handle；
+/// 第二 viewport（任务窗口）拿不到 MioUI 的 `Frame`，也就没有 raw handle；
 /// 但它的标题是我们自己定的，只能靠标题找回来。
 fn find_window(title: &str) -> Option<Hwnd> {
     let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();

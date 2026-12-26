@@ -1,8 +1,8 @@
 //! 共享控件交互与布局回归测试。
 use super::*;
 
-fn key_event(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
-    egui::Event::Key {
+fn key_event(key: mioui::Key, modifiers: mioui::Modifiers) -> mioui::Event {
+    mioui::Event::Key {
         key,
         modifiers,
         physical_key: None,
@@ -11,10 +11,10 @@ fn key_event(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
     }
 }
 
-fn pointer(pos: Pos2, pressed: bool) -> egui::Event {
-    egui::Event::PointerButton {
+fn pointer(pos: Pos2, pressed: bool) -> mioui::Event {
+    mioui::Event::PointerButton {
         pos,
-        button: egui::PointerButton::Primary,
+        button: mioui::PointerButton::Primary,
         pressed,
         modifiers: Default::default(),
     }
@@ -24,16 +24,16 @@ fn pointer(pos: Pos2, pressed: bool) -> egui::Event {
 fn tree_disclosure_and_name_act_independently() {
     let ctx = Context::default();
     theme::install_fonts(&ctx);
-    let row = Rect::from_min_size(egui::pos2(12., 12.), Vec2::new(226., TREE_ROW_H));
+    let row = Rect::from_min_size(mioui::pos2(12., 12.), Vec2::new(226., TREE_ROW_H));
     let frame = |events| {
         let mut result = None;
         let _ = ctx.run(
-            egui::RawInput {
+            mioui::RawInput {
                 events,
                 ..Default::default()
             },
             |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+                mioui::CentralPanel::default().show(ctx, |ui| {
                     result = tree_item(
                         ui,
                         &theme::pal(false),
@@ -55,7 +55,7 @@ fn tree_disclosure_and_name_act_independently() {
     frame(vec![]);
     for (x, action) in [(38., TreeAction::Toggle), (99., TreeAction::Open)] {
         let at = row.left_center() + Vec2::new(x, 0.);
-        frame(vec![egui::Event::PointerMoved(at), pointer(at, true)]);
+        frame(vec![mioui::Event::PointerMoved(at), pointer(at, true)]);
         assert_eq!(frame(vec![pointer(at, false)]), Some(action));
     }
 }
@@ -68,13 +68,13 @@ fn path_edit_is_reversible_and_browse_is_separate() {
     let mut frame = |events| {
         let mut response = Address::Idle;
         let _ = ctx.run(
-            egui::RawInput {
+            mioui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(396., 120.))),
                 events,
                 ..Default::default()
             },
             |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+                mioui::CentralPanel::default().show(ctx, |ui| {
                     assert!((ui.available_width() - 380.).abs() < 1.);
                     response = address(
                         ui,
@@ -91,17 +91,17 @@ fn path_edit_is_reversible_and_browse_is_separate() {
     };
     frame(vec![]);
     let a = Pos2::new(48., 25.);
-    frame(vec![egui::Event::PointerMoved(a), pointer(a, true)]);
+    frame(vec![mioui::Event::PointerMoved(a), pointer(a, true)]);
     assert_eq!(frame(vec![pointer(a, false)]).0, Address::Editing);
     frame(vec![]);
-    let edited = frame(vec![egui::Event::Text("abc".into())]);
+    let edited = frame(vec![mioui::Event::Text("abc".into())]);
     assert!(edited.1.contains("abc"));
     assert_eq!(
-        frame(vec![key_event(egui::Key::Escape, egui::Modifiers::NONE)]),
+        frame(vec![key_event(mioui::Key::Escape, mioui::Modifiers::NONE)]),
         (Address::Cancelled, r"D:\工作".into())
     );
     let b = Pos2::new(362., 25.);
-    frame(vec![egui::Event::PointerMoved(b), pointer(b, true)]);
+    frame(vec![mioui::Event::PointerMoved(b), pointer(b, true)]);
     assert_eq!(frame(vec![pointer(b, false)]).0, Address::Browse);
 }
 
@@ -114,12 +114,12 @@ fn search_has_focus_shortcut_and_clear_action() {
         let mut area = Rect::NOTHING;
         let mut focus = false;
         let _ = ctx.run(
-            egui::RawInput {
+            mioui::RawInput {
                 events,
                 ..Default::default()
             },
             |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+                mioui::CentralPanel::default().show(ctx, |ui| {
                     let r = search_field(ui, &theme::pal(false), &mut query, "搜索", 268.);
                     area = r.interact_rect;
                     focus = r.has_focus();
@@ -129,15 +129,18 @@ fn search_has_focus_shortcut_and_clear_action() {
         (area, focus, query.clone())
     };
     let area = frame(vec![]).0;
-    assert!(frame(vec![key_event(egui::Key::F, egui::Modifiers::CTRL)]).1);
+    assert!(frame(vec![key_event(mioui::Key::F, mioui::Modifiers::CTRL)]).1);
     let clear = area.right_center() - Vec2::new(17., 0.);
-    frame(vec![egui::Event::PointerMoved(clear), pointer(clear, true)]);
+    frame(vec![
+        mioui::Event::PointerMoved(clear),
+        pointer(clear, true),
+    ]);
     assert_eq!(frame(vec![pointer(clear, false)]).2, "");
 }
 
 #[test]
 fn compact_path_retains_output_extension() {
-    egui::__run_test_ui(|ui| {
+    mioui::run_test_ui(|ui| {
         let font = theme::ui(13.);
         let line = "2 项   ·   30 MB    →    C:/very/long/directory/文件.zip.exe";
         assert_eq!(compact_destination(ui, line, &font, 900.), line);
@@ -162,13 +165,13 @@ fn segmented_options_share_available_width() {
             let mut pos = Pos2::ZERO;
             let mut picked = None;
             let _ = ctx.run(
-                egui::RawInput {
+                mioui::RawInput {
                     events,
                     ..Default::default()
                 },
                 |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(
+                    mioui::CentralPanel::default().show(ctx, |ui| {
+                        let mut child = ui.new_child(mioui::UiBuilder::new().max_rect(
                             Rect::from_min_size(ui.next_widget_position(), Vec2::new(width, 40.)),
                         ));
                         let ui = &mut child;
@@ -190,13 +193,13 @@ fn segmented_options_share_available_width() {
         let origin = frame(vec![]).0;
         for i in 0..3 {
             let pos = origin + Vec2::new(width * (i as f32 + 0.5) / 3., 17.);
-            let click = |pressed| egui::Event::PointerButton {
+            let click = |pressed| mioui::Event::PointerButton {
                 pos,
                 pressed,
-                button: egui::PointerButton::Primary,
+                button: mioui::PointerButton::Primary,
                 modifiers: Default::default(),
             };
-            frame(vec![egui::Event::PointerMoved(pos), click(true)]);
+            frame(vec![mioui::Event::PointerMoved(pos), click(true)]);
             assert_eq!(frame(vec![click(false)]).1, Some(i));
         }
     }
@@ -211,12 +214,12 @@ fn dropdown_selects_and_closes_without_moving() {
         let mut open = false;
         let mut origin = Pos2::ZERO;
         let _ = ctx.run(
-            egui::RawInput {
+            mioui::RawInput {
                 events,
                 ..Default::default()
             },
             |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+                mioui::CentralPanel::default().show(ctx, |ui| {
                     origin = ui.next_widget_position();
                     let id = ui.make_persistent_id("formats-test").with("popup");
                     choice(
@@ -233,37 +236,49 @@ fn dropdown_selects_and_closes_without_moving() {
         (origin, open, selected)
     };
     let origin = frame(vec![]).0;
-    let click = |pos, pressed| egui::Event::PointerButton {
+    let click = |pos, pressed| mioui::Event::PointerButton {
         pos,
-        button: egui::PointerButton::Primary,
+        button: mioui::PointerButton::Primary,
         pressed,
         modifiers: Default::default(),
     };
     let button = origin + Vec2::new(40., 16.);
-    frame(vec![egui::Event::PointerMoved(button), click(button, true)]);
+    frame(vec![
+        mioui::Event::PointerMoved(button),
+        click(button, true),
+    ]);
     assert!(frame(vec![click(button, false)]).1);
     frame(vec![]);
     let option = button + Vec2::new(0., theme::CONTROL_H + 9. + MENU_ROW);
-    frame(vec![egui::Event::PointerMoved(option), click(option, true)]);
+    frame(vec![
+        mioui::Event::PointerMoved(option),
+        click(option, true),
+    ]);
     assert_eq!(frame(vec![click(option, false)]), (origin, false, 1));
-    frame(vec![egui::Event::PointerMoved(button), click(button, true)]);
+    frame(vec![
+        mioui::Event::PointerMoved(button),
+        click(button, true),
+    ]);
     assert!(frame(vec![click(button, false)]).1);
-    let escape = egui::Event::Key {
-        key: egui::Key::Escape,
+    let escape = mioui::Event::Key {
+        key: mioui::Key::Escape,
         physical_key: None,
         pressed: true,
         repeat: false,
         modifiers: Default::default(),
     };
     assert_eq!(frame(vec![escape]), (origin, false, 1));
-    frame(vec![egui::Event::PointerMoved(button), click(button, true)]);
+    frame(vec![
+        mioui::Event::PointerMoved(button),
+        click(button, true),
+    ]);
     assert!(frame(vec![click(button, false)]).1);
     assert_eq!(
-        frame(vec![key_event(egui::Key::ArrowUp, egui::Modifiers::NONE)]),
+        frame(vec![key_event(mioui::Key::ArrowUp, mioui::Modifiers::NONE)]),
         (origin, true, 1)
     );
     assert_eq!(
-        frame(vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)]),
+        frame(vec![key_event(mioui::Key::Enter, mioui::Modifiers::NONE)]),
         (origin, false, 0)
     );
 }
@@ -275,12 +290,12 @@ fn numeric_edit_stays_fixed_and_uses_text_cursor() {
     let mut frame = |events, focus| {
         let mut rect = Rect::NOTHING;
         let out = ctx.run(
-            egui::RawInput {
+            mioui::RawInput {
                 events,
                 ..Default::default()
             },
             |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+                mioui::CentralPanel::default().show(ctx, |ui| {
                     let field = integer_field(ui, &theme::pal(false), &mut n, 0..=100, 64., "不限");
                     rect = field.rect;
                     if focus {
@@ -289,20 +304,20 @@ fn numeric_edit_stays_fixed_and_uses_text_cursor() {
                 });
             },
         );
-        (rect, n, out.platform_output.cursor_icon)
+        (rect, n, out.cursor)
     };
     let (rect, _, _) = frame(vec![], true);
     for (input, expected) in [("1", 1), ("0", 10), ("0", 100), ("5", 100)] {
         let (bounds, value, cursor) = frame(
             vec![
-                egui::Event::PointerMoved(rect.center()),
-                egui::Event::Text(input.into()),
+                mioui::Event::PointerMoved(rect.center()),
+                mioui::Event::Text(input.into()),
             ],
             false,
         );
         assert_eq!(bounds, rect);
         assert_eq!(value, expected);
-        assert_eq!(cursor, egui::CursorIcon::Text);
+        assert_eq!(cursor, mioui::CursorIcon::Text);
     }
     ctx.memory_mut(|m| m.stop_text_input());
     assert_eq!(frame(vec![], false).1, 100);
@@ -318,7 +333,7 @@ fn sidebar_reverses_without_jumping() {
     let frame = |tick: u32, open: bool| {
         let mut t = 0.;
         let _ = ctx.run(
-            egui::RawInput {
+            mioui::RawInput {
                 time: Some(tick as f64 / 60.),
                 ..Default::default()
             },
@@ -357,18 +372,18 @@ fn checkbox_label_toggles_and_disabled_row_is_inert() {
         .into_iter()
         .enumerate()
     {
-        let mut input = egui::RawInput::default();
+        let mut input = mioui::RawInput::default();
         if frame % 3 != 0 {
-            input.events.push(egui::Event::PointerMoved(pos));
-            input.events.push(egui::Event::PointerButton {
+            input.events.push(mioui::Event::PointerMoved(pos));
+            input.events.push(mioui::Event::PointerButton {
                 pos,
-                button: egui::PointerButton::Primary,
+                button: mioui::PointerButton::Primary,
                 pressed: frame % 3 == 1,
                 modifiers: Default::default(),
             });
         }
         let _ = ctx.run(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+            mioui::CentralPanel::default().show(ctx, |ui| {
                 ui.add_enabled_ui(enabled, |ui| {
                     let r = check(ui, &theme::pal(false), &mut checked, "ZIP");
                     pos = r.rect.left_center() + Vec2::new(35., 0.);
@@ -391,22 +406,22 @@ fn input_hover_preserves_fill_and_line() {
             }
             .effective(dark, "global", Some(Color32::from_rgb(0x10, 0x74, 0xc5))),
         ] {
-            let ctx = egui::Context::default();
+            let ctx = mioui::Context::default();
             let frame = |events, focus| {
                 let mut r = Rect::NOTHING;
                 let mut hovered = false;
                 let out = ctx.run(
-                    egui::RawInput {
+                    mioui::RawInput {
                         events,
                         ..Default::default()
                     },
                     |ctx| {
-                        egui::CentralPanel::default().show(ctx, |ui| {
+                        mioui::CentralPanel::default().show(ctx, |ui| {
                             let mut text = String::new();
                             let resp = line_edit(
                                 ui,
                                 &p,
-                                egui::TextEdit::singleline(&mut text).margin(theme::FIELD_PAD),
+                                mioui::TextEdit::singleline(&mut text).margin(theme::FIELD_PAD),
                             );
                             r = resp.interact_rect;
                             hovered = resp.hovered();
@@ -420,7 +435,7 @@ fn input_hover_preserves_fill_and_line() {
                 let mut line = None;
                 for clipped in out.shapes {
                     match clipped.shape {
-                        egui::Shape::Rect(rect) if rect.rect == r => {
+                        mioui::Shape::Rect(rect) if rect.rect == r => {
                             if rect.fill != Color32::TRANSPARENT {
                                 fill = Some(rect.fill);
                             }
@@ -441,7 +456,7 @@ fn input_hover_preserves_fill_and_line() {
                 Some(Stroke::new(1., theme::mix(p.card, p.field, 0.86)))
             );
             assert_eq!(
-                frame(vec![egui::Event::PointerMoved(r.center())], true),
+                frame(vec![mioui::Event::PointerMoved(r.center())], true),
                 (r, true, fill, line)
             );
             for _ in 0..5 {
@@ -476,25 +491,34 @@ fn segment_moves_and_reverses_without_moving_labels() {
         let p = theme::pal(false);
         let frame = |time, selected| {
             let out = ctx.run(
-                egui::RawInput {
+                mioui::RawInput {
                     time: Some(time),
                     ..Default::default()
                 },
                 |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                    mioui::CentralPanel::default().show(ctx, |ui| {
                         segmented_choice(ui, &p, key, &labels, selected, Some(68.));
                     });
                 },
             );
-            out.shapes.into_iter().find_map(|item| match item.shape {
-                egui::Shape::Rect(r)
-                    if r.fill == p.card
-                        && (r.rect.width() - 62.).abs() < 0.01
-                        && r.rect.height() == theme::CONTROL_H - 6. =>
-                {
-                    Some(r.rect.left())
-                }
-                _ => None,
+            let face = mioui::design::selected_face(&p, p.panel());
+            out.shapes.iter().find_map(|item| {
+                let mioui::Shape::Vec(group) = &item.shape else {
+                    return None;
+                };
+                group.iter().find_map(|shape| match shape {
+                    mioui::Shape::Rect(r)
+                        if r.fill == face
+                            && (r.rect.width() - 62.).abs() < 0.01
+                            && r.rect.height() == theme::CONTROL_H - 6. =>
+                    {
+                        assert!(group
+                            .iter()
+                            .any(|s| matches!(s,mioui::Shape::Shadow(rect,..) if *rect==r.rect)));
+                        Some(r.rect.left())
+                    }
+                    _ => None,
+                })
             })
         };
         let first = frame(0., 0).unwrap();
@@ -521,12 +545,12 @@ fn slide_tracks_scrolling_and_resizes_without_lag() {
     let frame = |time, key, y: f32, width| {
         let mut actual = Rect::NOTHING;
         let _ = ctx.run(
-            egui::RawInput {
+            mioui::RawInput {
                 time: Some(time),
                 ..Default::default()
             },
             |ctx| {
-                let origin = egui::pos2(0., y);
+                let origin = mioui::pos2(0., y);
                 actual = slide_rect(
                     ctx,
                     Id::new("rail-test"),
@@ -558,12 +582,12 @@ fn disclosure_keeps_following_control_stable() {
         clock += 1. / 60.;
         let mut result = (Id::NULL, 0.);
         let _ = ctx.run(
-            egui::RawInput {
+            mioui::RawInput {
                 time: Some(clock),
                 ..Default::default()
             },
             |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+                mioui::CentralPanel::default().show(ctx, |ui| {
                     disclosure(ui, &theme::pal(false), "高级设置", &mut open, |ui| {
                         ui.allocate_space(Vec2::new(100., 180.));
                     });
@@ -595,7 +619,7 @@ fn disclosure_keeps_following_control_stable() {
 
 #[test]
 fn right_splitter_tracks_drag_and_resets_without_losing_width_on_resize() {
-    use egui::{pos2, Event::PointerMoved, RawInput};
+    use mioui::{pos2, Event::PointerMoved, RawInput};
     let ctx = Context::default();
     let mut saved = 0;
     let mut frame = |screen: f32, events| {
@@ -607,18 +631,16 @@ fn right_splitter_tracks_drag_and_resets_without_losing_width_on_resize() {
                 ..Default::default()
             },
             |ctx| {
-                egui::SidePanel::left("nav")
+                mioui::SidePanel::left("nav")
                     .exact_width(64.)
-                    .resizable(false)
                     .show(ctx, |_| {});
                 let divider =
                     RightSplitter::new(ctx, "split", &mut saved, 360., 326. ..=600., 360.);
                 width = divider.width;
-                egui::SidePanel::right("test")
+                mioui::SidePanel::right("test")
                     .exact_width(width)
-                    .resizable(false)
                     .show(ctx, |ui| divider.show(ui, &theme::pal(false)));
-                egui::CentralPanel::default().show(ctx, |_| {});
+                mioui::CentralPanel::default().show(ctx, |_| {});
             },
         );
         (width, saved)
@@ -648,10 +670,10 @@ fn form_controls_share_height_and_edges_at_fractional_scales() {
         theme::apply_style(&ctx, &p);
         let mut pass = false;
         for _ in 0..2 {
-            let _ = ctx.run(egui::RawInput::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            let _ = ctx.run(mioui::RawInput::default(), |ctx| {
+                mioui::CentralPanel::default().show(ctx, |ui| {
                     let mut form = ui.new_child(
-                        egui::UiBuilder::new()
+                        mioui::UiBuilder::new()
                             .max_rect(Rect::from_min_size(ui.cursor().min, Vec2::new(288., 480.))),
                     );
                     form.spacing_mut().item_spacing.y = theme::GAP_2;
@@ -679,7 +701,7 @@ fn form_controls_share_height_and_edges_at_fractional_scales() {
                         );
                     });
                     row(&mut |ui| {
-                        sized_edit(ui, &p, 288., egui::TextEdit::singleline(&mut text));
+                        sized_edit(ui, &p, 288., mioui::TextEdit::singleline(&mut text));
                     });
                     row(&mut |ui| {
                         segmented_choice(ui, &p, "level", &["快速", "平衡", "极限"], 1, None);
@@ -711,17 +733,17 @@ fn empty_input_targets_are_separate_and_blank_space_is_inert() {
     ] {
         let ctx = Context::default();
         theme::install_fonts(&ctx);
-        let bounds = Rect::from_min_size(egui::pos2(10., 10.), Vec2::new(width, height));
+        let bounds = Rect::from_min_size(mioui::pos2(10., 10.), Vec2::new(width, height));
         let frame = |events| {
             let mut action = None;
             let _ = ctx.run(
-                egui::RawInput {
+                mioui::RawInput {
                     events,
                     ..Default::default()
                 },
                 |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(bounds));
+                    mioui::CentralPanel::default().show(ctx, |ui| {
+                        let mut inside = ui.new_child(mioui::UiBuilder::new().max_rect(bounds));
                         action = empty_input(
                             &mut inside,
                             &theme::pal(false),
@@ -735,7 +757,7 @@ fn empty_input_targets_are_separate_and_blank_space_is_inert() {
         };
         frame(vec![]);
         let click = |pos| {
-            frame(vec![egui::Event::PointerMoved(pos), pointer(pos, true)]);
+            frame(vec![mioui::Event::PointerMoved(pos), pointer(pos, true)]);
             frame(vec![pointer(pos, false)])
         };
         let buttons = bounds.center() + Vec2::new(0., if height > 248. { 68. } else { 16. });
@@ -756,7 +778,7 @@ fn mixed_width_names_never_exceed_column() {
     let ctx = Context::default();
     theme::install_fonts(&ctx);
     let _ = ctx.run(Default::default(), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+        mioui::CentralPanel::default().show(ctx, |ui| {
             let font = theme::ui(13.);
             for name in [
                 "项目归档备份资料iiiiiiiiiiiiiiii.7z",
@@ -786,7 +808,7 @@ fn narrow_file_columns_distinguish_similar_volumes() {
     let ctx = Context::default();
     theme::install_fonts(&ctx);
     let _ = ctx.run(Default::default(), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+        mioui::CentralPanel::default().show(ctx, |ui| {
             let font = theme::ui(13.);
             for end in [
                 ".part17.rar",
@@ -825,12 +847,12 @@ fn rapid_navigation_keeps_click_targets_fixed() {
         let mut page = 0;
         let mut frame = |events| {
             let _ = ctx.run(
-                egui::RawInput {
+                mioui::RawInput {
                     events,
                     ..Default::default()
                 },
                 |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                    mioui::CentralPanel::default().show(ctx, |ui| {
                         ui.spacing_mut().item_spacing.y = 4.;
                         let p = theme::pal(false);
                         let group = |i| {
@@ -861,8 +883,8 @@ fn rapid_navigation_keeps_click_targets_fixed() {
         };
         frame(vec![]);
         for target in [2, 0, 1, 2, 1, 0] {
-            let pos = egui::pos2(28., 28. + 44. * target as f32);
-            frame(vec![egui::Event::PointerMoved(pos), pointer(pos, true)]);
+            let pos = mioui::pos2(28., 28. + 44. * target as f32);
+            frame(vec![mioui::Event::PointerMoved(pos), pointer(pos, true)]);
             assert_eq!(frame(vec![pointer(pos, false)]), target);
         }
     }
@@ -875,12 +897,12 @@ fn empty_input_tab_order_matches_buttons() {
     let frame = |events| {
         let mut focus = None;
         let _ = ctx.run(
-            egui::RawInput {
+            mioui::RawInput {
                 events,
                 ..Default::default()
             },
             |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+                mioui::CentralPanel::default().show(ctx, |ui| {
                     empty_input(ui, &theme::pal(false), false, ["Ctrl+O", "Ctrl+Shift+O"]);
                     for source in [AddSource::Files, AddSource::Folder] {
                         if ui.memory(|m| {
@@ -896,7 +918,7 @@ fn empty_input_tab_order_matches_buttons() {
     };
     frame(vec![]);
     for target in [AddSource::Files, AddSource::Folder] {
-        frame(vec![key_event(egui::Key::Tab, egui::Modifiers::NONE)]);
+        frame(vec![key_event(mioui::Key::Tab, mioui::Modifiers::NONE)]);
         assert_eq!(frame(vec![]), Some(target));
     }
 }
@@ -909,17 +931,17 @@ fn notification_does_not_block_input_or_move_layout() {
     slot.post("已复制输出路径".into(), false);
     slot.settled();
     let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(520., 414.));
-    let center = egui::pos2(260., 308.);
+    let center = mioui::pos2(260., 308.);
     let mut frame = |events| {
         let mut clicked = false;
         let _ = ctx.run(
-            egui::RawInput {
+            mioui::RawInput {
                 events,
                 screen_rect: Some(screen),
                 ..Default::default()
             },
             |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+                mioui::CentralPanel::default().show(ctx, |ui| {
                     let hit = ui.interact(
                         Rect::from_center_size(center, Vec2::new(80., 34.)),
                         Id::new("under-toast"),
@@ -936,7 +958,7 @@ fn notification_does_not_block_input_or_move_layout() {
     };
     frame(vec![]);
     frame(vec![
-        egui::Event::PointerMoved(center),
+        mioui::Event::PointerMoved(center),
         pointer(center, true),
     ]);
     assert!(frame(vec![pointer(center, false)]));
@@ -949,7 +971,7 @@ fn progress_never_leads_and_resets_on_next_file() {
     let sample = |time, value, running| {
         let mut shown = 0.;
         let _ = ctx.run(
-            egui::RawInput {
+            mioui::RawInput {
                 time: Some(time),
                 ..Default::default()
             },
@@ -978,7 +1000,7 @@ fn modal_arrival_and_scope_changes_use_one_clock() {
     let sample = |time, id: Option<i32>| {
         let mut phase = 1.;
         let _ = ctx.run(
-            egui::RawInput {
+            mioui::RawInput {
                 time: Some(time),
                 ..Default::default()
             },
@@ -1003,9 +1025,9 @@ fn list_viewport_does_not_replay_entries_on_scroll() {
     let ctx = Context::default();
     for first in [0, 17, 100, 10, 0] {
         let _ = ctx.run(Default::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+            mioui::CentralPanel::default().show(ctx, |ui| {
                 let placed = flow(ui, "scroll", 10000, (first..first + 8).map(|i| (i, i)));
-                let target = Rect::from_min_size(Pos2::ZERO, egui::vec2(400., 34.));
+                let target = Rect::from_min_size(Pos2::ZERO, mioui::vec2(400., 34.));
                 for item in placed {
                     assert_eq!(item.rect(target), target);
                 }
@@ -1019,11 +1041,11 @@ fn feedback_stays_inside_the_current_column_and_forgets_hidden_layouts() {
     let ctx = Context::default();
     theme::install_fonts(&ctx);
     let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(760., 580.));
-    let input = || egui::RawInput {
+    let input = || mioui::RawInput {
         screen_rect: Some(screen),
         ..Default::default()
     };
-    let area = Rect::from_min_max(egui::pos2(82., 70.), egui::pos2(395., 480.));
+    let area = Rect::from_min_max(mioui::pos2(82., 70.), mioui::pos2(395., 480.));
     let mut slot = Toast::default();
     slot.post("输出目录不可写，请选择其他文件夹".repeat(8), true);
     slot.settled();
@@ -1034,7 +1056,7 @@ fn feedback_stays_inside_the_current_column_and_forgets_hidden_layouts() {
     });
     let mut found = false;
     for item in output.shapes {
-        if let egui::Shape::Text(text) = item.shape {
+        if let mioui::Shape::Text(text) = item.shape {
             found = true;
             assert!(text.pos.x >= area.left());
             assert!(text.pos.x + text.galley.size().x <= area.right());
@@ -1054,14 +1076,14 @@ fn rail_theme_and_settings_have_distinct_targets_and_no_shared_slide() {
         let frame = |role, events| {
             let mut clicks = (false, false);
             let output = ctx.run(
-                egui::RawInput {
+                mioui::RawInput {
                     events,
                     ..Default::default()
                 },
                 |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                    mioui::CentralPanel::default().show(ctx, |ui| {
                         let bounds =
-                            Rect::from_min_size(egui::pos2(10., 12.), egui::vec2(width, 500.));
+                            Rect::from_min_size(mioui::pos2(10., 12.), mioui::vec2(width, 500.));
                         let mut rail = pane(ui, "test-rail", bounds);
                         let pal = theme::pal(false);
                         let nav =
@@ -1074,7 +1096,7 @@ fn rail_theme_and_settings_have_distinct_targets_and_no_shared_slide() {
                             role == RailRole::Work,
                             0,
                         );
-                        rail.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                        rail.with_layout(mioui::Layout::bottom_up(mioui::Align::Min), |ui| {
                             clicks = nav.footer(ui, role == RailRole::Settings);
                         });
                     });
@@ -1092,10 +1114,10 @@ fn rail_theme_and_settings_have_distinct_targets_and_no_shared_slide() {
             clicks
         };
         frame(RailRole::Work, vec![]);
-        let travel = egui::remap_clamp(width, 90.0..=144.0, 0.0..=1.0);
-        let moon = egui::pos2(10. + width - 21., 492. - 46. * (1. - travel));
+        let travel = mioui::remap_clamp(width, 90.0..=144.0, 0.0..=1.0);
+        let moon = mioui::pos2(10. + width - 21., 492. - 46. * (1. - travel));
         for (at, expect) in [
-            (egui::pos2(32., 492.), (true, false)),
+            (mioui::pos2(32., 492.), (true, false)),
             (moon, (false, true)),
         ] {
             let role = if expect.0 {
@@ -1103,7 +1125,10 @@ fn rail_theme_and_settings_have_distinct_targets_and_no_shared_slide() {
             } else {
                 RailRole::Settings
             };
-            frame(role, vec![egui::Event::PointerMoved(at), pointer(at, true)]);
+            frame(
+                role,
+                vec![mioui::Event::PointerMoved(at), pointer(at, true)],
+            );
             assert_eq!(frame(role, vec![pointer(at, false)]), expect);
         }
         for i in 0..24 {
@@ -1128,16 +1153,17 @@ fn preference_and_disclosure_hit_full_rows_without_stealing_adjacent_clicks() {
     let mut frame = |events| {
         let mut changed = false;
         let _ = ctx.run(
-            egui::RawInput {
+            mioui::RawInput {
                 events,
                 ..Default::default()
             },
             |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    let bounds = Rect::from_min_size(egui::pos2(12., 12.), egui::vec2(314., 116.));
+                mioui::CentralPanel::default().show(ctx, |ui| {
+                    let bounds =
+                        Rect::from_min_size(mioui::pos2(12., 12.), mioui::vec2(314., 116.));
                     let mut child = pane(ui, "rows", bounds);
                     child.spacing_mut().item_spacing.y = 0.;
-                    let (r, _) = child.allocate_exact_size(egui::vec2(314., 64.), Sense::hover());
+                    let (r, _) = child.allocate_exact_size(mioui::vec2(314., 64.), Sense::hover());
                     changed = preference(
                         &child,
                         &p,
@@ -1163,8 +1189,8 @@ fn preference_and_disclosure_hit_full_rows_without_stealing_adjacent_clicks() {
         (14., 96., (false, true)),
         (318., 96., (false, false)),
     ] {
-        let pt = egui::pos2(x, y);
-        frame(vec![egui::Event::PointerMoved(pt), pointer(pt, true)]);
+        let pt = mioui::pos2(x, y);
+        frame(vec![mioui::Event::PointerMoved(pt), pointer(pt, true)]);
         assert_eq!(frame(vec![pointer(pt, false)]), expected);
     }
 }
@@ -1178,12 +1204,12 @@ fn row_commands_open_on_click_and_confirm_with_keyboard() {
         let mut open = false;
         let mut pos = Pos2::ZERO;
         let _ = ctx.run(
-            egui::RawInput {
+            mioui::RawInput {
                 events,
                 ..Default::default()
             },
             |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+                mioui::CentralPanel::default().show(ctx, |ui| {
                     let p = theme::pal(false);
                     let more = file_action(ui, &p, None, "排序", 0., false);
                     pos = more.rect.center();
@@ -1201,12 +1227,12 @@ fn row_commands_open_on_click_and_confirm_with_keyboard() {
         (pos, open, out)
     };
     let at = frame(vec![]).0;
-    frame(vec![egui::Event::PointerMoved(at), pointer(at, true)]);
+    frame(vec![mioui::Event::PointerMoved(at), pointer(at, true)]);
     assert!(frame(vec![pointer(at, false)]).1);
     frame(vec![]);
-    frame(vec![key_event(egui::Key::End, egui::Modifiers::NONE)]);
+    frame(vec![key_event(mioui::Key::End, mioui::Modifiers::NONE)]);
     assert_eq!(
-        frame(vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)]),
+        frame(vec![key_event(mioui::Key::Enter, mioui::Modifiers::NONE)]),
         (at, false, Some(1))
     );
 }
@@ -1219,7 +1245,7 @@ fn paired_fields_share_baselines_and_wrap_as_a_unit() {
         ctx.set_pixels_per_point(scale);
         for width in [248., 278., 330., 514.] {
             let _ = ctx.run(Default::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+                mioui::CentralPanel::default().show(ctx, |ui| {
                     let ui = &mut pane(
                         ui,
                         "pair",
@@ -1268,14 +1294,14 @@ fn password_text_and_reveal_are_distinct_at_each_scale() {
         let mut frame = |events| {
             let mut start = Pos2::ZERO;
             let _ = ctx.run(
-                egui::RawInput {
+                mioui::RawInput {
                     events,
                     ..Default::default()
                 },
                 |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                    mioui::CentralPanel::default().show(ctx, |ui| {
                         let ui =
-                            &mut ui.new_child(egui::UiBuilder::new().max_rect(
+                            &mut ui.new_child(mioui::UiBuilder::new().max_rect(
                                 Rect::from_min_size(ui.cursor().min, Vec2::new(272., 112.)),
                             ));
                         assert_eq!(ui.available_width(), 272.);
@@ -1289,16 +1315,16 @@ fn password_text_and_reveal_are_distinct_at_each_scale() {
         let origin = frame(vec![]).0;
         let at = |dx| origin + Vec2::new(dx, theme::CONTROL_H / 2.);
         frame(vec![
-            egui::Event::PointerMoved(at(40.)),
+            mioui::Event::PointerMoved(at(40.)),
             pointer(at(40.), true),
         ]);
         frame(vec![pointer(at(40.), false)]);
-        let entered = frame(vec![egui::Event::Text("示例abc".into())]);
+        let entered = frame(vec![mioui::Event::Text("示例abc".into())]);
         assert_eq!(entered.1, "示例abc");
         assert!(!entered.2);
         for visible in [true, false] {
             frame(vec![
-                egui::Event::PointerMoved(at(255.)),
+                mioui::Event::PointerMoved(at(255.)),
                 pointer(at(255.), true),
             ]);
             let toggled = frame(vec![pointer(at(255.), false)]);
@@ -1318,14 +1344,14 @@ fn contextual_caption_does_not_shift_field_or_select_on_label_click() {
         let mut top = Pos2::ZERO;
         let mut field = Pos2::ZERO;
         let _ = ctx.run(
-            egui::RawInput {
+            mioui::RawInput {
                 events,
                 ..Default::default()
             },
             |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+                mioui::CentralPanel::default().show(ctx, |ui| {
                     let ui = &mut ui.new_child(
-                        egui::UiBuilder::new()
+                        mioui::UiBuilder::new()
                             .max_rect(Rect::from_min_size(ui.cursor().min, Vec2::new(188., 110.))),
                     );
                     assert_eq!(ui.available_width(), 188.);
@@ -1345,7 +1371,10 @@ fn contextual_caption_does_not_shift_field_or_select_on_label_click() {
     assert_eq!(frame(true, vec![]).2, baseline);
     for (x, expected) in [(28., false), (170., true)] {
         let at = origin + Vec2::new(x, 9.);
-        frame(true, vec![egui::Event::PointerMoved(at), pointer(at, true)]);
+        frame(
+            true,
+            vec![mioui::Event::PointerMoved(at), pointer(at, true)],
+        );
         assert_eq!(frame(true, vec![pointer(at, false)]).0, expected);
     }
 }
@@ -1356,12 +1385,12 @@ fn tool_source_height_retargets_without_jumping() {
     let frame = |time, full| {
         let mut h = 0.;
         let _ = ctx.run(
-            egui::RawInput {
+            mioui::RawInput {
                 time: Some(time),
                 ..Default::default()
             },
             |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+                mioui::CentralPanel::default().show(ctx, |ui| {
                     h = transition_height(ui, "source", full, if full { 258. } else { SOURCE_H });
                 });
             },
@@ -1376,4 +1405,50 @@ fn tool_source_height_retargets_without_jumping() {
         assert!((frame(0.11, true) - mid).abs() < 0.01);
     }
     assert_eq!(frame(1., true), 258.);
+}
+
+#[test]
+fn archive_failure_preserves_button_order_and_ignores_blank_space() {
+    let ctx = Context::default();
+    theme::install_fonts(&ctx);
+    let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(740., 420.));
+    let frame = |events| {
+        let mut result = None;
+        ctx.run(
+            mioui::RawInput {
+                events,
+                screen_rect: Some(bounds),
+                ..Default::default()
+            },
+            |c| {
+                mioui::CentralPanel::default().show(c, |ui| {
+                    result = Some(
+                        archive_failure(
+                            ui,
+                            &theme::pal(true),
+                            bounds,
+                            crate::preview::UNKNOWN_FORMAT,
+                            true,
+                        )
+                        .map(|r| (r.rect, r.clicked(), r.has_focus())),
+                    );
+                });
+            },
+        );
+        result.unwrap()
+    };
+    let initial = frame(vec![]);
+    assert!(initial[0].0.right() < initial[1].0.left());
+    for i in 0..2 {
+        frame(vec![key_event(mioui::Key::Tab, mioui::Modifiers::NONE)]);
+        assert!(frame(vec![])[i].2);
+    }
+    assert!(frame(vec![key_event(mioui::Key::Enter, mioui::Modifiers::NONE)])[1].1);
+    let click = |pos| {
+        frame(vec![mioui::Event::PointerMoved(pos), pointer(pos, true)]);
+        frame(vec![pointer(pos, false)]).map(|v| v.1)
+    };
+    assert_eq!(click(bounds.center()), [false, false]);
+    assert_eq!(click(initial[0].0.center()), [true, false]);
+    assert_eq!(click(initial[1].0.center()), [false, true]);
 }

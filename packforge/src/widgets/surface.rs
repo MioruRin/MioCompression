@@ -1,8 +1,8 @@
 //! Common shell geometry. The footer and both panes resolve from the same rect.
 use super::*;
-use egui::vec2;
+use mioui::vec2;
 pub const SHEET_RADIUS: u8 = 12;
-pub const EDGE: f32 = 10.;
+pub const EDGE: f32 = controls::SurfaceSpacing::DESKTOP.edge;
 pub const BAR: f32 = 68.;
 pub const RAIL_ROW: f32 = 40.;
 pub fn top_inset(height: f32) -> f32 {
@@ -12,10 +12,10 @@ pub fn top_inset(height: f32) -> f32 {
         22.
     }
 }
-pub fn rail_margin(height: f32) -> egui::Margin {
+pub fn rail_margin(height: f32) -> mioui::Margin {
     let top = top_inset(height - EDGE - 2.) + 1. + (theme::CONTROL_H - RAIL_ROW) * 0.5;
     let bottom = EDGE + 1. + (BAR - RAIL_ROW) * 0.5;
-    egui::Margin {
+    mioui::Margin {
         left: 10,
         right: 10,
         top: top as i8,
@@ -63,37 +63,25 @@ pub fn rule(ui: &Ui, p: &Pal, left: f32, right: f32, y: f32) {
         Stroke::new(controls::hairline_width(ui), p.divider),
     );
 }
-pub fn pane(ui: &mut Ui, id: impl std::hash::Hash, rect: Rect) -> Ui {
-    let mut child = ui.new_child(
-        egui::UiBuilder::new()
-            .id_salt(id)
-            .max_rect(rect)
-            .layout(egui::Layout::top_down(egui::Align::Min)),
-    );
-    child.shrink_clip_rect(rect);
-    child.spacing_mut().scroll.floating_allocated_width = 0.;
-    child.spacing_mut().interact_size.y = theme::CONTROL_H;
-    child
+fn decoration(id: &str, p: &Pal, r: Rect) -> Id {
+    Id::new((
+        id,
+        p,
+        [r.left(), r.top(), r.right(), r.bottom()].map(f32::to_bits),
+    ))
 }
 pub fn paint_sheet(ui: &Ui, p: &Pal, rect: Rect) {
-    let frame = egui::Frame::NONE
-        .fill(p.bg)
-        .corner_radius(SHEET_RADIUS)
-        .shadow(egui::epaint::Shadow {
-            offset: [0, 2],
-            blur: 7,
-            spread: 0,
-            color: theme::alpha(p.shadow, if p.dark { 37 } else { 11 }),
-        })
-        .stroke(Stroke::new(
-            controls::hairline_width(ui),
-            theme::mix(p.bg, p.text, if p.dark { 0.09 } else { 0.06 }),
-        ));
-    ui.painter().add(frame.paint(rect));
+    ui.painter()
+        .cached_drawing(decoration("sheet", p, rect), |paint| {
+            let frame = controls::Elevation::Panel
+                .frame(p, p.bg, ui.ctx().pixels_per_point())
+                .corner_radius(SHEET_RADIUS);
+            paint.add(frame.paint(rect));
+        });
 }
-pub fn sheet(ctx: &Context, p: &Pal, render: impl FnOnce(&mut Ui)) {
-    egui::CentralPanel::default()
-        .frame(egui::Frame::NONE.fill(p.sidebar))
+pub fn sheet(ctx: &Context, p: &Pal, outer: Color32, render: impl FnOnce(&mut Ui)) {
+    mioui::CentralPanel::default()
+        .frame(mioui::Frame::NONE.fill(outer))
         .show(ctx, |ui| {
             let bounds = ui.available_rect_before_wrap();
             let rect = Rect::from_min_max(bounds.min, bounds.max - vec2(EDGE, EDGE));
@@ -122,18 +110,23 @@ impl DeskLayout {
         let top = top_inset(bounds.height());
         let files = Rect::from_min_max(
             bounds.min + vec2(pad, top),
-            egui::pos2(divider - pad, bottom - 18.),
+            mioui::pos2(divider - pad, bottom - 18.),
         );
         let settings = Rect::from_min_max(
-            egui::pos2(divider + dx, files.top()),
-            egui::pos2(
+            mioui::pos2(divider + dx, files.top()),
+            mioui::pos2(
                 bounds.right() - dx,
-                bottom - if body.height() < 490. { 7. } else { 14. },
+                bottom
+                    - if body.height() < 490. {
+                        controls::SurfaceSpacing::COMPACT.footer
+                    } else {
+                        14.
+                    },
             ),
         );
         let target_w = settings.width().clamp(204., 344.);
         let start = Rect::from_center_size(
-            egui::pos2(settings.right() - target_w * 0.5, bottom + BAR * 0.5),
+            mioui::pos2(settings.right() - target_w * 0.5, bottom + BAR * 0.5),
             vec2(target_w, theme::ACTION_H),
         );
         let status = start
@@ -149,37 +142,40 @@ impl DeskLayout {
         }
     }
     pub fn paint(self, ui: &Ui, p: &Pal) {
-        let footer = Rect::from_min_size(self.body.left_bottom(), vec2(self.body.width(), BAR));
-        ui.painter().rect_filled(
-            footer,
-            CornerRadius {
-                sw: SHEET_RADIUS,
-                se: SHEET_RADIUS,
+        let key = decoration("workspace", p, self.body).with(self.divider.to_bits());
+        ui.painter().cached_drawing(key, |paint| {
+            let footer = Rect::from_min_size(self.body.left_bottom(), vec2(self.body.width(), BAR));
+            paint.rect_filled(
+                footer,
+                CornerRadius {
+                    sw: SHEET_RADIUS,
+                    se: SHEET_RADIUS,
+                    ..CornerRadius::ZERO
+                },
+                theme::mix(p.bg, p.surface, 0.52),
+            );
+            let right = self.body.with_min_x(self.divider);
+            let radius = CornerRadius {
+                ne: SHEET_RADIUS,
                 ..CornerRadius::ZERO
-            },
-            theme::mix(p.bg, p.surface, 0.52),
-        );
-        let right = self.body.with_min_x(self.divider);
-        let radius = CornerRadius {
-            ne: SHEET_RADIUS,
-            ..CornerRadius::ZERO
-        };
-        ui.painter().rect_filled(right, radius, p.panel());
-        ui.painter().vline(
-            self.divider,
-            self.body.y_range(),
-            Stroke::new(
-                controls::hairline_width(ui),
-                theme::mix(p.panel(), p.divider, 0.72),
-            ),
-        );
-        rule(
-            ui,
-            p,
-            self.body.left(),
-            self.body.right(),
-            self.body.bottom(),
-        );
+            };
+            paint.rect_filled(right, radius, p.panel());
+            paint.vline(
+                self.divider,
+                self.body.y_range(),
+                Stroke::new(
+                    controls::hairline_width(ui),
+                    theme::mix(p.panel(), p.divider, 0.72),
+                ),
+            );
+            rule(
+                ui,
+                p,
+                self.body.left(),
+                self.body.right(),
+                self.body.bottom(),
+            );
+        });
     }
 }
 #[test]
@@ -198,7 +194,7 @@ fn panes_keep_one_header_and_footer_grid() {
 fn navigation_tracks_workspace_centers() {
     for h in [532., 600., 690., 840.] {
         let rail = rail_margin(h);
-        let bounds = Rect::from_min_max(egui::pos2(165., 1.), egui::pos2(1169., h - 1. - EDGE));
+        let bounds = Rect::from_min_max(mioui::pos2(165., 1.), mioui::pos2(1169., h - 1. - EDGE));
         let desk = DeskLayout::new(bounds, 380.);
         assert_eq!(
             rail.topf() + RAIL_ROW * 0.5,
@@ -217,14 +213,14 @@ pub fn scroll_edges(ui: &Ui, r: Rect, color: Color32, offset: f32, total: f32) {
         }
         let y = if top { r.top() } else { r.bottom() };
         let end = y + if top { depth } else { -depth };
-        let mut mesh = egui::Mesh::default();
+        let mut mesh = mioui::Mesh::default();
         for (v, c) in [(y, color), (end, Color32::TRANSPARENT)] {
             for x in [r.left(), r.right()] {
-                mesh.colored_vertex(egui::pos2(x, v), c);
+                mesh.colored_vertex(mioui::pos2(x, v), c);
             }
         }
         mesh.add_triangle(0, 1, 2);
         mesh.add_triangle(2, 1, 3);
-        ui.painter().add(egui::Shape::mesh(mesh));
+        ui.painter().add(mioui::Shape::mesh(mesh));
     }
 }

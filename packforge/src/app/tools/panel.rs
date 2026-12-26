@@ -4,7 +4,7 @@ use crate::{
     theme::{self, Pal},
     widgets::{self, Ic},
 };
-use egui::{vec2, RichText as T, Sense, Ui};
+use mioui::{vec2, RichText as T, Sense, Ui};
 const RUN_LABELS: [&str; 5] = ["计算并比对", "生成清单", "验证清单", "开始转换", "合并分卷"];
 fn source(ui: &mut Ui, p: &Pal, t: &mut Tools) -> bool {
     let manifest = t.mode == 2;
@@ -61,7 +61,7 @@ fn source(ui: &mut Ui, p: &Pal, t: &mut Tools) -> bool {
             .font(theme::ui(13.))
             .color(p.text2),
         );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
             if widgets::quiet_action(ui, p, "清空", false).clicked() {
                 t.set_paths(Vec::new(), ui.ctx().clone());
                 t.report.clear();
@@ -84,7 +84,7 @@ fn source(ui: &mut Ui, p: &Pal, t: &mut Tools) -> bool {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.;
         widgets::hairline(ui, p);
-        egui::ScrollArea::vertical()
+        mioui::ScrollArea::vertical()
             .id_salt("tool-inputs")
             .max_height(3. * widgets::SOURCE_H)
             .show_rows(ui, widgets::SOURCE_H, t.paths.len(), |ui, rows| {
@@ -159,7 +159,7 @@ fn options(ui: &mut Ui, p: &Pal, t: &mut Tools) {
                     ui,
                     p,
                     ui.available_width(),
-                    egui::TextEdit::singleline(&mut t.expected)
+                    mioui::TextEdit::singleline(&mut t.expected)
                         .hint_text("粘贴 SHA-256 或 BLAKE3，留空仅计算"),
                 )
             });
@@ -256,8 +256,8 @@ fn run_row(ui: &mut Ui, p: &Pal, t: &Tools) -> bool {
         ),
     };
     ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), 40.),
-        egui::Layout::right_to_left(egui::Align::Center),
+        mioui::vec2(ui.available_width(), 40.),
+        mioui::Layout::right_to_left(mioui::Align::Center),
         |ui| {
             let go = widgets::button(ui, p, label, None, true, ready, 36.).clicked();
             widgets::action_summary(ui, p, detail, note);
@@ -362,7 +362,7 @@ pub(in crate::app) fn panel(app: &mut crate::app::App, ui: &mut Ui, p: &Pal) {
     let mut stage = if t.mode <= 2 {
         widgets::scroll_stage(ui, "verification-mode", t.mode)
     } else {
-        ui.new_child(egui::UiBuilder::new().id_salt("tool-form"))
+        ui.new_child(mioui::UiBuilder::new().id_salt("tool-form"))
     };
     stage.scope(|ui| {
         widgets::controls::form_spacing(ui);
@@ -377,7 +377,7 @@ pub(in crate::app) fn panel(app: &mut crate::app::App, ui: &mut Ui, p: &Pal) {
         ui.add_enabled_ui(!t.busy(), |ui| {
             let available = ui.available_rect_before_wrap();
             let mut input = ui.new_child(
-                egui::UiBuilder::new()
+                mioui::UiBuilder::new()
                     .id_salt("tool-source")
                     .max_rect(available),
             );
@@ -412,8 +412,8 @@ pub(in crate::app) fn panel(app: &mut crate::app::App, ui: &mut Ui, p: &Pal) {
         widgets::refresh_content(ui, "tool-run", (t.running.is_some(), t.report.is_empty()));
         if let Some((prog, _)) = &t.running {
             ui.horizontal(|ui| {
-                ui.add(egui::Label::new(T::new(prog.phase()).size(13.).color(p.text2)).truncate());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add(mioui::Label::new(T::new(prog.phase()).size(13.).color(p.text2)).truncate());
+                ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
                     if widgets::button_ex(ui, p, "取消", None, widgets::BtnKind::Ghost, true, 30.)
                         .clicked()
                     {
@@ -435,7 +435,7 @@ pub(in crate::app) fn panel(app: &mut crate::app::App, ui: &mut Ui, p: &Pal) {
         if !t.report.is_empty() {
             if std::mem::take(&mut t.reveal_result) {
                 let start = ui.next_widget_position();
-                let first = egui::Rect::from_min_size(
+                let first = mioui::Rect::from_min_size(
                     start,
                     vec2(1., if t.report.rows.is_empty() { 106. } else { 176. }),
                 );
@@ -477,7 +477,7 @@ fn report(ui: &mut Ui, p: &Pal, report: &Report, can_export: bool, export: &mut 
             .font(theme::semibold(15.))
             .color(if report.failed { p.err } else { p.text }),
         );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
             let copied = widgets::acknowledged(ui, key, false);
             if widgets::toolbar_action(
                 ui,
@@ -507,7 +507,7 @@ fn report(ui: &mut Ui, p: &Pal, report: &Report, can_export: bool, export: &mut 
     });
     if report.rows.is_empty() || report.summary.chars().count() > 24 {
         ui.add(
-            egui::Label::new(T::new(&report.summary).font(theme::ui(13.)).color(p.text2))
+            mioui::Label::new(T::new(&report.summary).font(theme::ui(13.)).color(p.text2))
                 .selectable(true)
                 .wrap(),
         );
@@ -537,7 +537,7 @@ fn report(ui: &mut Ui, p: &Pal, report: &Report, can_export: bool, export: &mut 
     let first = ((visible.top() - area.top()) / row_h).floor() as usize;
     let last = (((visible.bottom() - area.top()) / row_h).ceil() as usize).min(count);
     for (i, row) in report.rows.iter().enumerate().take(last).skip(first) {
-        let rect = egui::Rect::from_min_size(
+        let rect = mioui::Rect::from_min_size(
             area.min + vec2(0., i as f32 * row_h),
             vec2(area.width(), row_h),
         );
@@ -565,14 +565,14 @@ fn report(ui: &mut Ui, p: &Pal, report: &Report, can_export: bool, export: &mut 
             );
             ui.painter().text(
                 r.left_center() + vec2(30., 0.),
-                egui::Align2::LEFT_CENTER,
+                mioui::Align2::LEFT_CENTER,
                 text,
                 theme::semibold(13.),
                 p.text,
             );
             ui.painter().text(
                 r.right_center() - vec2(6., 0.),
-                egui::Align2::RIGHT_CENTER,
+                mioui::Align2::RIGHT_CENTER,
                 row.status,
                 theme::ui(12.5),
                 if row.issue { p.err } else { p.ok },

@@ -1,7 +1,7 @@
 //! 视觉回归钩子：只在 `shot` 特性下编译。
 //!
 //! 一堆 `MIO_*` 环境变量把界面摆成某个状态（伪运行、强制拖拽遮罩、
-//! 直接弹出某个弹窗……），配合 `EFRAME_SCREENSHOT_TO` 截图比对。
+//! 直接弹出某个弹窗……），配合 `MIO_SCREENSHOT_TO` 截图比对。
 //! 它们是测试代码，不该进正式发布版：正式版不带 `shot` 特性，
 //! 这些分支就不存在。
 
@@ -74,13 +74,16 @@ pub(crate) fn task_root() -> bool {
 }
 
 /// `MIO_PVSHOT` 是否被设置：操作窗口改画在根窗口上（仅 shot 版）。
-/// 和 `MIO_TASKSHOT` 同理，只为让 eframe 的截图截得到独立 viewport 里的界面。
+/// 和 `MIO_TASKSHOT` 同理，只为让 MioUI 的截图截得到独立 viewport 里的界面。
 pub(crate) fn pv_root() -> bool {
     env_os("MIO_PVSHOT")
 }
 
 /// 启动时把界面摆成环境变量指定的状态。
-pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
+pub(crate) fn apply(app: &mut App, ctx: &mioui::Context) {
+    if let Some(value) = env("MIO_MATERIAL") {
+        app.ui.prefs.window_material = crate::material::WindowMaterial::parse(&value);
+    }
     if let Some(style) = env("MIO_FILE_ICONS") {
         app.ui.prefs.file_icons = crate::icons::Family::parse(&style);
     }
@@ -128,7 +131,7 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
     // MIO_QPV：直接在第一个归档上打开右键菜单，检查标题过长时是否省略
     if env_os("MIO_QPV") {
         if let Some(p) = app.files.ext_inputs.first() {
-            app.ui.q_pv = Some((p.clone(), egui::Pos2::new(420.0, 280.0)));
+            app.ui.q_pv = Some((p.clone(), mioui::Pos2::new(420.0, 280.0)));
         }
     }
     // MIO_DEMO_VAULT：往内存里的密码库塞几条示例（只在这一帧的内存里，不落盘）
@@ -230,7 +233,7 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
     }
     // MIO_OPEN=<下拉框的名字>：让它一启动就是展开的（quick-format / quick-algo）
     if let Some(v) = env("MIO_OPEN") {
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new(("dd-open", v.as_str())), true));
+        ctx.data_mut(|d| d.insert_temp(mioui::Id::new(("dd-open", v.as_str())), true));
     }
     // MIO_CONFIRM：任务进行中关窗口的确认框
     if env_os("MIO_CONFIRM") {
@@ -268,7 +271,7 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
     // 视觉检查用：展开「更多」二级菜单
     if env_os("MIO_MENU") {
         ctx.data_mut(|d| {
-            d.insert_temp(egui::Id::new("more-open"), true);
+            d.insert_temp(mioui::Id::new("more-open"), true);
         });
     }
     if env_os("MIO_PICKER") {
@@ -438,8 +441,8 @@ pub(crate) fn apply(app: &mut App, ctx: &egui::Context) {
 
 /// 原生弹层首帧只测量布局，等待定位及淡入结束后再保存。
 #[cfg(feature = "shot")]
-pub(super) fn capture_popup(ctx: &egui::Context) -> bool {
-    let saved = egui::Id::new("shot-image-saved");
+pub(super) fn capture_popup(ctx: &mioui::Context) -> bool {
+    let saved = mioui::Id::new("shot-image-saved");
     if ctx.data(|d| d.get_temp::<bool>(saved).unwrap_or(false)) {
         return false;
     }
@@ -456,7 +459,7 @@ pub(super) fn capture_popup(ctx: &egui::Context) -> bool {
     };
     if let Some(image) = ctx.input(|i| {
         i.events.iter().find_map(|event| match event {
-            egui::Event::Screenshot { image, .. } => Some(image.clone()),
+            mioui::Event::Screenshot { image, .. } => Some(image.clone()),
             _ => None,
         })
     }) {
@@ -470,13 +473,103 @@ pub(super) fn capture_popup(ctx: &egui::Context) -> bool {
         )
         .unwrap();
         ctx.data_mut(|d| d.insert_temp(saved, true));
-        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        ctx.send_viewport_cmd(mioui::ViewportCommand::Close);
         true
     } else {
         if ctx.input(|i| i.time) > 0.45 && ctx.cumulative_pass_nr() >= 6 {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+            ctx.send_viewport_cmd(mioui::ViewportCommand::Screenshot(()));
         }
         ctx.request_repaint();
         false
     }
+}
+
+// Separate the time spent building a window from the time between scheduled
+// updates. Capture timestamps only in opt-in shot builds, without logging text.
+#[cfg(feature = "shot")]
+thread_local! {
+    static UPDATE_TIMES: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(feature = "shot")]
+pub(super) struct UpdateTimer(Instant);
+
+#[cfg(feature = "shot")]
+impl Drop for UpdateTimer {
+    fn drop(&mut self) {
+        let micros = self.0.elapsed().as_micros() as u64;
+        UPDATE_TIMES.with_borrow_mut(|times| times.push(micros));
+    }
+}
+
+#[cfg(feature = "shot")]
+pub(super) fn measure_update(ctx: &mioui::Context) -> Option<UpdateTimer> {
+    (env_os("MIO_RENDER_PROBE") && ctx.input(|i| (0.4..2.).contains(&i.time)))
+        .then(|| UpdateTimer(Instant::now()))
+}
+
+/// Present and GPU execution times are not measured here.
+#[cfg(feature = "shot")]
+pub(super) fn render_probe(ctx: &mioui::Context, frame: &mioui::desktop::Frame) {
+    use std::{cell::RefCell, time::Duration};
+    #[derive(Default)]
+    struct Sample {
+        last: Option<f64>,
+        intervals: Vec<u64>,
+        idle: Option<(f64, mioui::render::Statistics)>,
+        idle_updates: usize,
+    }
+    thread_local! { static SAMPLE: RefCell<Sample> = RefCell::default(); }
+    let now = ctx.input(|i| i.time);
+    #[cfg(feature = "profiling")]
+    {
+        use mioui::profile::{snapshot, Report};
+        thread_local! {static PHASES:RefCell<Option<(Report,Report)>>=const{RefCell::new(None)};}
+        PHASES.with_borrow_mut(|p| {
+            if (0.4..2.).contains(&now) && p.is_none() {
+                *p = Some((snapshot(), frame.statistics().profile));
+            } else if now >= 2. {
+                if let Some((ui, gpu)) = p.take() {
+                    println!(
+                        "phases ui{} worker{}",
+                        snapshot().since(&ui),
+                        frame.statistics().profile.since(&gpu)
+                    );
+                }
+            }
+        });
+    }
+    SAMPLE.with_borrow_mut(|s|{
+        if now<2. {
+            if now>=0.4 {
+                if let Some(t)=s.last.replace(now){s.intervals.push(((now-t)*1e6) as u64);}
+            }
+            ctx.request_repaint();
+        } else if now<2.8 {
+            ctx.request_repaint_after(Duration::from_secs_f64(2.8-now));
+        } else if let Some((start,before))=s.idle {
+            if now-start<1. {
+                s.idle_updates+=1;
+                ctx.request_repaint_after(Duration::from_secs_f64(1.-(now-start)));
+                return;
+            }
+            let stats=frame.statistics();
+            let intervals=&mut s.intervals;
+            intervals.sort_unstable();
+            let n=intervals.len();
+            let q=|p|intervals.get(n.saturating_sub(1)*p/100).copied().unwrap_or_default();
+            let (update_median,update_p95) = UPDATE_TIMES.with_borrow_mut(|times|{
+                times.sort_unstable();
+                let quantile=|p|times.get(times.len().saturating_sub(1)*p/100).copied().unwrap_or_default();
+                (quantile(50usize),quantile(95usize))
+            });
+            println!("device={:?} display_mHz={:?} cap={} samples={} median_us={} p95_us={} update_median_us={update_median} update_p95_us={update_p95} idle_updates={} idle_commits={} before_idle={:?}",
+                frame.graphics(),ctx.input(|i|i.viewport().refresh_millihertz),ctx.frame_rate().hz(),n,q(50usize),q(95usize),
+                s.idle_updates,stats.commits-before.commits,before);
+            ctx.send_viewport_cmd(mioui::ViewportCommand::Close);
+        } else {
+            s.idle=Some((now,frame.statistics()));
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
+    });
 }

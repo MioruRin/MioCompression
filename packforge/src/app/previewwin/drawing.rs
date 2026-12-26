@@ -5,9 +5,9 @@ use super::*;
 // ---------------------------------------------------------------------------
 
 pub(super) fn wrap_lines(
-    ui: &egui::Ui,
+    ui: &mioui::Ui,
     text: &str,
-    font: &egui::FontId,
+    font: &mioui::FontId,
     width: f32,
 ) -> Vec<String> {
     let mut out = Vec::new();
@@ -32,19 +32,19 @@ pub(super) fn wrap_lines(
 // 纹理缓存：系统图标 + 从归档读出的图片
 // ---------------------------------------------------------------------------
 
-pub(super) fn pv_tex(app: &App, name: &str) -> Option<egui::TextureHandle> {
+pub(super) fn pv_tex(app: &App, name: &str) -> Option<mioui::TextureHandle> {
     app.pv.tex.get(name).cloned()
 }
 
 pub(super) fn sys_tex(
     app: &mut App,
-    ctx: &egui::Context,
+    ctx: &mioui::Context,
     ext: &str,
-) -> Option<egui::TextureHandle> {
+) -> Option<mioui::TextureHandle> {
     if !app.pv.sys.contains_key(ext) {
         let (rgba, w, h) = crate::shellicon::icon_rgba(ext)?;
-        let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-        let t = ctx.load_texture(format!("pvsys-{ext}"), img, egui::TextureOptions::LINEAR);
+        let img = mioui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+        let t = ctx.load_texture(format!("pvsys-{ext}"), img, mioui::TextureOptions::LINEAR);
         app.pv.sys.insert(ext.to_string(), t);
     }
     app.pv.sys.get(ext).cloned()

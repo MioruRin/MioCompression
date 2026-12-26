@@ -17,7 +17,7 @@ fn toolbar(app: &mut App, ui: &mut Ui, p: &Pal, ext: bool, n: usize) {
         if n == 0 {
             return;
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 2.;
             if widgets::toolbar_action(ui, p, Ic::Trash, "清空", compact)
                 .on_hover_text("清空本页清单，保留源文件")
@@ -80,7 +80,7 @@ fn selection_bar(app: &mut App, ui: &mut Ui, p: &Pal, n: usize) {
                 );
             }
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
             if chosen > 0 {
                 if widgets::quiet_action(ui, p, "移除所选", true)
                     .on_hover_text("从清单移除所选项，保留源文件（Delete）")
@@ -118,6 +118,7 @@ fn selection_bar(app: &mut App, ui: &mut Ui, p: &Pal, n: usize) {
 
 pub(super) fn files(app: &mut App, ui: &mut Ui, p: &Pal, ext: bool) {
     let n = app.list().len();
+    ui.set_display_cache(Some(&app.ui.page_labels));
     toolbar(app, ui, p, ext, n);
     let n = app.list().len();
     let mut scene = widgets::stage(
@@ -183,6 +184,8 @@ pub(super) fn action_width(width: f32) -> f32 {
 }
 pub(super) const ROW_ACTIONS_W: f32 = 78.;
 pub(super) fn rows(app: &mut App, ui: &mut Ui, p: &Pal) {
+    // 快捷窗口会直接调用行列表，离开列表后不向表单传播。
+    ui.set_display_cache(Some(&app.ui.page_labels));
     let n = app.list().len();
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.;
@@ -227,7 +230,7 @@ fn row(app: &mut App, ui: &mut Ui, p: &Pal, i: usize, placement: widgets::Placem
         && (app.ui.page == Page::Extract
             || matches!(preview::kind_of(&name, false), preview::Kind::Archive));
 
-    ui.push_id(egui::Id::new(&path), |ui| {
+    ui.push_id(mioui::Id::new(&path), |ui| {
         let w = ui.available_width();
         let height = if app.quick {
             widgets::FILE_ROW_H
@@ -239,22 +242,10 @@ fn row(app: &mut App, ui: &mut Ui, p: &Pal, i: usize, placement: widgets::Placem
         let narrow = actions < ROW_ACTIONS_W;
         let rect = placement.apply(ui, rect);
         let selected = !app.quick && app.edit().selected.contains(&i);
-        if selected {
-            ui.painter().rect_filled(
-                rect,
-                theme::RADIUS,
-                theme::mix(p.bg, p.mark, if p.dark { 0.10 } else { 0.065 }),
-            );
-            ui.painter().rect_filled(
-                Rect::from_min_size(rect.min + vec2(0., 7.), vec2(3., rect.height() - 14.)),
-                1,
-                p.mark,
-            );
-        }
         let hot = if app.quick {
             1.
         } else {
-            widgets::file_row_bg(ui, p, rect)
+            widgets::file_surface(ui, p, rect, selected)
         };
         let ic = if arc {
             Ic::Zip
@@ -276,7 +267,7 @@ fn row(app: &mut App, ui: &mut Ui, p: &Pal, i: usize, placement: widgets::Placem
         let hit = rect.with_max_x(rect.right() - actions);
         let r = ui
             .interact(hit, ui.id().with("name"), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
+            .on_hover_cursor(mioui::CursorIcon::PointingHand);
         let r = if cropped || !app.quick {
             r.on_hover_text(path.display().to_string())
         } else {
@@ -301,9 +292,9 @@ fn row(app: &mut App, ui: &mut Ui, p: &Pal, i: usize, placement: widgets::Placem
             Pos2::new(rect.right() - 4., rect.bottom()),
         );
         let mut child = ui.new_child(
-            egui::UiBuilder::new()
+            mioui::UiBuilder::new()
                 .max_rect(ar)
-                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                .layout(mioui::Layout::right_to_left(mioui::Align::Center)),
         );
         child.spacing_mut().item_spacing.x = 4.;
         if !narrow

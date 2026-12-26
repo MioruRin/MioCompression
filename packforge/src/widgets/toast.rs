@@ -11,6 +11,9 @@ struct Notice {
     expires: Instant,
 }
 impl Toast {
+    pub(crate) fn active(&self) -> bool {
+        self.0.is_some()
+    }
     pub fn post(&mut self, text: String, error: bool) {
         let now = Instant::now();
         let life = Duration::from_millis(if error { 4200 } else { 2500 });
@@ -42,7 +45,10 @@ impl Toast {
             return;
         }
         let ramp = Duration::from_secs_f32(Motion::Feedback.seconds());
-        let alpha = if noanim() {
+        let alpha = if ctx.compositor() {
+            ctx.request_repaint_after(if left > ramp { left - ramp } else { left });
+            1.
+        } else if noanim() {
             ctx.request_repaint_after(left);
             1.
         } else {
@@ -64,30 +70,32 @@ impl Toast {
         let screen = ctx.screen_rect();
         let area = current_area(ctx).unwrap_or(screen);
         let w = (area.width() - 72.).clamp(48., 392.);
-        let mut job = egui::text::LayoutJob::simple(n.text.clone(), theme::ui(13.), p.text, w);
+        let mut job = mioui::text::LayoutJob::simple(n.text.clone(), theme::ui(13.), p.text, w);
         job.wrap.max_rows = 3;
         let galley = ctx.fonts(|fonts| fonts.layout_job(job));
         let size = Vec2::new(galley.size().x + 56., (galley.size().y + 16.).max(38.));
         let y = ((screen.bottom() - 86.).min(area.bottom() - 8.) - size.y + 4. * (1. - alpha))
             .max(area.top() + 8.);
         let r = Rect::from_min_size(Pos2::new((area.center().x - size.x * 0.5).round(), y), size);
-        let mut paint = ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Foreground,
+        let mut paint = ctx.layer_painter(mioui::LayerId::new(
+            mioui::Order::Foreground,
             Id::new(("feedback", ctx.viewport_id())),
         ));
+        if ctx.compositor() {
+            let mut m = Motion::Feedback.transition(
+                Id::new(("toast", n.entered)),
+                Vec2::new(0., 4.),
+                0.,
+                0.988,
+            );
+            m.reverse = left <= ramp;
+            paint = paint.with_transition(m);
+        }
         paint.set_opacity(alpha);
-        let surface = theme::mix(p.card, p.text, if p.dark { 0.035 } else { 0. });
-        let edge = theme::mix(surface, p.text, if p.dark { 0.16 } else { 0.14 });
-        let frame = egui::Frame::new()
-            .fill(surface)
-            .corner_radius(theme::PANEL_RADIUS)
-            .stroke(Stroke::new(1. / ctx.pixels_per_point(), edge))
-            .shadow(egui::epaint::Shadow {
-                offset: [0, 3],
-                blur: 16,
-                spread: 0,
-                color: theme::alpha(p.shadow, if p.dark { 100 } else { 29 }),
-            });
+        let surface = theme::mix(p.card, p.text, 0.035 * controls::surface_shade(p.card));
+        let frame = controls::Elevation::Floating
+            .frame(p, surface, ctx.pixels_per_point())
+            .corner_radius(theme::PANEL_RADIUS);
         paint.add(frame.paint(r));
         let c = r.left_center() + Vec2::new(21., 0.);
         let (ic, fg) = if n.error {

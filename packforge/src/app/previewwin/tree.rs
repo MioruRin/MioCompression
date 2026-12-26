@@ -1,6 +1,6 @@
 use super::*;
 
-use egui::Key;
+use mioui::Key;
 use widgets::{TreeAction, TreeNode};
 
 /// 目录折起时保留正在浏览的位置，选中其最深的可见祖先。
@@ -53,7 +53,7 @@ pub(super) fn draw_side(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         sk.ui.memory_mut(|m| {
             m.set_focus_lock_filter(
                 id,
-                egui::EventFilter {
+                mioui::EventFilter {
                     horizontal_arrows: true,
                     vertical_arrows: true,
                     ..Default::default()
@@ -71,7 +71,7 @@ pub(super) fn draw_side(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
                 Key::Enter,
             ]
             .into_iter()
-            .find(|&k| i.consume_key(egui::Modifiers::NONE, k))
+            .find(|&k| i.consume_key(mioui::Modifiers::NONE, k))
         }) {
             chosen = keyboard(&rows, active, app.pv.expanded.contains(rows[active].0), key);
         }
@@ -99,7 +99,7 @@ pub(super) fn draw_side(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
     for ((i, row), place) in visible.into_iter().zip(places) {
         let mut child = sk
             .ui
-            .new_child(egui::UiBuilder::new().id_salt(rows[i].0).max_rect(row));
+            .new_child(mioui::UiBuilder::new().id_salt(rows[i].0).max_rect(row));
         if i > 0 {
             child.shrink_clip_rect(body);
         }
@@ -195,25 +195,4 @@ pub(super) fn tree_rows<'a>(
         };
     }
     rows
-}
-
-// ---------------------------------------------------------------------------
-// 中：列表 / 网格
-// ---------------------------------------------------------------------------
-
-/// 某个目录下的直接子项：目录名 + 文件行
-/// 当前目录的直接子项：子目录（扫描时已排好序）+ 已加载的文件页。
-pub(super) fn rows_of(app: &App, _dir: &str) -> (Vec<String>, Vec<Row>) {
-    let dirs = app.pv.subdirs.clone();
-    let files = app
-        .pv
-        .visible_items()
-        .iter()
-        .map(|it| Row {
-            name: it.name.clone(),
-            size: it.size,
-            mtime: it.mtime,
-        })
-        .collect();
-    (dirs, files)
 }

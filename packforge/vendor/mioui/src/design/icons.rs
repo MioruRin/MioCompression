@@ -1,5 +1,5 @@
 //! 统一使用 24 格矢量母版。只有意图明确的操作图标才响应悬停。
-use eframe::egui::{self, Color32, Pos2, Shape, Stroke, Vec2};
+use crate::{Color32, Pos2, Shape, Stroke, Vec2};
 struct Part {
     index: u8,
     fill: bool,
@@ -9,7 +9,7 @@ struct Part {
 include!(concat!(env!("OUT_DIR"), "/ui_icons.rs"));
 
 pub fn icon(
-    p: &egui::Painter,
+    p: &crate::Painter,
     center: Pos2,
     size: f32,
     ic: Ic,
@@ -20,7 +20,7 @@ pub fn icon(
     animated_icon(p, center, size, ic, color, sw, 0.);
 }
 pub fn animated_icon(
-    p: &egui::Painter,
+    p: &crate::Painter,
     center: Pos2,
     size: f32,
     ic: Ic,
@@ -28,6 +28,8 @@ pub fn animated_icon(
     sw: f32,
     intent: f32,
 ) {
+    #[cfg(feature = "profiling")]
+    let _phase = crate::profile::span(crate::profile::Phase::Icon);
     if color.a() == 0 || !p.is_visible() {
         return;
     }
@@ -45,7 +47,7 @@ pub fn animated_icon(
     };
     let scale = size * optical / 2400.;
     let device = p.pixels_per_point();
-    let center = egui::pos2(
+    let center = crate::pos2(
         (center.x * device).round() / device,
         (center.y * device).round() / device,
     );
@@ -65,6 +67,34 @@ pub fn animated_icon(
     // Avoid fractional stroke weights drifting between adjacent glyphs at desktop DPI.
     let sw = ((sw * device * 4.).round() / 4.).max(1.) / device;
     let stroke = Stroke::new(sw, color);
+    let revision = crate::Revision {
+        layout: crate::Id::new((
+            ic as usize,
+            center.x.to_bits(),
+            center.y.to_bits(),
+            size.to_bits(),
+            intent.to_bits(),
+        )),
+        paint: crate::Id::new((color, sw.to_bits())),
+    };
+    let mut pool = p.ctx.0.icons.lock().unwrap();
+    if let Some(slot) = pool.next(p.ctx.cumulative_pass_nr()) {
+        slot.show(
+            p,
+            revision,
+            || geometry(ic, center, size, scale, intent),
+            |g| g.commands(color, stroke),
+        );
+    } else {
+        drop(pool);
+        p.add(Shape::Vec(
+            geometry(ic, center, size, scale, intent).commands(color, stroke),
+        ));
+    }
+}
+pub(crate) struct Geometry(Vec<(&'static Part, Vec<Pos2>)>);
+fn geometry(ic: Ic, center: Pos2, size: f32, scale: f32, intent: f32) -> Geometry {
+    let mut paths = Vec::with_capacity(ic.paths().len());
     for (path, part) in ic.paths().iter().enumerate() {
         let (dx, dy, angle) = match ic {
             Ic::FilePlus | Ic::FolderPlus if part.index == 1 => (0., -0.85, 0.),
@@ -87,7 +117,7 @@ pub fn animated_icon(
             _ => (0., 0., 0.),
         };
         let origin = center + Vec2::new(dx, dy) * intent * size / 24.;
-        let rot = egui::emath::Rot2::from_angle(angle * intent);
+        let rot = crate::math::Rot2::from_angle(angle * intent);
         let mut points: Vec<_> = part
             .points
             .iter()
@@ -97,16 +127,26 @@ pub fn animated_icon(
         if points.len() < 2 {
             continue;
         }
-        if part.fill {
-            p.add(Shape::convex_polygon(points, color, Stroke::NONE));
-        } else if part.closed {
-            p.add(Shape::closed_line(points, stroke));
-        } else {
-            for pt in [points[0], points[points.len() - 1]] {
-                p.circle_filled(pt, sw * 0.5, color);
+        paths.push((part, points));
+    }
+    Geometry(paths)
+}
+impl Geometry {
+    fn commands(&self, color: Color32, stroke: Stroke) -> Vec<Shape> {
+        let mut out = Vec::with_capacity(self.0.len() * 3);
+        for (part, points) in &self.0 {
+            if part.fill {
+                out.push(Shape::convex_polygon(points.clone(), color, Stroke::NONE));
+            } else if part.closed {
+                out.push(Shape::closed_line(points.clone(), stroke));
+            } else {
+                for pt in [points[0], points[points.len() - 1]] {
+                    out.push(Shape::Circle(pt, stroke.width * 0.5, color, Stroke::NONE));
+                }
+                out.push(Shape::line(points.clone(), stroke));
             }
-            p.add(Shape::line(points, stroke));
         }
+        out
     }
 }
 #[test]

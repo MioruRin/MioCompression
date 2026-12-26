@@ -2,17 +2,17 @@
 
 use super::*;
 
-pub(super) fn titlebar(app: &mut App, ctx: &egui::Context, p: &Pal) {
-    egui::TopBottomPanel::top("title")
+pub(super) fn titlebar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
+    mioui::TopBottomPanel::top("title")
         .show_separator_line(false)
         .exact_height(TITLE_H)
-        .frame(egui::Frame::new().fill(p.sidebar))
+        .frame(mioui::Frame::new().fill(app.shell_fill(p)))
         .show(ctx, |ui| {
             let bar =
                 Rect::from_min_size(ui.min_rect().min, Vec2::new(ui.available_width(), TITLE_H));
             let p = &p.sidebar_palette();
             let slot = Rect::from_center_size(
-                bar.left_center() + egui::vec2(theme::NAV_WIDTH + 17., 0.),
+                bar.left_center() + mioui::vec2(theme::NAV_WIDTH + 17., 0.),
                 Vec2::splat(theme::CONTROL_H),
             );
             let open = widgets::archive_action_bounds(bar, super::super::WINDOW_BUTTONS);
@@ -23,7 +23,7 @@ pub(super) fn titlebar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 &targets[1..]
             };
             if super::super::window_controls(ui, p, bar, active) {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                ui.ctx().send_viewport_cmd(mioui::ViewportCommand::Close);
             }
             let end = bar.right() - super::super::WINDOW_BUTTONS - 9.;
             ui.painter().vline(
@@ -37,10 +37,10 @@ pub(super) fn titlebar(app: &mut App, ctx: &egui::Context, p: &Pal) {
             paint_logo(
                 ui.painter(),
                 &app.sys.logo,
-                Rect::from_center_size(bar.left_center() + egui::vec2(24., 0.), Vec2::splat(22.)),
+                Rect::from_center_size(bar.left_center() + mioui::vec2(24., 0.), Vec2::splat(22.)),
             );
             ui.painter().text(
-                bar.left_center() + egui::vec2(43., 0.),
+                bar.left_center() + mioui::vec2(43., 0.),
                 Align2::LEFT_CENTER,
                 "MioCompression",
                 theme::semibold(14.),
@@ -52,7 +52,7 @@ pub(super) fn titlebar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 } else {
                     "收起侧栏"
                 };
-                let mut tools = ui.new_child(egui::UiBuilder::new().max_rect(slot));
+                let mut tools = ui.new_child(mioui::UiBuilder::new().max_rect(slot));
                 if widgets::toolbar_action(&mut tools, p, Ic::PanelLeft, label, true).clicked() {
                     app.ui.nav_collapsed = !app.ui.nav_collapsed;
                     ctx.request_repaint();

@@ -5,13 +5,13 @@ use super::{
     unpack::Outcome,
     App, Choice,
 };
-use eframe::egui::{self, Align, Color32, FontId, Label, RichText, Ui, Vec2, ViewportCommand};
+use mioui::{Align, Color32, FontId, Label, RichText, Ui, Vec2, ViewportCommand};
 
 fn link(ui: &mut Ui, p: &Pal, label: &str, danger: bool) -> bool {
     let color = if danger { p.err } else { p.text2 };
     let resp = ui
-        .add(Label::new(RichText::new(label).size(13.).color(color)).sense(egui::Sense::click()))
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
+        .add(Label::new(RichText::new(label).size(13.).color(color)).sense(mioui::Sense::click()))
+        .on_hover_cursor(mioui::CursorIcon::PointingHand);
     let hot = controls::motion::state(
         ui.ctx(),
         resp.id,
@@ -23,7 +23,7 @@ fn link(ui: &mut Ui, p: &Pal, label: &str, danger: bool) -> bool {
 }
 
 fn primary(ui: &mut Ui, p: &Pal, text: &str) -> bool {
-    let (r, hit) = ui.allocate_exact_size(controls::START, egui::Sense::click());
+    let (r, hit) = ui.allocate_exact_size(controls::START, mioui::Sense::click());
     let t = controls::motion::state(
         ui.ctx(),
         hit.id.with("primary"),
@@ -43,21 +43,21 @@ fn primary(ui: &mut Ui, p: &Pal, text: &str) -> bool {
     );
     ui.painter().text(
         r.center(),
-        egui::Align2::CENTER_CENTER,
+        mioui::Align2::CENTER_CENTER,
         text,
-        FontId::new(14., egui::FontFamily::Name("heading".into())),
+        FontId::new(14., mioui::FontFamily::Name("heading".into())),
         p.primary_ink,
     );
-    hit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
+    hit.widget_info(|| mioui::WidgetInfo::labeled(mioui::WidgetType::Button, true, text));
     if hit.has_focus() {
         ui.painter().rect_stroke(
             r.shrink(2.),
             controls::RADIUS,
-            egui::Stroke::new(1_f32, p.primary_ink),
-            egui::StrokeKind::Inside,
+            mioui::Stroke::new(1_f32, p.primary_ink),
+            mioui::StrokeKind::Inside,
         );
     }
-    hit.on_hover_cursor(egui::CursorIcon::PointingHand)
+    hit.on_hover_cursor(mioui::CursorIcon::PointingHand)
         .clicked()
 }
 
@@ -82,7 +82,7 @@ fn task_title(
             ratio,
             font: FontId::new(
                 if ratio.is_some() { 16. } else { 17. },
-                egui::FontFamily::Name("heading".into()),
+                mioui::FontFamily::Name("heading".into()),
             ),
         },
     );
@@ -93,10 +93,10 @@ fn caption(ui: &mut Ui, p: &Pal, label: &str) {
 fn file_row(ui: &mut Ui, p: &Pal, ic: controls::icons::Ic, name: &str, path: &str) {
     let (r, hit) = ui.allocate_exact_size(
         Vec2::new(ui.available_width(), controls::SOURCE_H),
-        egui::Sense::hover(),
+        mioui::Sense::hover(),
     );
     let w = (r.width() - controls::LABEL_START - 8.).max(1.);
-    let font = FontId::new(14., egui::FontFamily::Name("heading".into()));
+    let font = FontId::new(14., mioui::FontFamily::Name("heading".into()));
     let title = controls::compact_destination(ui, name, &font, w);
     let location = controls::compact_destination(ui, path, &FontId::proportional(12.), w);
     controls::object_row(ui, p, r, ic, &title, &location, font);
@@ -110,7 +110,7 @@ fn option(ui: &mut Ui, p: &Pal, label: &str, field: impl FnOnce(&mut Ui)) {
 }
 
 impl App {
-    fn close(&mut self, ctx: &egui::Context) {
+    fn close(&mut self, ctx: &mioui::Context) {
         if self.job.busy() {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.job.cancel();
@@ -120,7 +120,7 @@ impl App {
     }
 
     fn footer(&mut self, ui: &mut Ui, p: &Pal) {
-        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+        ui.with_layout(mioui::Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 20.;
             if let Some((_, replace, _)) = &self.job.pending {
                 let answer = if primary(ui, p, "保留两份") {
@@ -172,7 +172,7 @@ impl App {
                     start.on_hover_text(reason);
                 }
                 let key = !ui.memory(|m| m.any_popup_open())
-                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Enter));
+                    && ui.input_mut(|i| i.consume_key(mioui::Modifiers::CTRL, mioui::Key::Enter));
                 if enabled && (pressed || key) {
                     self.reveal = false;
                     self.job.start(
@@ -186,7 +186,7 @@ impl App {
                     self.close(ui.ctx());
                 }
                 if enabled {
-                    ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
+                    ui.with_layout(mioui::Layout::left_to_right(Align::Center), |ui| {
                         ui.label(
                             RichText::new("Ctrl + Enter   开始解压")
                                 .size(12.)
@@ -270,17 +270,19 @@ impl App {
             ui.add_space(6.);
             if complete {
                 let (line, _) = ui.allocate_exact_size(
-                    egui::vec2(ui.available_width(), 1.),
-                    egui::Sense::hover(),
+                    mioui::vec2(ui.available_width(), 1.),
+                    mioui::Sense::hover(),
                 );
                 ui.painter().hline(
                     line.x_range(),
                     line.center().y,
-                    egui::Stroke::new(controls::hairline_width(ui), p.divider),
+                    mioui::Stroke::new(controls::hairline_width(ui), p.divider),
                 );
             } else {
-                let (r, _) = ui
-                    .allocate_exact_size(Vec2::new(ui.available_width(), 6.), egui::Sense::hover());
+                let (r, _) = ui.allocate_exact_size(
+                    Vec2::new(ui.available_width(), 6.),
+                    mioui::Sense::hover(),
+                );
                 controls::progress(ui, r, p, self.job.progress, true);
             }
             ui.add_space(6.);
@@ -295,7 +297,7 @@ impl App {
                         self.dest.trim(),
                     );
                 });
-                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                ui.with_layout(mioui::Layout::right_to_left(Align::Center), |ui| {
                     let key = ui.id().with("copy-destination");
                     let copied = controls::motion::acknowledged(ui, key, false);
                     if link(ui, p, if copied { "已复制" } else { "复制路径" }, false) {
@@ -377,8 +379,12 @@ impl App {
     }
 }
 
-impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+impl mioui::desktop::App for App {
+    fn update(&mut self, ctx: &mioui::Context, _: &mut mioui::desktop::Frame) {
+        #[cfg(feature = "shot")]
+        if crate::capture::capture(ctx) {
+            return;
+        }
         controls::motion::configure(ctx, true);
         self.job.poll();
         #[cfg(feature = "shot")]
@@ -389,19 +395,19 @@ impl eframe::App for App {
                 self.close(ctx);
             }
         }
-        let dark = ctx.system_theme() == Some(egui::Theme::Dark);
+        let dark = ctx.system_theme() == Some(mioui::Theme::Dark);
         #[cfg(feature = "shot")]
         let dark = std::env::var("MIO_THEME").map_or(dark, |t| t == "dark");
         let p = controls::pal(dark);
         let mut visuals = if dark {
-            egui::Visuals::dark()
+            mioui::Visuals::dark()
         } else {
-            egui::Visuals::light()
+            mioui::Visuals::light()
         };
         visuals.override_text_color = Some(p.text);
         visuals.selection.bg_fill = p.sel;
         visuals.widgets.inactive.bg_fill = p.card;
-        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1_f32, p.border);
+        visuals.widgets.inactive.bg_stroke = mioui::Stroke::new(1_f32, p.border);
         ctx.set_visuals(visuals);
         let sub = if self.job.pending.is_some() {
             "等待确认"
@@ -427,7 +433,7 @@ impl eframe::App for App {
             FontId::proportional(13.),
             &p,
             |ui, r| {
-                let hit = ui.interact(r, ui.id().with("close"), egui::Sense::click());
+                let hit = ui.interact(r, ui.id().with("close"), mioui::Sense::click());
                 let h = controls::motion::state(
                     ui.ctx(),
                     hit.id,
@@ -454,7 +460,7 @@ impl eframe::App for App {
             let mut body =
                 controls::motion::stage(ui, "task-body", sub, controls::motion::Route::Forward);
             let ui = &mut body;
-            egui::ScrollArea::vertical()
+            mioui::ScrollArea::vertical()
                 .auto_shrink([false, true])
                 .show(ui, |ui| self.body(ui, &p));
         });

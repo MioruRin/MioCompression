@@ -11,7 +11,7 @@ fn paint_menu_row(
     selected: bool,
 ) {
     let (label, ic, hint) = item;
-    let row = res.rect.shrink2(egui::vec2(0., 1.));
+    let row = res.rect.shrink2(mioui::vec2(0., 1.));
     let enabled = res.enabled();
     let hot = enabled && (res.hovered() || res.has_focus());
     let t = motion(ui.ctx(), res.id.with("highlight"), hot, Motion::Hover);
@@ -76,13 +76,13 @@ fn paint_menu_row(
     let right = row.right() - if selected { 32. } else { 12. } - reserve;
     value_text(ui, label, Pos2::new(text_x, y), right, fg);
     if hot {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        ui.ctx().set_cursor_icon(mioui::CursorIcon::PointingHand);
     }
 }
 
 pub fn menu_item(ui: &mut Ui, p: &Pal, label: &str, ic: Option<Ic>, selected: bool) -> Response {
     let (_, res) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), MENU_ROW), Sense::click());
+        ui.allocate_exact_size(mioui::vec2(ui.available_width(), MENU_ROW), Sense::click());
     paint_menu_row(ui, p, &res, (label, ic, ""), selected);
     res
 }
@@ -116,7 +116,8 @@ pub fn popup_menu(
     const W: f32 = 216.;
     const ROW: f32 = MENU_ROW;
     const HEAD: f32 = 33.;
-    let frame = egui::Frame::popup(&ctx.style())
+    let frame = controls::Elevation::Floating
+        .frame(p, p.card, ctx.pixels_per_point())
         .inner_margin(controls::MENU_PAD)
         .corner_radius(10);
     let pad = frame.inner_margin.leftf();
@@ -125,11 +126,18 @@ pub fn popup_menu(
     // 贴边时往回夹：菜单不能被挤出窗口
     let x = at.x.min(screen.right() - W - 8.0).max(screen.left() + 8.0);
     let y = at.y.min(screen.bottom() - h - 8.0).max(screen.top() + 8.0);
-    let phase = arrival(ctx, Id::new(("popup", header)), Motion::Menu);
+    let key = Id::new(("popup", header, at.x.to_bits(), at.y.to_bits()));
+    let phase = if ctx.compositor() {
+        1.
+    } else {
+        arrival(ctx, key, Motion::Menu)
+    };
     let lift = if y + h / 2. < at.y { 3. } else { -3. };
     let mr = Rect::from_min_size(Pos2::new(x, y + lift * (1. - phase)), Vec2::new(W, h));
 
     let mut ui = crate::layout::overlay_ui(ctx, "popup-menu", mr.expand(40.0));
+    ui.memory_mut(|m| m.modal(ui.layer_id()));
+    ui.set_transition(Motion::Menu.menu(key, lift > 0.));
     ui.multiply_opacity(phase);
     let painter = ui.painter().clone();
     painter.add(frame.paint(mr - frame.total_margin()));
@@ -168,7 +176,7 @@ pub fn popup_menu(
             .pointer_latest_pos()
             .map(|q| !mr.contains(q))
             .unwrap_or(false);
-    let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let esc = ctx.input(|i| i.key_pressed(mioui::Key::Escape));
     (!(outside || esc || chosen.is_some()), chosen)
 }
 
@@ -253,8 +261,8 @@ pub fn grouped_choice<V: PartialEq + Copy>(
             }
             let row = menu_item(ui, p, label, None, *v == *value);
             row.widget_info(|| {
-                egui::WidgetInfo::selected(
-                    egui::WidgetType::SelectableLabel,
+                mioui::WidgetInfo::selected(
+                    mioui::WidgetType::SelectableLabel,
                     ui.is_enabled(),
                     *v == *value,
                     *label,

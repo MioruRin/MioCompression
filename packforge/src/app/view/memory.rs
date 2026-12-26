@@ -80,7 +80,7 @@ impl Model {
     }
 }
 
-pub(super) fn show(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
+pub(super) fn show(app: &mut App, ui: &mut mioui::Ui, p: &Pal) {
     let o = &mut app.opt;
     let model = Model {
         format: if o.format == Format::Sfx && o.codec == 2 {
@@ -112,8 +112,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         ui.spacing_mut().interact_size.y = 18.;
         if !high {
             ui.add(
-                egui::Label::new(
-                    egui::RichText::new(&summary)
+                mioui::Label::new(
+                    mioui::RichText::new(&summary)
                         .font(theme::ui(12.))
                         .color(p.text3),
                 )
@@ -125,7 +125,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
         let lower = model.reduce(budget);
         if lower.estimate() < peak {
             ui.label(
-                egui::RichText::new(format!("预计内存 {}", widgets::human_bytes(peak)))
+                mioui::RichText::new(format!("预计内存 {}", widgets::human_bytes(peak)))
                     .color(p.warn)
                     .size(13.),
             )
@@ -155,7 +155,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, p: &Pal) {
             }
         } else {
             let text = "可用内存偏低，建议降低等级";
-            ui.add(egui::Label::new(egui::RichText::new(text).color(p.warn)).truncate())
+            ui.add(mioui::Label::new(mioui::RichText::new(text).color(p.warn)).truncate())
                 .on_hover_text(hint);
         }
     });

@@ -2,7 +2,7 @@
 
 [项目首页](README.md) · [配置与命令行](docs/CONFIG.md) · [变更记录](CHANGELOG.md)
 
-本指南对应 **MioCompression 0.9.0**。仓库包含主程序、独立自解压器与菜单组件三个 Rust 工程。`packforge` 生成桌面程序，`menu` 生成 Windows 11 资源管理器菜单 DLL。修改界面通常只需构建前者，验证安装和系统集成时需要两者。
+本指南对应 **MioCompression 1.0.0**。仓库包含主程序、独立自解压器与菜单组件三个 Rust 工程。`packforge` 生成桌面程序，`menu` 生成 Windows 11 资源管理器菜单 DLL。修改界面通常只需构建前者，验证安装和系统集成时需要两者。
 
 ## 在 Windows 上构建
 
@@ -26,7 +26,7 @@ Pop-Location
 
 ## 从界面找到源码
 
-在「设置 → 性能与引擎」查看计算机配置、工作线程和算法后端。
+在「设置 → 性能与引擎」查看计算机配置、工作线程、界面渲染和算法后端。
 
 以下路径从 [packforge/src](packforge/src) 开始。排查某个界面动作时，先找到入口，再沿着任务参数检查引擎。
 
@@ -47,11 +47,11 @@ Pop-Location
 
 **0.9.0 R12 是长期设计基准。** 新增功能、页面、状态和独立窗口均须遵循[界面、交互与动效规范](docs/UI-SPEC.md)。先对照[定稿实图](docs/UI-SPEC.md#22-定稿实图)确定布局与交互层级，再从[界面与操作接口](docs/DESIGN.md)查找已有实现。组件缺少能力时先扩展共享层，保留页面间的行为一致性。
 
-主程序从 `packforge/src/widgets.rs` 导入控件，基础色板、路径编辑、菜单和任务窗口控件由 `packforge/shared` 提供。主窗口命令见 `app/commands.rs`，选择器及返回值见 `app/picker.rs`，归档窗口操作见 `app/previewwin/actions.rs`。
+主程序从 `packforge/src/widgets.rs` 导入控件，基础色板、路径编辑、菜单和任务窗口控件由 [MioUI](docs/MIOUI-MIGRATION.md) 提供。通用库在同级 `../MioUI` 维护，通过 `./packaging/sync-mioui.ps1` 单向同步至 `packforge/vendor/mioui`，加 `-Check` 可检查一致性。主窗口命令见 `app/commands.rs`，选择器及返回值见 `app/picker.rs`，归档窗口操作见 `app/previewwin/actions.rs`。
 
 切换主题、窗口大小或 DPI 后，检查选中、禁用、焦点和滚动边界。涉及写入的操作还应检查取消、冲突、失败与重试。完成前按[新功能与页面验收清单](docs/UI-SPEC.md#104-新增功能与页面的完成条件)逐项复核。新增页面须补上对应规则、截图场景与交互测试。更新验收图时保留版本化定稿原图。
 
-界面线稿以 `packforge/res/ui.paths` 为源，主程序与自解压构建时共用 `build_icons.rs`。Windows 归档图标位于 `packforge/res/file-icons/`，Cargo 直接嵌入 ICO。只有重新生成图标时才需要 Node.js、Playwright 和 Edge，运行 `node packforge/res/file-icons/generate.cjs` 后检查四套图标的全部尺寸。
+界面线稿以 `packforge/vendor/mioui/res/ui.paths` 为源，主程序与自解压构建时共用 `build_icons.rs`。Windows 归档图标位于 `packforge/res/file-icons/`，Cargo 直接嵌入 ICO。只有重新生成图标时才需要 Node.js、Playwright 和 Edge，运行 `node packforge/res/file-icons/generate.cjs` 后检查四套图标的全部尺寸。
 
 ## 任务如何运行
 
@@ -142,7 +142,7 @@ $env:MIO_THEME = "dark"
 $env:MIO_W = "1120"
 $env:MIO_H = "740"
 $env:MIO_NOANIM = "1"
-$env:EFRAME_SCREENSHOT_TO = Join-Path $env:TEMP "MioCompression-integration.png"
+$env:MIO_SCREENSHOT_TO = Join-Path $env:TEMP "MioCompression-integration.png"
 .\target\debug\MioCompression.exe | Out-Host
 ```
 
@@ -155,6 +155,20 @@ $env:EFRAME_SCREENSHOT_TO = Join-Path $env:TEMP "MioCompression-integration.png"
 | 密码追问 | 失败任务配合 `MIO_PWASK=save` 或 `pick`，需要示例密码库时设置 `MIO_DEMO_VAULT=1` |
 
 静态截图应逐张核对标题版本、路径、文字截断和滚动区域。动画和键盘焦点需要额外测试。提交图片前移除个人信息，只使用示例文件。正式发行包使用默认特性。
+
+### 界面渲染验证
+
+从仓库根目录运行 `./packaging/sync-mioui.ps1 -Check`，确保共享代码来自同级 MioUI。主程序与自解压在各自清单中启用可选的 `windows-d2d`，启动入口注入适配器。性能抽样使用独立配置，不修改当前用户偏好。
+
+```powershell
+cargo build --manifest-path packforge/Cargo.toml --locked --release --features shot,console
+python docs/shots/render_probe.py --suite
+cargo build --manifest-path packforge/Cargo.toml --locked --release
+```
+
+完整套件用临时配置和 5000 项合成 ZIP。默认四种配置之外，覆盖引擎页、归档列表、主窗加两个子窗和进行中的模拟任务。可传 `--exe 当前测试程序 --compare 对照测试程序` 交替测试。两者都要用带计时探针的 `shot,console` 构建，所在目录应有 `7z.dll`。运行时避免操作测试窗口。区分 `median_us` 更新间隔和 `update_median_us` 应用回调耗时。活动任务允许更新进度，其他测试窗口应在静置期停止更新与提交。
+
+最后一条恢复普通构建，打包前确认测试钩子未进入交付版。图像回归用 `python docs/shots/matrix.py _scratch/render-check light dark` 和 `python docs/shots/sfx.py`。前者的环境变量 `ONLY=pv-unknown` 可缩小到未知文件。命令行自检时确保程序同目录有交付用的 `packforge/native/x64/7z.dll`。
 
 ## 数据写回要求
 
@@ -177,7 +191,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build.ps1
 Get-FileHash .\dist\MioCompression-Setup.exe, .\dist\MioCompression-Portable.zip
 ```
 
-1. 同步 `Cargo.toml`、`Cargo.lock`、`build.rs` 和 `packaging/MioCompression.iss` 的主程序版本。检查图标、文件版本和 `--version`。
+1. 同步 `Cargo.toml`、`Cargo.lock` 和 `packaging/MioCompression.iss` 的主程序版本。`build.rs` 从 `CARGO_PKG_VERSION` 读取版本。检查图标、文件版本和 `--version`。
 2. 运行 [CI](.github/workflows/ci.yml) 对应的主程序编译检查、单元测试及菜单编译检查。静态检查须零警告。
 3. 将便携包解到新的空目录，确认 `7z.dll`、`licenses`、`menu` 和 `res` 完整。运行 `.\MioCompression.exe --selftest | Out-Host` 与 `.\MioCompression.exe --jobtest | Out-Host` 并核对退出码。
 4. 在测试账户验证安装、升级、右键菜单、卸载和关联恢复。测试普通文件、长路径、加密归档、分卷及取消后的输出。
@@ -193,7 +207,7 @@ Get-FileHash .\dist\MioCompression-Setup.exe, .\dist\MioCompression-Portable.zip
 
 依赖版本以 [Cargo.toml](packforge/Cargo.toml) 与 [Cargo.lock](packforge/Cargo.lock) 为准。分发原生引擎时保留 [7-Zip 许可文件](packforge/native/LICENSE-7-Zip.txt)。项目自身的 [MIT 许可证](LICENSE) 不替代第三方组件的许可。
 
-- 桌面界面与系统接口使用 eframe、egui、image、rfd、windows-sys、winreg 等。
+- 桌面界面与系统接口使用 MioUI、winit、Direct2D、DirectWrite、DirectComposition、ab_glyph、image、rfd、windows-sys、winreg 等。
 - 编码和归档处理使用 Zstandard、Brotli、XZ、BZip2、LZ4、Snappy、Deflate、zip、tar、sevenz-rust2、unrar 及 7-Zip。
 - 并行任务、映射和校验依赖 Rayon、memmap2、CRC32、BLAKE3 与 SHA-256 等实现。
 
@@ -234,7 +248,7 @@ Get-FileHash .\dist\MioCompression-Setup.exe, .\dist\MioCompression-Portable.zip
 
 | 用途 | 组件 |
 | --- | --- |
-| 界面与渲染 | [emilk/egui](https://github.com/emilk/egui)、[eframe](https://github.com/emilk/egui/tree/master/crates/eframe) |
+| 界面与渲染 | [MioUI](packforge/vendor/mioui)、winit、Direct2D、DirectWrite、DirectComposition、ab_glyph |
 | 并行调度 | [rayon-rs/rayon](https://github.com/rayon-rs/rayon) |
 | 矢量图标路径编译 | [kurbo](https://github.com/linebender/kurbo) |
 | PNG / JPEG 解码（预览） | [image-rs/image](https://github.com/image-rs/image) |
@@ -256,6 +270,6 @@ Get-FileHash .\dist\MioCompression-Setup.exe, .\dist\MioCompression-Portable.zip
 
 `packforge/sfx` 是独立的 Windows x64 Rust 工程。主程序的 build.rs 在编译时构建其 release 版本并嵌入。解压模块只负责用户确认后的解压，禁止自动启动归档内容。修改尾部格式时同时更新 engine/sfx.rs 与 sfx/src/unpack.rs，运行 standalone_roundtrip，并在 sfx 目录单独执行 cargo fmt 和 cargo clippy。
 
-自解压器与主程序共用 `shared/controls.rs`，独立解压器只读取自身附带的归档。创建时先更新临时 EXE 图标资源，然后写入 64 × 64 RGBA 窗口图标、归档数据和 MIOSFX02 尾部。测试时设置 `MIO_SFX_TEST_OUT` 为已有目录可导出两份测试样包。
+自解压器与主程序共用 `vendor/mioui/src/design/mod.rs`，独立解压器只读取自身附带的归档。创建时先更新临时 EXE 图标资源，然后写入 64 × 64 RGBA 窗口图标、归档数据和 MIOSFX02 尾部。测试时设置 `MIO_SFX_TEST_OUT` 为已有目录可导出两份测试样包。
 
 解压到同卷临时目录后先解决所有冲突，再提交移动。已有目录合并，文件与目录冲突时禁止覆盖。覆盖仅替换普通文件，拒绝重解析点。提交阶段按条目移动，写入失败时不保证整个目录回滚。

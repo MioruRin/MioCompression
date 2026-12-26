@@ -186,10 +186,10 @@ pub(super) fn draw_panel(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         if value != v {
             let area = Rect::from_min_size(
                 Pos2::new(r.left() + pad + 52., y - 12.),
-                egui::vec2(width - 52., 24.),
+                mioui::vec2(width - 52., 24.),
             );
             sk.ui
-                .interact(area, egui::Id::new(("preview-value", k)), Sense::hover())
+                .interact(area, mioui::Id::new(("preview-value", k)), Sense::hover())
                 .on_hover_text(v);
         }
         y += 25.0;
@@ -201,7 +201,7 @@ pub(super) fn draw_panel(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
     y += 6.;
     let folder = name.rsplit_once('/').map_or("", |(dir, _)| dir);
     sk.icon(
-        egui::pos2(r.left() + pad + 7., y),
+        mioui::pos2(r.left() + pad + 7., y),
         14.,
         Ic::Folder,
         p.text3,
@@ -235,17 +235,21 @@ fn draw_text_peek(sk: &mut Sk, p: &Pal, stage: Rect, name: &str, text: &str, tru
         ),
     );
     let mut ui = sk.ui.new_child(
-        egui::UiBuilder::new()
+        mioui::UiBuilder::new()
             .max_rect(clip)
-            .layout(egui::Layout::top_down(egui::Align::Min)),
+            .layout(mioui::Layout::top_down(mioui::Align::Min)),
     );
     ui.set_clip_rect(clip);
-    egui::ScrollArea::vertical()
+    mioui::ScrollArea::vertical()
         .id_salt(("text", name))
         .show(&mut ui, |ui| {
             ui.add(
-                egui::Label::new(egui::RichText::new(text).font(theme::ui(13.)).color(p.text))
-                    .wrap(),
+                mioui::Label::new(
+                    mioui::RichText::new(text)
+                        .font(theme::ui(13.))
+                        .color(p.text),
+                )
+                .wrap(),
             );
         });
     if truncated {
@@ -260,13 +264,13 @@ fn draw_text_peek(sk: &mut Sk, p: &Pal, stage: Rect, name: &str, text: &str, tru
     }
 }
 
-pub(super) fn fit_image(sk: &Sk, dst: Rect, t: &egui::TextureHandle) {
+pub(super) fn fit_image(sk: &Sk, dst: Rect, t: &mioui::TextureHandle) {
     fit_image_cap(sk, dst, t, f32::INFINITY);
 }
 
 /// 把纹理按比例放进 `dst`。`max_scale` 用来限制放大倍数：
 /// 系统类型图标只有 32 px，拉到 300 px 只会得到一团马赛克。
-fn fit_image_cap(sk: &Sk, dst: Rect, t: &egui::TextureHandle, max_scale: f32) {
+fn fit_image_cap(sk: &Sk, dst: Rect, t: &mioui::TextureHandle, max_scale: f32) {
     let size = t.size_vec2();
     if size.x <= 0.0 || size.y <= 0.0 {
         return;

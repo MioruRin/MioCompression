@@ -2,10 +2,10 @@ use super::*;
 mod picker;
 
 /// 缩略图与工作区共用色板。跟随系统的图标同时显示两种明暗。
-fn thumbnail(paint: &egui::Painter, area: Rect, mode: usize) {
+fn thumbnail(paint: &mioui::Painter, area: Rect, mode: usize) {
     let unit = area.width() / 136.;
     let box_at = |x, y, w, h| {
-        Rect::from_min_size(area.min + egui::vec2(x, y) * unit, Vec2::new(w, h) * unit)
+        Rect::from_min_size(area.min + mioui::vec2(x, y) * unit, Vec2::new(w, h) * unit)
     };
     for dark in [false, true] {
         if mode != 2 && dark != (mode == 1) {
@@ -22,7 +22,7 @@ fn thumbnail(paint: &egui::Painter, area: Rect, mode: usize) {
             paint.rect_filled(box_at(x, y, w, h), 2, c);
         };
         paint.rect_filled(area, 6, p.sidebar);
-        draw(6., 5., 6., 6., egui::Color32::from_rgb(244, 169, 163));
+        draw(6., 5., 6., 6., mioui::Color32::from_rgb(244, 169, 163));
         draw(15., 7., 16., 2., p.text2);
         draw(102., 5., 15., 5., p.card);
         for i in 0..3 {
@@ -56,7 +56,12 @@ fn thumbnail(paint: &egui::Painter, area: Rect, mode: usize) {
         draw(49., 55., 21., 2., p.text2);
         draw(45., 60., 14., 5., p.primary);
         draw(61., 60., 14., 5., p.card_alt);
-        paint.rect_stroke(area, 6, Stroke::new(1., p.border), egui::StrokeKind::Inside);
+        paint.rect_stroke(
+            area,
+            6,
+            Stroke::new(1., p.border),
+            mioui::StrokeKind::Inside,
+        );
     }
 }
 
@@ -66,7 +71,7 @@ fn preview_card(
     name: &str,
     active: bool,
     enabled: bool,
-    draw: impl FnOnce(&egui::Painter, Rect),
+    draw: impl FnOnce(&mioui::Painter, Rect),
 ) -> bool {
     let p = *sk.pal;
     let response = sk
@@ -81,40 +86,29 @@ fn preview_card(
             },
         )
         .on_hover_cursor(if enabled {
-            egui::CursorIcon::PointingHand
+            mioui::CursorIcon::PointingHand
         } else {
-            egui::CursorIcon::Default
+            mioui::CursorIcon::Default
         });
     response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::WidgetType::RadioButton,
+        mioui::WidgetInfo::selected(
+            mioui::WidgetType::RadioButton,
             response.enabled(),
             active,
             name,
         )
     });
-    let hover = widgets::action_motion(&response);
-    let selected = widgets::motion(
-        sk.ui.ctx(),
-        response.id.with("mode"),
-        active,
-        widgets::Motion::Menu,
-    );
     let paint = sk.painter();
     let face = r.with_max_y(r.bottom() - 34.);
-    let tone = theme::mix(p.panel(), p.text, 0.028 * hover + 0.016 * selected);
-    paint.rect_filled(face, theme::PANEL_RADIUS, tone);
-    if selected > 0. {
-        paint.rect_stroke(
-            face,
-            theme::PANEL_RADIUS,
-            Stroke::new(1.4, widgets::fade(p.mark, selected * 0.84)),
-            egui::StrokeKind::Inside,
-        );
-    }
+    widgets::Feedback::for_response(&response, active).paint(
+        &paint,
+        &p,
+        face,
+        widgets::SurfaceRole::Preview,
+    );
     draw(&paint, face);
     paint.text(
-        face.center_bottom() + egui::vec2(0., 19.),
+        face.center_bottom() + mioui::vec2(0., 19.),
         Align2::CENTER_CENTER,
         name,
         if active {
@@ -124,7 +118,6 @@ fn preview_card(
         },
         if active { p.text } else { p.text2 },
     );
-    widgets::focus_ring(sk.ui, &p, &response);
     enabled && response.clicked()
 }
 
@@ -142,7 +135,7 @@ fn mode_cards(app: &mut App, sk: &mut Sk) {
             let width = (r.width() * 0.68).clamp(90., 126.);
             let thumb = Rect::from_center_size(face.center(), Vec2::new(width, width * 82. / 136.));
             paint.add(
-                egui::epaint::Shadow {
+                mioui::Shadow {
                     offset: [0, 3],
                     blur: 8,
                     spread: 0,
@@ -204,29 +197,29 @@ fn archive_cards(app: &mut App, sk: &mut Sk, top: f32) {
             |paint, face| {
                 let size = ((face.width() - 28.) / 3.).clamp(34., 50.);
                 for (index, ext) in ["zip", "7z", "rar"].into_iter().enumerate() {
-                    let key = egui::Id::new(("archive-icon", family, ext));
+                    let key = mioui::Id::new(("archive-icon", family, ext));
                     let texture = ctx
-                        .data(|d| d.get_temp::<egui::TextureHandle>(key))
+                        .data(|d| d.get_temp::<mioui::TextureHandle>(key))
                         .or_else(|| {
                             let png = family.png(ext, 96)?;
                             let data = image::load_from_memory(png).ok()?.into_rgba8();
-                            let img = egui::ColorImage::from_rgba_unmultiplied([96, 96], &data);
+                            let img = mioui::ColorImage::from_rgba_unmultiplied([96, 96], &data);
                             let tex = ctx.load_texture(
                                 format!("{}-{ext}", family.key()),
                                 img,
-                                egui::TextureOptions::LINEAR,
+                                mioui::TextureOptions::LINEAR,
                             );
                             ctx.data_mut(|d| d.insert_temp(key, tex.clone()));
                             Some(tex)
                         });
                     if let Some(tex) = texture {
                         let center =
-                            face.center() + egui::vec2((index as f32 - 1.) * (size + 3.), 0.);
+                            face.center() + mioui::vec2((index as f32 - 1.) * (size + 3.), 0.);
                         paint.image(
                             tex.id(),
                             Rect::from_center_size(center, Vec2::splat(size)),
-                            Rect::from_min_max(Pos2::ZERO, egui::pos2(1., 1.)),
-                            egui::Color32::WHITE,
+                            Rect::from_min_max(Pos2::ZERO, mioui::pos2(1., 1.)),
+                            mioui::Color32::WHITE,
                         );
                     }
                 }
@@ -245,7 +238,7 @@ fn toggle_row(
     label: &str,
     note: &str,
     on: bool,
-    swatch: Option<egui::Color32>,
+    swatch: Option<mioui::Color32>,
 ) -> bool {
     let p = sk.pal;
     let r = sk.rect(0., top, DW, 64.);
@@ -290,12 +283,33 @@ pub(super) fn appearance(app: &mut App, sk: &mut Sk) -> f32 {
     );
     let h = 64. + phase * if short { 516. } else { 346. };
     archive_cards(app, sk, 194.);
-    let start = 372.;
+    let material_top = 372.;
+    let start = material_top + 64.;
     let top = start + 128.;
-    let group = sk.rect(0., start, DW, 128. + h);
+    let group = sk.rect(0., material_top, DW, 192. + h);
     widgets::rule(sk.ui, &p, group.left(), group.right(), group.top());
-    for y in [start + 64., top] {
+    for y in [start, start + 64., top] {
         widgets::preference_divider(sk.ui, &p, sk.rect(0., y, DW, 64.));
+    }
+    let materials = crate::material::WindowMaterial::ALL;
+    if let Some(index) = widgets::preference_choice(
+        sk.ui,
+        &p,
+        sk.rect(0., material_top, DW, 64.),
+        "window-material",
+        widgets::ChoicePreference {
+            icon: Ic::Layers,
+            label: "窗口材质",
+            note: app.ui.backdrop.note(),
+            options: &["纯色", "Mica", "Mica Alt"],
+            selected: materials
+                .iter()
+                .position(|m| *m == app.ui.prefs.window_material)
+                .unwrap_or_default(),
+        },
+    ) {
+        app.ui.prefs.window_material = materials[index];
+        sk.ui.ctx().request_repaint();
     }
     let enabled_motion = app.ui.prefs.animations;
     if toggle_row(
@@ -343,9 +357,11 @@ pub(super) fn appearance(app: &mut App, sk: &mut Sk) -> f32 {
     if phase > 0. {
         let r = sk.rect(0., top + 64., DW, h - 64.);
         sk.fill(r, theme::PANEL_RADIUS as f32, p.section());
-        let mut child = sk
-            .ui
-            .new_child(egui::UiBuilder::new().id_salt("palette-editor").max_rect(r));
+        let mut child = sk.ui.new_child(
+            mioui::UiBuilder::new()
+                .id_salt("palette-editor")
+                .max_rect(r),
+        );
         child.shrink_clip_rect(r);
         child.multiply_opacity(phase);
         if !enabled {
@@ -377,7 +393,7 @@ pub(super) fn appearance(app: &mut App, sk: &mut Sk) -> f32 {
 fn custom(app: &mut App, sk: &mut Sk, top: f32, short: bool) {
     let p = *sk.pal;
     let dark = app.ui.dark;
-    let id = egui::Id::new("palette-scope");
+    let id = mioui::Id::new("palette-scope");
     let mut index = sk.ui.data(|d| d.get_temp::<usize>(id)).unwrap_or(0);
     let strip = sk.rect(PAD_X, top + 70., DW - PAD_X * 2., 34.);
     let mut tabs = widgets::pane(sk.ui, "palette-scopes", strip);
@@ -447,18 +463,18 @@ fn custom(app: &mut App, sk: &mut Sk, top: f32, short: bool) {
         .into_iter()
         .enumerate()
     {
-        let pos = area.min + egui::vec2((i % 2) as f32 * (width + 18.), (i / 2) as f32 * 89.);
+        let pos = area.min + mioui::vec2((i % 2) as f32 * (width + 18.), (i / 2) as f32 * 89.);
         sk.painter()
             .text(pos, Align2::LEFT_TOP, name, theme::semibold(13.), p.text);
-        let rect = Rect::from_min_size(pos + egui::vec2(0., 24.), egui::vec2(width, 36.));
+        let rect = Rect::from_min_size(pos + mioui::vec2(0., 24.), mioui::vec2(width, 36.));
         let uid = id.with((&key, i));
         sk.ui.scope_builder(
-            egui::UiBuilder::new()
+            mioui::UiBuilder::new()
                 .id_salt(uid)
                 .max_rect(rect)
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                .layout(mioui::Layout::left_to_right(mioui::Align::Center)),
             |ui| {
-                ui.spacing_mut().interact_size = egui::vec2(32., 30.);
+                ui.spacing_mut().interact_size = mioui::vec2(32., 30.);
                 restore_inheritance |= picker::swatch(ui, &p, uid, name, &mut values[i], local);
                 let mut draft = ui
                     .data(|d| d.get_temp::<String>(uid))
@@ -466,7 +482,7 @@ fn custom(app: &mut App, sk: &mut Sk, top: f32, short: bool) {
                 let field = widgets::line_edit(
                     ui,
                     &p,
-                    egui::TextEdit::singleline(&mut draft)
+                    mioui::TextEdit::singleline(&mut draft)
                         .id(uid.with("hex"))
                         .margin(theme::FIELD_PAD)
                         .desired_width((ui.available_width() - 20.).min(114.)),
@@ -525,17 +541,17 @@ fn sample(sk: &Sk, r: Rect, p: &Pal) {
         r,
         crate::theme::RADIUS,
         Stroke::new(1., p.divider),
-        egui::StrokeKind::Inside,
+        mioui::StrokeKind::Inside,
     );
     for (i, s) in ["压缩文件", "Photos", "Spring.zip", "Notes.txt"]
         .into_iter()
         .enumerate()
     {
-        let pos = r.min + egui::vec2(14., 23. + i as f32 * 37.);
+        let pos = r.min + mioui::vec2(14., 23. + i as f32 * 37.);
         if i == 2 {
             let row = Rect::from_min_size(
-                pos - egui::vec2(6., 15.),
-                egui::vec2(side.width() - 16., 30.),
+                pos - mioui::vec2(6., 15.),
+                mioui::vec2(side.width() - 16., 30.),
             );
             paint.rect_filled(row, crate::theme::RADIUS, p.sel);
             paint.rect_filled(row.with_max_x(row.left() + 3.), 0, p.mark);
@@ -560,14 +576,14 @@ fn sample(sk: &Sk, r: Rect, p: &Pal) {
         .with_max_y(side.top() + 54.);
     paint.rect_filled(field, crate::theme::RADIUS, p.card);
     paint.text(
-        field.left_center() + egui::vec2(9., 0.),
+        field.left_center() + mioui::vec2(9., 0.),
         Align2::LEFT_CENTER,
         "Spring.zip",
         theme::ui(13.),
         p.text,
     );
     paint.hline(field.x_range(), field.bottom(), Stroke::new(1., p.field));
-    let center = side.left_top() + egui::vec2(0., 80.);
+    let center = side.left_top() + mioui::vec2(0., 80.);
     paint.text(
         center,
         Align2::LEFT_CENTER,
@@ -575,7 +591,7 @@ fn sample(sk: &Sk, r: Rect, p: &Pal) {
         theme::ui(12.),
         ink,
     );
-    widgets::paint_switch(&paint, egui::pos2(side.right() - 15., center.y), p, 1.);
+    widgets::paint_switch(&paint, mioui::pos2(side.right() - 15., center.y), p, 1.);
     let btn = side.with_min_y(side.bottom() - 33.);
     paint.rect_filled(btn, crate::theme::RADIUS, p.primary);
     paint.text(

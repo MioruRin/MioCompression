@@ -1,7 +1,7 @@
 //! 密码库只按备注搜索。查看、填入、删除必须分别明确触发。
 use super::*;
 use crate::vault::Entry;
-use egui::{RichText as T, Ui};
+use mioui::{RichText as T, Ui};
 
 pub(super) enum Delete {
     One(Entry),
@@ -85,29 +85,30 @@ fn row(ui: &mut Ui, p: &Pal, entry: &Entry, revealed: bool) -> Option<Action> {
         ui.spacing_mut().item_spacing.x = 4.;
         let width = ui.available_width();
         let (r, _) =
-            ui.allocate_exact_size(egui::vec2(width - 210., widgets::SOURCE_H), Sense::hover());
+            ui.allocate_exact_size(mioui::vec2(width - 210., widgets::SOURCE_H), Sense::hover());
         let line_rect = r.with_max_x(r.left() + width);
         let hovering = ui.rect_contains_pointer(line_rect);
         let at = r.left_center();
-        let hot = widgets::motion(
+        widgets::Feedback::for_region(
             ui.ctx(),
             ui.id().with("vault-line"),
             hovering || revealed,
-            widgets::Motion::Hover,
+            false,
+        )
+        .paint(
+            ui.painter(),
+            p,
+            line_rect.expand2(mioui::vec2(6., 0.)),
+            widgets::SurfaceRole::Action,
         );
-        ui.painter().rect_filled(
-            line_rect.expand2(egui::vec2(6., 0.)),
-            theme::RADIUS,
-            widgets::fade(p.hover, hot),
-        );
-        let left = at + egui::vec2(widgets::controls::LABEL_START, 0.);
-        let center = at + egui::vec2(20., 0.);
+        let left = at + mioui::vec2(widgets::controls::LABEL_START, 0.);
+        let center = at + mioui::vec2(20., 0.);
         widgets::object(ui.painter(), p, center, 30., Ic::Lock);
 
         let name = widgets::ellipsize(ui, note, &theme::semibold(14.), r.width() - 54.);
         ui.painter().text(
-            left - egui::vec2(0., 10.),
-            egui::Align2::LEFT_CENTER,
+            left - mioui::vec2(0., 10.),
+            mioui::Align2::LEFT_CENTER,
             name,
             theme::semibold(14.),
             p.text,
@@ -129,13 +130,13 @@ fn row(ui: &mut Ui, p: &Pal, entry: &Entry, revealed: bool) -> Option<Action> {
             r.width() - 54.,
         );
         ui.painter().text(
-            left + egui::vec2(0., 11.),
-            egui::Align2::LEFT_CENTER,
+            left + mioui::vec2(0., 11.),
+            mioui::Align2::LEFT_CENTER,
             line,
             font,
             if revealed { p.text } else { p.text3 },
         );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
             let more = widgets::file_action(ui, p, None, "更多操作", 0., false);
             action = widgets::row_menu(
                 ui,
@@ -204,7 +205,7 @@ pub(super) fn vault_header(app: &mut App, ui: &mut Ui, p: &Pal) {
             return;
         }
         widgets::description(ui, p, format!("{n} / 40 条"));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
             if widgets::button(
                 ui,
                 p,
@@ -221,7 +222,7 @@ pub(super) fn vault_header(app: &mut App, ui: &mut Ui, p: &Pal) {
             {
                 let width = (ui.available_width() - 12.).clamp(125., 284.);
                 let slot = ui
-                    .allocate_exact_size(egui::vec2(width, theme::CONTROL_H), Sense::hover())
+                    .allocate_exact_size(mioui::vec2(width, theme::CONTROL_H), Sense::hover())
                     .0;
                 let mut search = widgets::pane(ui, "search", slot);
                 if widgets::search_field(
@@ -369,7 +370,7 @@ fn storage(app: &mut App, ui: &mut Ui, p: &Pal, n: usize) {
                             StorageAction::CopyPath => ("复制路径", false),
                             StorageAction::Clear => ("清空密码库", true),
                         };
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
                             if widgets::quiet_action(ui, p, name, clear).clicked() {
                                 if clear {
                                     app.pw.vault_reveal = None;

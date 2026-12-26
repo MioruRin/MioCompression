@@ -14,9 +14,9 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
         let ui = &mut form;
         widgets::controls::form_spacing(ui);
         ui.horizontal(|ui| {
-            let (slot, _) = ui.allocate_exact_size(Vec2::splat(22.), egui::Sense::hover());
+            let (slot, _) = ui.allocate_exact_size(Vec2::splat(22.), mioui::Sense::hover());
             widgets::symbol(ui, p, slot.center(), Ic::Lock);
-            ui.label(egui::RichText::new("目录已加密").font(theme::semibold(16.)));
+            ui.label(mioui::RichText::new("目录已加密").font(theme::semibold(16.)));
         });
         let field = widgets::form_field(ui, p, "解压密码", "", |ui| {
             widgets::password_field(
@@ -30,12 +30,12 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
         if wrong {
             widgets::warning(ui, p, "密码不正确，请重新输入。");
         }
-        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(mioui::Key::Enter));
         let ready = !app.pw.password.is_empty();
         let clicked = ui
             .allocate_ui_with_layout(
                 Vec2::new(width, 34.),
-                egui::Layout::right_to_left(egui::Align::Center),
+                mioui::Layout::right_to_left(mioui::Align::Center),
                 |ui| widgets::button(ui, p, "解锁", Some(Ic::Unlock), true, ready, 34.).clicked(),
             )
             .inner;
@@ -50,14 +50,9 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
         }
         return;
     }
-    if !matches!(app.pv.data, preview::Preview::List { .. }) {
-        let (lines, note) = match &app.pv.data {
-            preview::Preview::Info { lines, note } => (lines.clone(), note.clone()),
-            preview::Preview::Failed(e) => (Vec::new(), e.clone()),
-            _ => (Vec::new(), String::new()),
-        };
+    if let preview::Preview::Info { lines, note } = &app.pv.data {
         let h = if lines.is_empty() {
-            (wrap_lines(sk.ui, &note, &theme::ui(12.), 416.).len() as f32 * 20. + 48.)
+            (wrap_lines(sk.ui, note, &theme::ui(12.), 416.).len() as f32 * 20. + 48.)
                 .clamp(76., 230.)
         } else {
             230.
@@ -66,7 +61,7 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
         sk.fill(card, theme::RADIUS as f32, p.card);
         sk.stroke(card, theme::RADIUS as f32, p.border, 1.0);
         let mut y = card.top() + 30.0;
-        for (k, v) in &lines {
+        for (k, v) in lines {
             let kf = theme::ui(11.5);
             sk.text(
                 card.left() + 22.0,
@@ -94,7 +89,7 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
         } else {
             y + 12.0
         };
-        for line in wrap_lines(sk.ui, &note, &theme::ui(12.0), card.width() - 44.0) {
+        for line in wrap_lines(sk.ui, note, &theme::ui(12.0), card.width() - 44.0) {
             if gy > card.bottom() - 18.0 {
                 break;
             }
@@ -116,7 +111,10 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
         return;
     }
 
-    let (dirs, files) = rows_of(app, &app.pv.dir);
+    // Keep this page alive while handling navigation. Do not copy every
+    // loaded filename on every hover or animation tick.
+    let dirs = app.pv.subdirs.clone();
+    let files = app.pv.rows.clone();
 
     // 面包屑
     let crumb = Rect::from_min_size(r.min, Vec2::new(r.width(), CRUMB_H));
@@ -124,7 +122,7 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
     let up = Rect::from_center_size(Pos2::new(crumb.left() + 28., cy), Vec2::splat(28.));
     if !app.pv.dir.is_empty() {
         if sk
-            .icon_action(up, egui::Id::new("up-dir"), Ic::ArrowUp, p.accent)
+            .icon_action(up, mioui::Id::new("up-dir"), Ic::ArrowUp, p.accent)
             .on_hover_text("上一级目录")
             .clicked()
         {
@@ -183,7 +181,7 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
         return;
     }
     let list = Rect::from_min_max(Pos2::new(r.left(), r.top() + CRUMB_H), r.max);
-    let mut box_ui = sk.ui.new_child(egui::UiBuilder::new().max_rect(list));
+    let mut box_ui = sk.ui.new_child(mioui::UiBuilder::new().max_rect(list));
     let mut stage = widgets::stage(
         &mut box_ui,
         "archive-content",
@@ -191,6 +189,7 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
         widgets::Route::Directory(app.pv.dir.split('/').filter(|s| !s.is_empty()).count()),
     );
     let list = stage.max_rect();
+    stage.set_display_cache(Some(&app.pv.entry_labels));
     let sk = &mut Sk::new(&mut stage, sk.pal, sk.o, sk.k);
     if dirs.is_empty() && files.is_empty() {
         sk.text(
@@ -242,7 +241,7 @@ pub(super) fn draw_content(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect, target_
     }
 }
 
-/// 虚线框：egui 只有实线描边，这里按 9 px 一段自己画。
+/// 虚线框：mioui 只有实线描边，这里按 9 px 一段自己画。
 /// 搜索结果：整个归档的扁平列表（只列文件，单击选中、双击打开）。
 fn search_results(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
     let count = app.pv.hits.as_ref().map_or(0, Vec::len);
@@ -284,7 +283,7 @@ fn search_results(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         return;
     }
     let list = Rect::from_min_max(Pos2::new(r.left(), r.top() + CRUMB_H), r.max);
-    let mut box_ui = sk.ui.new_child(egui::UiBuilder::new().max_rect(list));
+    let mut box_ui = sk.ui.new_child(mioui::UiBuilder::new().max_rect(list));
     let mut stage = widgets::stage(
         &mut box_ui,
         "archive-content",
@@ -292,6 +291,7 @@ fn search_results(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         widgets::Route::Directory(app.pv.dir.split('/').filter(|s| !s.is_empty()).count()),
     );
     let list = stage.max_rect();
+    stage.set_display_cache(Some(&app.pv.entry_labels));
     let sk = &mut Sk::new(&mut stage, sk.pal, sk.o, sk.k);
     if count == 0 {
         sk.text(
@@ -336,8 +336,8 @@ fn search_results(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
         let cell = header.with_min_x(left).with_max_x(stop);
         let resp = sk
             .ui
-            .interact(cell, egui::Id::new(("pv-sort", column)), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .interact(cell, mioui::Id::new(("pv-sort", column)), Sense::click())
+            .on_hover_cursor(mioui::CursorIcon::PointingHand)
             .on_hover_text("按此列排序，再次点击切换方向");
         let f = &mut app.pv.filters;
         if f.order == column || resp.hovered() {
@@ -371,17 +371,17 @@ fn search_results(app: &mut App, sk: &mut Sk, p: &Pal, r: Rect) {
             Vec2::new(list.width(), ROW_H),
         )
     };
-    table::paint_selection(app, &s, p, first..last, row_at, |i| {
-        app.pv.hits.as_ref()?.get(i).map(|f| f.name.as_str())
-    });
     for i in first..last {
         let row = row_at(i);
         let Some(file) = app.pv.hits.as_ref().and_then(|v| v.get(i)) else {
             break;
         };
         let name = file.name.clone();
-        let resp =
-            s.ui.interact(row, egui::Id::new(("pv-hit", i)), Sense::click_and_drag());
+        let resp = s.ui.interact(
+            row.intersect(list),
+            selection::item_id(app, &name),
+            Sense::click_and_drag(),
+        );
         table::paint_entry(app, &s, p, row, &name, Some((file.size, file.mtime)), &resp);
         handle_row(app, &name, false, &resp, i, &[]);
     }

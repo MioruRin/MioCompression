@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
+use mioui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 
 use crate::engine::rewrite::Change;
 use crate::layout::{Btn, Sk};
@@ -55,9 +55,9 @@ use panes::body;
 use selection::handle_row;
 use table::table;
 use toolbar::{actions, footer, titlebar, toolbar};
+use tree::draw_side;
 #[cfg(test)]
 use tree::tree_rows;
-use tree::{draw_side, rows_of};
 
 const TITLE_H: f32 = 48.0;
 const TOOL_H: f32 = 54.0;
@@ -85,8 +85,10 @@ struct Rename {
 }
 
 pub struct PvWin {
+    entry_labels: mioui::DisplayCache,
     pub open: bool,
     focus_requested: bool,
+    settled_style: Option<(Pal, bool)>,
     editable: bool,
     enter_wrapper: bool,
     target: Option<String>,
@@ -106,11 +108,11 @@ pub struct PvWin {
     pub dir: String,
     /// 当前目录的直接子目录（完整路径）
     /// 左侧目录树的全部子目录（扁平收集，按路径排序后按父子关系过滤）
-    subdirs: Vec<String>,
+    subdirs: std::sync::Arc<Vec<String>>,
     /// 文件树里已经展开的目录（空字符串 = 归档根）
     expanded: std::collections::HashSet<String>,
     /// 当前目录已加载的文件。只保留看过的页，不随归档变大而膨胀
-    rows: Vec<preview::Item>,
+    rows: std::sync::Arc<Vec<preview::Item>>,
     /// 侧栏用：归档里发现过的所有目录（只有目录名，内存很轻）
     dirs_all: Vec<String>,
     /// 当前目录的完整统计（整目录，不只是已加载的页）
@@ -135,9 +137,9 @@ pub struct PvWin {
     peek_name: Option<String>,
     peek: Option<Peek>,
     /// 图片纹理（条目名 → 纹理）。右侧大图和网格缩略图共用
-    tex: HashMap<String, egui::TextureHandle>,
+    tex: HashMap<String, mioui::TextureHandle>,
     /// 系统文件类型图标（按扩展名缓存）
-    sys: HashMap<String, egui::TextureHandle>,
+    sys: HashMap<String, mioui::TextureHandle>,
     /// 待读取队列（条目名）
     queue: VecDeque<String>,
     queued: HashSet<String>,
@@ -165,15 +167,30 @@ pub struct PvWin {
     toast: crate::widgets::Toast,
 }
 
-/// 当前目录下的一条文件。目录用单独的字符串列表，所以这里不需要 `is_dir`。
-struct Row {
-    name: String,
-    size: u64,
-    mtime: Option<i64>,
-}
-
 impl PvWin {
+    // Only reuse a settled view. The receivers below are polled in render(),
+    // including receivers whose wake-up is posted to the parent window.
+    fn settled(&self) -> bool {
+        self.placed
+            && self.hwnd.is_some()
+            && !self.focus_requested
+            && self.loading.is_none()
+            && self.open_rx.is_none()
+            && self.dir_rx.is_none()
+            && self.apply_rx.is_none()
+            && self.applying.is_none()
+            && self.search_rx.is_none()
+            && self.nested_rx.is_none()
+            && self.queue.is_empty()
+            && self.staged.is_empty()
+            && self.menu.is_none()
+            && self.rename.is_none()
+            && !self.filters.expanded
+            && !self.toast.active()
+    }
+
     pub(super) fn invalidate_system_icons(&mut self) {
+        self.settled_style = None;
         self.sys.clear();
     }
 
@@ -192,7 +209,9 @@ impl PvWin {
     pub fn new(prefs: &crate::prefs::Prefs) -> Self {
         Self {
             open: false,
+            entry_labels: Default::default(),
             focus_requested: false,
+            settled_style: None,
             editable: false,
             enter_wrapper: false,
             target: None,
@@ -205,9 +224,9 @@ impl PvWin {
             rename: None,
             data: preview::Preview::Failed(String::new()),
             dir: String::new(),
-            subdirs: Vec::new(),
+            subdirs: Default::default(),
             expanded: std::collections::HashSet::new(),
-            rows: Vec::new(),
+            rows: Default::default(),
             dirs_all: Vec::new(),
             dir_files: 0,
             dir_bytes: 0,
@@ -260,6 +279,9 @@ impl PvWin {
         }
     }
 
+    fn failed(&self) -> bool {
+        matches!(self.data, preview::Preview::Failed(_))
+    }
     fn visible_items(&self) -> &[preview::Item] {
         self.hits.as_deref().unwrap_or(&self.rows)
     }
@@ -317,12 +339,23 @@ fn same_target(a: &Change, b: &Change) -> bool {
 pub fn open(app: &mut App, path: PathBuf) {
     open_at(app, path, None)
 }
+fn retry_read(app: &mut App) {
+    if let Some(path) = app.pv.path.clone() {
+        open(app, path);
+    }
+}
 pub fn open_entry(app: &mut App, path: PathBuf, name: String) {
     open_at(app, path, Some(name))
 }
 fn open_at(app: &mut App, path: PathBuf, target: Option<String>) {
     if !path.is_file() {
-        app.toast("请选择可访问的归档文件", true);
+        if app.pv.open && app.pv.path.as_ref() == Some(&path) {
+            app.pv
+                .toast
+                .post("原文件已移动或无法访问，请打开其他文件".into(), true);
+        } else {
+            app.toast("请选择可访问的归档文件", true);
+        }
         return;
     }
     if app.pv.open && (!app.pv.staged.is_empty() || app.pv.applying.is_some()) {
@@ -333,6 +366,8 @@ fn open_at(app: &mut App, path: PathBuf, target: Option<String>) {
     if tabs::prepare(app, &path) && target.is_none() {
         return;
     }
+    app.pv.entry_labels.clear();
+    app.pv.settled_style = None;
     app.pv.focus_requested = was;
     app.pv.editable = app.pv.temp.is_none()
         && path
@@ -357,11 +392,11 @@ fn open_at(app: &mut App, path: PathBuf, target: Option<String>) {
     };
     app.pv.path = Some(path);
     app.pv.dir.clear();
-    app.pv.subdirs.clear();
+    app.pv.subdirs = Default::default();
     // 新归档：树只展开根，别把上一个包留下的展开状态带过来
     app.pv.expanded.clear();
     app.pv.expanded.insert(String::new());
-    app.pv.rows.clear();
+    app.pv.rows = Default::default();
     app.pv.dirs_all.clear();
     app.pv.dir_files = 0;
     app.pv.dir_bytes = 0;
@@ -414,7 +449,11 @@ fn request_dir(app: &mut App, offset: usize) {
     // 头加密 7z 必须带密码才能读到文件表；空密码就让后台回 Locked
     let pw = (!app.pw.password.is_empty()).then(|| app.pw.password.clone());
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || preview::load_dir(path, dir, offset, pw, tx));
+    let wake = app.sys.wake.clone();
+    std::thread::spawn(move || {
+        preview::load_dir(path, dir, offset, pw, tx);
+        wake.request_repaint();
+    });
     app.pv.dir_rx = Some(rx);
 }
 
@@ -432,8 +471,8 @@ fn enter_dir(app: &mut App, dir: String) {
     app.pv.hits = None;
     app.pv.search_token = Default::default();
     app.pv.search_rx = None;
-    app.pv.subdirs.clear();
-    app.pv.rows.clear();
+    app.pv.subdirs = Default::default();
+    app.pv.rows = Default::default();
     app.pv.dir_files = 0;
     app.pv.dir_bytes = 0;
     app.pv.dir_more = false;
@@ -445,11 +484,17 @@ fn enter_dir(app: &mut App, dir: String) {
     request_dir(app, 0);
 }
 
-pub fn show(app: &mut App, ctx: &egui::Context, p: &Pal) {
+pub fn show(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     if !app.pv.open {
         return;
     }
-    let view = egui::ViewportId::from_hash_of("mio-preview");
+    let view = mioui::ViewportId::from_hash_of("mio-preview");
+    let style = (*p, app.ui.prefs.animations);
+    let settled = app.pv.settled() && !app.desk.close_prompt && app.ui.pickq.is_none();
+    if settled && app.pv.settled_style == Some(style) && ctx.retain_viewport(view) {
+        return;
+    }
+    app.pv.settled_style = settled.then_some(style);
     // 小屏上 1060×668 会超出显示器，底部按钮被切成两半：
     // 按显示器尺寸收一收，但别破 760×480 的下限
     let (w0, h0) = ctx
@@ -461,7 +506,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, p: &Pal) {
             )
         })
         .unwrap_or((1060.0, 668.0));
-    let mut builder = egui::ViewportBuilder::default()
+    let mut builder = mioui::ViewportBuilder::default()
         .with_title(app.pv.native_title())
         .with_app_id("MioCompression.Preview")
         .with_inner_size([w0, h0])
@@ -497,25 +542,17 @@ pub fn show(app: &mut App, ctx: &egui::Context, p: &Pal) {
 
     ctx.show_viewport_immediate(view, builder, |ctx, _| {
         if std::mem::take(&mut app.pv.focus_requested) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-        }
-        let key = egui::Id::new("mio-pv-ready");
-        if !ctx.data(|d| d.get_temp::<bool>(key).unwrap_or(false)) {
-            theme::install_fonts(ctx);
-
-            ctx.data_mut(|d| d.insert_temp(key, true));
+            ctx.send_viewport_cmd(mioui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(mioui::ViewportCommand::Focus);
         }
         if ctx.input(|i| i.viewport().close_requested()) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(mioui::ViewportCommand::CancelClose);
             close(app);
         }
-        let old = ctx.style();
         theme::apply_style(ctx, p);
         render(app, ctx, p);
-        ctx.set_style(old);
         if app.ui.pickq.is_some() {
-            ctx.request_repaint_of(egui::ViewportId::ROOT);
+            ctx.request_repaint_of(mioui::ViewportId::ROOT);
         }
     });
 }
@@ -545,9 +582,9 @@ fn close(app: &mut App) {
     app.pv.release_archive(&app.ui.prefs);
 }
 
-fn confirm_changes(app: &mut App, ctx: &egui::Context, p: &Pal) {
+fn confirm_changes(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     if app.desk.close_prompt {
-        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        ctx.send_viewport_cmd(mioui::ViewportCommand::Focus);
         let modal = widgets::dialog(
             ctx,
             p,
@@ -588,7 +625,7 @@ fn confirm_changes(app: &mut App, ctx: &egui::Context, p: &Pal) {
     }
 }
 
-fn render(app: &mut App, ctx: &egui::Context, p: &Pal) {
+fn render(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     app.pv.placed = true;
     remember_geom(app, ctx);
     chrome(app, ctx);
@@ -607,13 +644,14 @@ fn render(app: &mut App, ctx: &egui::Context, p: &Pal) {
         stage_adds(app, dropped);
     }
 
-    // 读目录 / 读内容期间要自己催帧：后台线程的 repaint 只保证一次
+    // 正常完成由后台唤醒。保留低频断线检查，以便异常退出的任务也能恢复。
     if app.pv.loading.is_some()
         || app.pv.open_rx.is_some()
         || app.pv.dir_rx.is_some()
         || app.pv.apply_rx.is_some()
+        || app.pv.search_rx.is_some()
     {
-        ctx.request_repaint_after(Duration::from_millis(50));
+        ctx.request_repaint_after(Duration::from_secs(2));
     }
 }
 
@@ -644,7 +682,8 @@ pub(super) fn shot_load(app: &mut App) {
             .iter()
             .filter(|i| i.is_dir)
             .map(|i| i.name.clone())
-            .collect();
+            .collect::<Vec<_>>()
+            .into();
         app.pv.dirs_all = items
             .iter()
             .filter(|i| i.is_dir)
@@ -680,8 +719,8 @@ pub(super) fn stage_demo(app: &mut App, n: usize) {
     }
 }
 
-/// 视觉检查专用（仅 shot 版）：把操作窗口画在根窗口上，让 eframe 的截图能截到。
-pub(super) fn render_root(app: &mut App, ctx: &egui::Context, p: &Pal) {
+/// 视觉检查专用（仅 shot 版）：把操作窗口画在根窗口上，让 MioUI 的截图能截到。
+pub(super) fn render_root(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     #[cfg(feature = "shot")]
     if !app.pv.placed && std::env::var_os("MIO_WAIT_CONTENT").is_some() {
         if std::env::var_os("MIO_GRID").is_some() {
@@ -710,6 +749,13 @@ pub(super) fn render_root(app: &mut App, ctx: &egui::Context, p: &Pal) {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
+        if let Ok(names) = std::env::var("MIO_PV_SELECTION") {
+            app.pv.sel = names
+                .split(';')
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect();
+        }
     }
     app.pv.placed = true;
     remember_geom(app, ctx);
@@ -717,16 +763,19 @@ pub(super) fn render_root(app: &mut App, ctx: &egui::Context, p: &Pal) {
     render_contents(app, ctx, p);
 }
 
-fn render_contents(app: &mut App, ctx: &egui::Context, p: &Pal) {
+fn render_contents(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     selection::shortcuts(app, ctx);
 
     titlebar(app, ctx, p);
-    toolbar(app, ctx, p);
-    filters::bar(app, ctx, p);
-    footer(app, ctx, p);
+    if !app.pv.failed() {
+        toolbar(app, ctx, p);
+        filters::bar(app, ctx, p);
+        footer(app, ctx, p);
+    }
+    // Keep staged changes accessible even if a later directory read fails.
     actions(app, ctx, p);
-    egui::CentralPanel::default()
-        .frame(egui::Frame::new().fill(p.sidebar))
+    mioui::CentralPanel::default()
+        .frame(mioui::Frame::new().fill(p.sidebar))
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             body(app, ui, p);
@@ -738,7 +787,7 @@ fn render_contents(app: &mut App, ctx: &egui::Context, p: &Pal) {
     super::commands::remember_focus(ctx);
 }
 
-fn remember_geom(app: &mut App, ctx: &egui::Context) {
+fn remember_geom(app: &mut App, ctx: &mioui::Context) {
     let (outer, inner) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect));
     let Some(outer) = outer else { return };
     let size = inner.map(|r| r.size()).unwrap_or(outer.size());
@@ -748,7 +797,7 @@ fn remember_geom(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-fn chrome(app: &mut App, ctx: &egui::Context) {
+fn chrome(app: &mut App, ctx: &mioui::Context) {
     if app.pv.hwnd.is_none() {
         app.pv.hwnd = if app.pv_root {
             app.sys.hwnd

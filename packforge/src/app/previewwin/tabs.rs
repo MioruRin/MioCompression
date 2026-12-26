@@ -68,7 +68,7 @@ fn extract(path: PathBuf, name: String, pw: String) -> Nested {
     }
     Ok((dir, file))
 }
-pub(super) fn nested(app: &mut App, path: PathBuf, name: String, ctx: &egui::Context) {
+pub(super) fn nested(app: &mut App, path: PathBuf, name: String, ctx: &mioui::Context) {
     if app.pv.nested_rx.is_some() {
         return;
     }
@@ -81,7 +81,7 @@ pub(super) fn nested(app: &mut App, path: PathBuf, name: String, ctx: &egui::Con
         ctx.request_repaint();
     });
 }
-pub(super) fn bar(app: &mut App, ui: &mut egui::Ui) -> f32 {
+pub(super) fn bar(app: &mut App, ui: &mut mioui::Ui) -> f32 {
     let can = app.pv.staged.is_empty() && app.pv.applying.is_none();
     if app.pv.nested_rx.is_some() {
         ui.label("正在打开内层归档…");
@@ -104,7 +104,7 @@ pub(super) fn bar(app: &mut App, ui: &mut egui::Ui) -> f32 {
     ui.horizontal(|ui| {
         let mut activate = None;
         let mut remove = None;
-        let strip = egui::ScrollArea::horizontal()
+        let strip = mioui::ScrollArea::horizontal()
             .id_salt("tabs")
             .auto_shrink([false, true])
             .show(ui, |ui| {
@@ -131,12 +131,12 @@ pub(super) fn bar(app: &mut App, ui: &mut egui::Ui) -> f32 {
                                 widgets::archive_tab(ui, &pal, &v.name, slot, on, count > 0);
                             if on
                                 && ui.data(|d| {
-                                    d.get_temp::<usize>(egui::Id::new("archive-active"))
+                                    d.get_temp::<usize>(mioui::Id::new("archive-active"))
                                         != Some(slot)
                                 })
                             {
                                 ui.data_mut(|d| {
-                                    d.insert_temp(egui::Id::new("archive-active"), slot)
+                                    d.insert_temp(mioui::Id::new("archive-active"), slot)
                                 });
                                 hit.scroll_to_me(None);
                             }

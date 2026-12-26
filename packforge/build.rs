@@ -10,14 +10,11 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-mod build_icons;
 fn main() {
-    build_icons::compile("");
-
     for input in [
         "shared",
         "sfx/src",
-        "sfx/build.rs",
+        "vendor/mioui",
         "sfx/Cargo.toml",
         "sfx/Cargo.lock",
     ] {

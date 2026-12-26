@@ -1,9 +1,16 @@
-//! 共享控件只依赖 eframe，两套可执行程序由同一份源代码构建。
+//! R12 的通用控件与布局。
 #[path = "address.rs"]
 mod address;
+mod elevation;
+mod flow;
+pub use flow::{flow, Placement};
 #[path = "objects.rs"]
 mod objects;
+pub mod paper;
+mod recovery;
+pub use elevation::{selected_face, Elevation, SurfaceSpacing};
 pub use objects::{object, object_row, LABEL_START, SOURCE_H};
+pub use recovery::Recovery;
 #[path = "icons.rs"]
 pub mod icons;
 #[path = "motion.rs"]
@@ -11,11 +18,11 @@ pub mod motion;
 pub use address::{address, Address};
 #[path = "palette.rs"]
 mod palette;
-pub use palette::{mix, pal, Pal};
+pub use palette::*;
 /// Prefer the regular Windows text faces. Keep bundled families as fallbacks.
-pub fn system_body(fonts: &mut egui::FontDefinitions) {
+pub fn system_body(fonts: &mut crate::FontDefinitions) {
     use std::sync::{Arc, OnceLock};
-    static FACES: OnceLock<Vec<(&str, Arc<egui::FontData>)>> = OnceLock::new();
+    static FACES: OnceLock<Vec<(&str, Arc<crate::FontData>)>> = OnceLock::new();
     let faces = FACES.get_or_init(|| {
         let Some(root) = std::env::var_os("WINDIR") else {
             return Vec::new();
@@ -26,7 +33,7 @@ pub fn system_body(fonts: &mut egui::FontDefinitions) {
             .filter_map(|file| {
                 let bytes = std::fs::read(dir.join(file)).ok()?;
                 // Centre Han strokes and Latin capitals on the same optical axis as icons.
-                let font = egui::FontData::from_owned(bytes).tweak(egui::FontTweak {
+                let font = crate::FontData::from_owned(bytes).tweak(crate::FontTweak {
                     y_offset_factor: if file.starts_with("msyh") {
                         -0.074
                     } else {
@@ -45,11 +52,11 @@ pub fn system_body(fonts: &mut egui::FontDefinitions) {
         }
         fonts
             .families
-            .entry(egui::FontFamily::Proportional)
+            .entry(crate::FontFamily::Proportional)
             .or_default()
             .insert(0, (*name).into());
     }
-    let mut heading = fonts.families[&egui::FontFamily::Proportional].clone();
+    let mut heading = fonts.families[&crate::FontFamily::Proportional].clone();
     for name in ["msyhbd.ttc", "seguisb.ttf"] {
         if fonts.font_data.contains_key(name) {
             heading.insert(0, name.into());
@@ -57,7 +64,7 @@ pub fn system_body(fonts: &mut egui::FontDefinitions) {
     }
     fonts
         .families
-        .entry(egui::FontFamily::Name("heading".into()))
+        .entry(crate::FontFamily::Name("heading".into()))
         .or_insert(heading);
 }
 
@@ -68,15 +75,15 @@ pub const LABEL_GAP: f32 = 5.;
 pub const NOTE_GAP: f32 = 4.;
 
 pub fn form_spacing(ui: &mut Ui) {
-    ui.spacing_mut().item_spacing = egui::vec2(12., FORM_GAP);
+    ui.spacing_mut().item_spacing = crate::vec2(12., FORM_GAP);
     ui.spacing_mut().interact_size.y = CONTROL_H;
 }
 
-pub fn field_title(ui: &mut Ui, p: &Pal, name: &str, font: egui::FontId) -> egui::Response {
-    let (r, hit) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 18.), Sense::hover());
+pub fn field_title(ui: &mut Ui, p: &Pal, name: &str, font: crate::FontId) -> crate::Response {
+    let (r, hit) = ui.allocate_exact_size(crate::vec2(ui.available_width(), 18.), Sense::hover());
     ui.painter().text(
         r.left_center(),
-        egui::Align2::LEFT_CENTER,
+        crate::Align2::LEFT_CENTER,
         name,
         font,
         p.text2,
@@ -92,14 +99,14 @@ pub fn idle_outline(p: &Pal) -> Color32 {
 }
 
 /// Snap the outline to physical pixels even at fractional Windows scaling.
-pub fn hairline_width(ui: &egui::Ui) -> f32 {
+pub fn hairline_width(ui: &crate::Ui) -> f32 {
     let scale = ui.ctx().pixels_per_point();
     1. / scale.max(1.)
 }
-use eframe::egui::{self, Color32, Rect, Stroke};
+use crate::{Color32, Rect, Stroke};
 pub const FOOTER: f32 = 60.;
-pub const START: egui::Vec2 = egui::vec2(96., 34.);
-pub fn underline(painter: &egui::Painter, rect: Rect, color: Color32, h: f32) {
+pub const START: crate::Vec2 = crate::vec2(96., 34.);
+pub fn underline(painter: &crate::Painter, rect: Rect, color: Color32, h: f32) {
     if h > 0.001 {
         painter.hline(
             rect.left()..=rect.left() + rect.width() * h,
@@ -108,9 +115,9 @@ pub fn underline(painter: &egui::Painter, rect: Rect, color: Color32, h: f32) {
         );
     }
 }
-pub fn field_outline(ui: &egui::Ui, r: Rect, t: f32, color: Color32) {
+pub fn field_outline(ui: &crate::Ui, r: Rect, t: f32, color: Color32) {
     let scale = ui.ctx().pixels_per_point();
-    use egui::emath::GuiRounding;
+    use crate::math::GuiRounding;
     let r = r.round_to_pixels(scale);
     let stroke = Stroke::new(
         hairline_width(ui) + t * 0.45,
@@ -128,14 +135,8 @@ pub fn field_outline(ui: &egui::Ui, r: Rect, t: f32, color: Color32) {
         .rect_stroke(r, RADIUS, stroke, StrokeKind::Inside);
 }
 
-pub fn compact_destination(ui: &Ui, line: &str, font: &egui::FontId, width: f32) -> String {
-    let fits = |v: &str| {
-        ui.painter()
-            .layout_no_wrap(v.into(), font.clone(), Color32::WHITE)
-            .size()
-            .x
-            <= width
-    };
+pub fn compact_destination(ui: &Ui, line: &str, font: &crate::FontId, width: f32) -> String {
+    let fits = |v: &str| ui.painter().text_width(v, font) <= width;
     if fits(line) {
         return line.into();
     }
@@ -179,10 +180,10 @@ pub fn compact_destination(ui: &Ui, line: &str, font: &egui::FontId, width: f32)
 
 /// 同一根折线旋转，展开期间始终保留尖角。
 pub fn chevron(ui: &Ui, center: Pos2, color: Color32, turns: f32) {
-    let rot = egui::emath::Rot2::from_angle(turns * std::f32::consts::FRAC_PI_2);
+    let rot = crate::math::Rot2::from_angle(turns * std::f32::consts::FRAC_PI_2);
     let points =
         [(-1.8, -3.6), (1.8, 0.), (-1.8, 3.6)].map(|(x, y)| center + rot * Vec2::new(x, y));
-    ui.painter().add(egui::Shape::line(
+    ui.painter().add(crate::Shape::line(
         points.to_vec(),
         Stroke::new(1.4_f32, color),
     ));
@@ -190,28 +191,7 @@ pub fn chevron(ui: &Ui, center: Pos2, color: Color32, turns: f32) {
 
 pub const MENU_ROW: f32 = CONTROL_H;
 
-pub fn menu_background(ui: &Ui, p: &Pal, row: Rect, selected: bool, hover: f32, press: f32) {
-    let painter = ui.painter();
-    if hover > 0.001 {
-        painter.rect_filled(
-            row,
-            5,
-            p.hover.gamma_multiply(hover * (0.82 + 0.18 * press)),
-        );
-    }
-    if selected {
-        icons::icon(
-            painter,
-            row.right_center() - egui::vec2(17., 0.),
-            15.,
-            icons::Ic::Check,
-            p.accent,
-            1.55,
-            p.card,
-        );
-    }
-}
-
+pub use feedback::menu_item as menu_background;
 pub fn progress(ui: &Ui, rect: Rect, p: &Pal, ratio: f32, running: bool) {
     let painter = ui.painter();
     painter.rect_filled(rect, RADIUS, p.divider);
@@ -237,7 +217,7 @@ pub fn progress(ui: &Ui, rect: Rect, p: &Pal, ratio: f32, running: bool) {
 /// 打开时以当前值定位。方向键仅移动光标，回车确认，Esc 交给弹层关闭。
 pub fn menu_keyboard(
     ui: &mut Ui,
-    id: egui::Id,
+    id: crate::Id,
     selected: usize,
     count: usize,
 ) -> (Option<usize>, bool) {
@@ -249,7 +229,7 @@ pub fn menu_keyboard(
     let old = ui.data(|d| d.get_temp::<usize>(state));
     let initial = old.unwrap_or(selected).min(count - 1);
     let (index, accept) = ui.input_mut(|i| {
-        use egui::{Key, Modifiers};
+        use crate::{Key, Modifiers};
         let mut current = old;
         if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
             current = Some((initial + 1) % count);
@@ -285,28 +265,20 @@ pub fn menu_keyboard(
     )
 }
 
-use egui::{Align2, Pos2, Sense, StrokeKind, Ui, Vec2};
+use crate::{Align2, Pos2, Sense, StrokeKind, Ui, Vec2};
 pub const PAD: f32 = 22.;
 pub const TITLE_H: f32 = 44.;
 
-pub fn task_panel(ctx: &egui::Context, p: &Pal, contents: impl FnOnce(&mut Ui)) {
-    egui::CentralPanel::default()
-        .frame(egui::Frame::NONE.fill(p.sidebar))
+pub fn task_panel(ctx: &crate::Context, p: &Pal, contents: impl FnOnce(&mut Ui)) {
+    crate::CentralPanel::default()
+        .frame(crate::Frame::NONE.fill(p.sidebar))
         .show(ctx, |ui| {
-            let r = ui.available_rect_before_wrap().shrink2(egui::vec2(9., 1.));
-            let panel = egui::Frame::NONE
-                .fill(p.bg)
-                .corner_radius(12)
-                .stroke(Stroke::new(hairline_width(ui), mix(p.bg, p.text, 0.065)))
-                .shadow(egui::epaint::Shadow {
-                    offset: [0, 2],
-                    blur: 6,
-                    spread: 0,
-                    color: Color32::from_black_alpha(if p.dark { 32 } else { 12 }),
-                });
+            let spacing = SurfaceSpacing::COMPACT;
+            let r = spacing.sheet(ui.available_rect_before_wrap());
+            let panel = Elevation::Panel.frame(p, p.bg, ctx.pixels_per_point());
             ui.painter().add(panel.paint(r));
-            let bounds = r.shrink2(egui::vec2(19., 17.));
-            let mut page = ui.new_child(egui::UiBuilder::new().max_rect(bounds));
+            let bounds = r.shrink2(spacing.padding);
+            let mut page = ui.new_child(crate::UiBuilder::new().max_rect(bounds));
             page.shrink_clip_rect(bounds.expand(3.));
             contents(&mut page);
         });
@@ -340,7 +312,7 @@ pub struct TaskHeading<'a> {
     pub title: &'a str,
     pub detail: Option<&'a str>,
     pub ratio: Option<f32>,
-    pub font: egui::FontId,
+    pub font: crate::FontId,
 }
 
 pub fn task_heading(ui: &mut Ui, p: &Pal, h: f32, heading: TaskHeading<'_>) {
@@ -352,8 +324,8 @@ pub fn task_heading(ui: &mut Ui, p: &Pal, h: f32, heading: TaskHeading<'_>) {
         ratio,
         font,
     } = heading;
-    let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), Sense::hover());
-    let tile = Rect::from_center_size(r.left_center() + egui::vec2(19., 0.), Vec2::splat(38.));
+    let (r, resp) = ui.allocate_exact_size(crate::vec2(ui.available_width(), h), Sense::hover());
+    let tile = Rect::from_center_size(r.left_center() + crate::vec2(19., 0.), Vec2::splat(38.));
     task_symbol(ui, p, tile, icon, color);
     let x = tile.right() + 12.;
     let center = r.center().y;
@@ -363,7 +335,7 @@ pub fn task_heading(ui: &mut Ui, p: &Pal, h: f32, heading: TaskHeading<'_>) {
             r.right_center(),
             Align2::RIGHT_CENTER,
             amount,
-            egui::FontId::new(22., font.family.clone()),
+            crate::FontId::new(22., font.family.clone()),
             p.accent,
         );
         value.left() - 14.
@@ -381,7 +353,7 @@ pub fn task_heading(ui: &mut Ui, p: &Pal, h: f32, heading: TaskHeading<'_>) {
         p.text,
     );
     if let Some(detail) = detail {
-        let font = egui::FontId::proportional(12.);
+        let font = crate::FontId::proportional(12.);
         let content = compact_destination(ui, detail, &font, width);
         truncated |= content != detail;
         ui.painter().text(
@@ -402,41 +374,41 @@ pub fn task_heading(ui: &mut Ui, p: &Pal, h: f32, heading: TaskHeading<'_>) {
 }
 
 pub fn task_header(
-    ctx: &egui::Context,
-    logo: egui::TextureId,
+    ctx: &crate::Context,
+    logo: crate::TextureId,
     title: &str,
-    font: egui::FontId,
+    font: crate::FontId,
     p: &Pal,
     close: impl FnOnce(&mut Ui, Rect) -> bool,
 ) -> bool {
     let (bg, fg) = (p.sidebar, p.text2);
-    egui::TopBottomPanel::top("task-title")
+    crate::TopBottomPanel::top("task-title")
         .show_separator_line(false)
         .exact_height(TITLE_H)
-        .frame(egui::Frame::NONE.fill(bg))
+        .frame(crate::Frame::NONE.fill(bg))
         .show(ctx, |ui| {
             let bar =
                 Rect::from_min_size(ui.min_rect().min, Vec2::new(ui.available_width(), TITLE_H));
             let close_rect = bar.with_min_x(bar.right() - 46.);
             let drag = ui.interact(
                 bar.with_max_x(close_rect.left()),
-                egui::Id::new("task-title-drag"),
+                crate::Id::new("task-title-drag"),
                 Sense::click_and_drag(),
             );
-            if drag.drag_started_by(egui::PointerButton::Primary) {
-                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            if drag.drag_started_by(crate::PointerButton::Primary) {
+                ctx.send_viewport_cmd(crate::ViewportCommand::StartDrag);
             }
             let painter = ui.painter();
             painter.image(
                 logo,
-                Rect::from_center_size(bar.left_center() + egui::vec2(PAD, 0.), Vec2::splat(22.)),
-                Rect::from_min_max(Pos2::ZERO, egui::pos2(1., 1.)),
+                Rect::from_center_size(bar.left_center() + crate::vec2(PAD, 0.), Vec2::splat(22.)),
+                Rect::from_min_max(Pos2::ZERO, crate::pos2(1., 1.)),
                 Color32::WHITE,
             );
             painter
                 .with_clip_rect(bar.with_max_x(close_rect.left() - 4.))
                 .text(
-                    bar.left_center() + egui::vec2(38., 0.),
+                    bar.left_center() + crate::vec2(38., 0.),
                     Align2::LEFT_CENTER,
                     title,
                     font,
@@ -446,14 +418,14 @@ pub fn task_header(
         })
         .inner
 }
-pub fn task_footer(ctx: &egui::Context, height: f32, p: &Pal, contents: impl FnOnce(&mut Ui)) {
-    egui::TopBottomPanel::bottom("task-foot")
+pub fn task_footer(ctx: &crate::Context, height: f32, p: &Pal, contents: impl FnOnce(&mut Ui)) {
+    crate::TopBottomPanel::bottom("task-foot")
         .show_separator_line(false)
         .exact_height(height)
         .frame(
-            egui::Frame::new()
+            crate::Frame::new()
                 .fill(p.sidebar)
-                .inner_margin(egui::Margin {
+                .inner_margin(crate::Margin {
                     left: PAD as i8,
                     right: PAD as i8,
                     top: 0,
@@ -463,7 +435,7 @@ pub fn task_footer(ctx: &egui::Context, height: f32, p: &Pal, contents: impl FnO
         .show(ctx, |ui| {
             ui.allocate_ui_with_layout(
                 Vec2::new(ui.available_width(), height - 1.0),
-                egui::Layout::left_to_right(egui::Align::Center),
+                crate::Layout::left_to_right(crate::Align::Center),
                 contents,
             );
         });
@@ -474,7 +446,7 @@ const MENU_GAP: f32 = 5.;
 const MENU_RADIUS: u8 = 9;
 
 pub struct Dropdown<'a> {
-    pub id: egui::Id,
+    pub id: crate::Id,
     pub width: f32,
     pub height: f32,
     pub title: &'a str,
@@ -517,7 +489,7 @@ fn placement(
         (screen.right() - width - 4.).max(screen.left() + 4.),
     );
     let anchor = r
-        .expand2(egui::vec2(0., gap))
+        .expand2(crate::vec2(0., gap))
         .with_min_x(left)
         .with_max_x(left + width);
     MenuPlacement { up, height, anchor }
@@ -530,7 +502,7 @@ impl Dropdown<'_> {
         p: &Pal,
         value: impl FnOnce(&Ui, Rect),
         menu: impl FnOnce(&mut Ui),
-    ) -> egui::Response {
+    ) -> crate::Response {
         let Self {
             id,
             width,
@@ -538,9 +510,9 @@ impl Dropdown<'_> {
             title,
             search,
         } = self;
-        let (r, resp) = ui.allocate_exact_size(egui::vec2(width, CONTROL_H), Sense::click());
+        let (r, resp) = ui.allocate_exact_size(crate::vec2(width, CONTROL_H), Sense::click());
         resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, ui.is_enabled(), title)
+            crate::WidgetInfo::labeled(crate::WidgetType::ComboBox, ui.is_enabled(), title)
         });
         if resp.clicked() {
             ui.memory_mut(|m| m.toggle_popup(id));
@@ -569,7 +541,7 @@ impl Dropdown<'_> {
         value(ui, r);
         chevron(
             ui,
-            r.right_center() - egui::vec2(17., 0.),
+            r.right_center() - crate::vec2(17., 0.),
             mix(p.text2, p.accent, hover),
             1. + phase * 2.,
         );
@@ -581,20 +553,20 @@ impl Dropdown<'_> {
             phase,
         }
         .show(ui, p, &resp, menu);
-        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        resp.on_hover_cursor(crate::CursorIcon::PointingHand)
     }
 }
 
 /// Fields and compact action menus share one popup surface and placement policy.
 pub struct MenuPanel {
-    pub id: egui::Id,
+    pub id: crate::Id,
     pub width: f32,
     pub height: f32,
     pub search: bool,
     pub phase: f32,
 }
 impl MenuPanel {
-    pub fn show(self, ui: &mut Ui, p: &Pal, resp: &egui::Response, menu: impl FnOnce(&mut Ui)) {
+    pub fn show(self, ui: &mut Ui, p: &Pal, resp: &crate::Response, menu: impl FnOnce(&mut Ui)) {
         let Self {
             id,
             width,
@@ -610,6 +582,7 @@ impl MenuPanel {
             ui.memory_mut(|m| m.close_popup());
         } else {
             let screen = ui.ctx().screen_rect();
+            let phase = if ui.ctx().compositor() { 1. } else { phase };
             let layout = placement(
                 screen,
                 ui.clip_rect(),
@@ -619,61 +592,48 @@ impl MenuPanel {
                 phase,
             );
             let side = if layout.up {
-                egui::AboveOrBelow::Above
+                crate::AboveOrBelow::Above
             } else {
-                egui::AboveOrBelow::Below
+                crate::AboveOrBelow::Below
             };
             // A separate anchor keeps the original hit rect and focus outline fixed.
             let mut anchor = resp.clone();
             anchor.rect = layout.anchor;
-            let mut host = ui.new_child(egui::UiBuilder::new().id_salt(id));
-            host.spacing_mut().menu_margin = egui::Margin::same(MENU_PAD);
+            let mut host = ui.new_child(crate::UiBuilder::new().id_salt(id));
+            host.spacing_mut().menu_margin = crate::Margin::same(MENU_PAD);
             let style = host.visuals_mut();
             style.popup_shadow = Default::default();
             style.window_fill = Color32::TRANSPARENT;
             style.window_stroke = Stroke::NONE;
-            egui::popup::popup_above_or_below_widget(
+            crate::popup::popup_above_or_below_widget(
                 &host,
                 id,
                 &anchor,
                 side,
-                egui::PopupCloseBehavior::CloseOnClickOutside,
+                crate::PopupCloseBehavior::CloseOnClickOutside,
                 |ui| {
                     let pad = f32::from(MENU_PAD);
                     ui.visuals_mut().window_fill = p.card;
                     ui.set_width((layout.anchor.width() - 2. * pad).max(1.));
                     ui.spacing_mut().item_spacing.y = 0.;
                     ui.spacing_mut().scroll.floating_allocated_width = 0.;
+                    ui.set_transition(motion::Motion::Menu.menu(id, layout.up));
                     ui.multiply_opacity(0.24 + 0.76 * phase);
                     let painter = ui.painter().with_clip_rect(screen);
-                    let shade = painter.add(egui::Shape::Noop);
-                    let shell = painter.add(egui::Shape::Noop);
+                    let shell = painter.add(crate::Shape::Noop);
                     if search {
                         menu(ui);
                     } else {
-                        egui::ScrollArea::vertical()
+                        crate::ScrollArea::vertical()
                             .auto_shrink([false, true])
                             .max_height(layout.height)
                             .show(ui, menu);
                     }
                     let bounds = ui.min_rect().expand(pad);
-                    let shadow = egui::epaint::Shadow {
-                        offset: [0, if layout.up { -3 } else { 3 }],
-                        blur: 15,
-                        spread: 0,
-                        color: p.shadow,
-                    };
-                    painter.set(shade, shadow.as_shape(bounds, MENU_RADIUS));
-                    painter.set(
-                        shell,
-                        egui::epaint::RectShape::new(
-                            bounds,
-                            MENU_RADIUS,
-                            p.card,
-                            Stroke::new(hairline_width(ui), p.border),
-                            StrokeKind::Inside,
-                        ),
-                    );
+                    let frame = Elevation::Floating
+                        .frame(p, p.card, painter.pixels_per_point())
+                        .corner_radius(MENU_RADIUS);
+                    painter.set(shell, frame.paint(bounds));
                     motion::remember_menu(ui, id, r, bounds, shell);
                 },
             );
@@ -682,14 +642,14 @@ impl MenuPanel {
 }
 #[test]
 fn menu_avoids_fixed_footer_without_clipping_filter_menus() {
-    let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 820.));
+    let screen = Rect::from_min_size(crate::Pos2::ZERO, crate::vec2(800., 820.));
     let pane = screen.with_min_y(125.).with_max_y(710.);
-    let r = Rect::from_min_size(egui::pos2(430., 648.), egui::vec2(320., CONTROL_H));
+    let r = Rect::from_min_size(crate::pos2(430., 648.), crate::vec2(320., CONTROL_H));
     let height = 2. * MENU_ROW;
     let menu = placement(screen, pane, r, height, r.width(), 1.);
     assert!(menu.up);
     assert_eq!(menu.height, height);
-    let filter = r.translate(egui::vec2(0., -570.));
+    let filter = r.translate(crate::vec2(0., -570.));
     let menu = placement(screen, filter, filter, height, filter.width(), 1.);
     assert!(!menu.up);
     assert_eq!(menu.height, height);
@@ -698,9 +658,9 @@ fn menu_avoids_fixed_footer_without_clipping_filter_menus() {
 #[test]
 fn menus_preserve_gap_and_flip_within_the_viewport() {
     for h in [384., 580., 820.] {
-        let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(520., h));
+        let screen = Rect::from_min_size(crate::Pos2::ZERO, crate::vec2(520., h));
         for y in [18., h / 2., h - 72.] {
-            let r = Rect::from_min_size(egui::pos2(22., y), egui::vec2(300., CONTROL_H));
+            let r = Rect::from_min_size(crate::pos2(22., y), crate::vec2(300., CONTROL_H));
             let pos = placement(screen, screen, r, 8. * MENU_ROW, r.width(), 1.);
             let full = pos.height + 2. * f32::from(MENU_PAD);
             let top = if pos.up {
@@ -727,8 +687,8 @@ pub fn start_button(
     enabled: bool,
     bg: Color32,
     fg: Color32,
-    font: egui::FontId,
-) -> egui::Response {
+    font: crate::FontId,
+) -> crate::Response {
     let (rect, response) = ui.allocate_exact_size(
         START,
         if enabled {
@@ -754,7 +714,7 @@ pub fn start_button(
             0.08 * h
         }),
     );
-    let c = rect.center() - egui::vec2(19., 0.);
+    let c = rect.center() - crate::vec2(19., 0.);
     icons::animated_icon(
         painter,
         c,
@@ -769,23 +729,23 @@ pub fn start_button(
         },
     );
     painter.text(
-        rect.center() + egui::vec2(9., 0.),
+        rect.center() + crate::vec2(9., 0.),
         Align2::CENTER_CENTER,
         "开始",
         font,
         fg,
     );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, "开始"));
+    response.widget_info(|| crate::WidgetInfo::labeled(crate::WidgetType::Button, enabled, "开始"));
     if enabled {
-        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+        response.on_hover_cursor(crate::CursorIcon::PointingHand)
     } else {
         response
     }
 }
 pub fn field_content(rect: Rect, pad: f32, right: f32) -> Rect {
     Rect::from_min_max(
-        egui::pos2(rect.left() + pad, rect.top() + 5.),
-        egui::pos2(right.max(rect.left() + pad), rect.bottom() - 5.),
+        crate::pos2(rect.left() + pad, rect.top() + 5.),
+        crate::pos2(right.max(rect.left() + pad), rect.bottom() - 5.),
     )
 }
 
@@ -797,30 +757,30 @@ pub fn password(
     value: &mut String,
     visible: &mut bool,
     hint: &str,
-    font: egui::FontId,
-) -> egui::Response {
+    font: crate::FontId,
+) -> crate::Response {
     let id = ui.next_auto_id().with("password");
     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), CONTROL_H), Sense::hover());
     let inner = field_content(r, TEXT_INSET, r.right() - 36.);
     ui.painter().rect_filled(r, RADIUS, p.card);
     let mut field = ui.new_child(
-        egui::UiBuilder::new()
+        crate::UiBuilder::new()
             .id_salt(id)
             .max_rect(inner)
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            .layout(crate::Layout::left_to_right(crate::Align::Center)),
     );
     field.shrink_clip_rect(inner);
     let response = field.add(
-        egui::TextEdit::singleline(value)
+        crate::TextEdit::singleline(value)
             .id(id)
             .frame(false)
             .margin(0.)
-            .vertical_align(egui::Align::Center)
+            .vertical_align(crate::Align::Center)
             .font(font)
             .text_color(p.text)
             .password(!*visible)
             .desired_width(f32::INFINITY)
-            .hint_text(egui::RichText::new(hint).color(p.text3)),
+            .hint_text(crate::RichText::new(hint).color(p.text3)),
     );
     reveal(ui, p, r, visible);
     let t = motion::state(
@@ -845,7 +805,9 @@ pub fn reveal(ui: &mut Ui, p: &Pal, field: Rect, visible: &mut bool) {
     } else {
         "显示密码"
     };
-    res.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
+    res.widget_info(|| {
+        crate::WidgetInfo::labeled(crate::WidgetType::Button, ui.is_enabled(), label)
+    });
     let painter = ui.painter();
     let hover = motion::state(
         ui.ctx(),
@@ -854,7 +816,7 @@ pub fn reveal(ui: &mut Ui, p: &Pal, field: Rect, visible: &mut bool) {
         motion::Motion::Hover,
     );
     if hover > 0. {
-        painter.rect_filled(r, RADIUS, p.hover.gamma_multiply(hover));
+        feedback::hover_surface(painter, p, r, hover);
     }
     let color = mix(p.text2, p.text, if *visible { 1. } else { hover });
     icons::animated_icon(
@@ -870,7 +832,7 @@ pub fn reveal(ui: &mut Ui, p: &Pal, field: Rect, visible: &mut bool) {
         1.35,
         motion::icon_intent(&res),
     );
-    res.on_hover_cursor(egui::CursorIcon::PointingHand)
+    res.on_hover_cursor(crate::CursorIcon::PointingHand)
         .on_hover_text(label);
 }
 
@@ -880,15 +842,15 @@ pub fn check_cell(
     value: &mut bool,
     label: &str,
     width: f32,
-    font: egui::FontId,
-) -> egui::Response {
+    font: crate::FontId,
+) -> crate::Response {
     let (r, mut resp) = ui.allocate_exact_size(Vec2::new(width, 26.), Sense::click());
     if resp.clicked() {
         *value = !*value;
         resp.mark_changed();
     }
     resp.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *value, label)
+        crate::WidgetInfo::selected(crate::WidgetType::Checkbox, ui.is_enabled(), *value, label)
     });
     let t = motion::state(
         ui.ctx(),
@@ -908,7 +870,7 @@ pub fn check_cell(
     let enabled = ui.is_enabled();
     let accent = if enabled { p.accent } else { p.text3 };
     let ink = mix(p.text3, accent, t.max(h));
-    painter.rect_filled(r, RADIUS, p.hover.gamma_multiply(h));
+    feedback::hover_surface(painter, p, r, h);
     painter.rect_filled(square, 4, mix(p.card, accent, t));
     painter.rect_stroke(square, 4, Stroke::new(1_f32, ink), StrokeKind::Inside);
     if t > 0. {
@@ -932,5 +894,11 @@ pub fn check_cell(
     if resp.has_focus() {
         painter.rect_stroke(r, RADIUS, Stroke::new(1_f32, p.accent), StrokeKind::Inside);
     }
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    resp.on_hover_cursor(crate::CursorIcon::PointingHand)
 }
+
+pub mod buttons;
+pub mod slider;
+pub mod theme;
+
+pub mod feedback;

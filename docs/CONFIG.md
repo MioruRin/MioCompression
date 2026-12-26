@@ -95,6 +95,8 @@ if ($LASTEXITCODE -ne 0) { throw "解压失败，退出码 $LASTEXITCODE" }
 
 `%APPDATA%\MioCompression\ui.cfg` 使用 UTF-8，每行一个 `key=value`，`#` 表示注释。建议先完全退出程序并备份原文件。要恢复默认，可将文件改名后重新启动。首次运行可能迁移旧版 `PackForge\ui.cfg`。
 
+在「设置 → 性能与引擎 → 界面渲染」调整渲染方式、图形设备与帧率上限。渲染方式和设备在下次启动时改变，帧率上限即时生效。软件模式隐藏设备选项，保留上次选择。独立自解压默认使用自动模式。
+
 以下为配置对象的默认值。布尔值采用 `1` 开、`0` 关。界面可能按硬件、已选格式和窗口尺寸调整最终显示。
 
 | 键 | 默认值 | 作用 |
@@ -102,6 +104,9 @@ if ($LASTEXITCODE -ne 0) { throw "解压失败，退出码 $LASTEXITCODE" }
 | `schema_version` | `1` | 缺省按版本 1 读取。遇到更高版本时回到默认配置。 |
 | `windows_accent` | `0` | 1 跟随 Windows 主题色，0 使用黑白基础配色。旧版的 palette 名称不再生效。 |
 | `file_icons` | `box` | Windows 归档图标。box 为 Mio 归档盒，zipper 为折角拉链，book 为精装书脊，parcel 为封箱纸带。可在「设置 → 外观」中切换，不修改默认打开方式。 |
+| `render_mode` | `auto` | `auto` 优先硬件，失败时回退到系统 WARP。`hardware` 强制硬件，初始化失败时询问是否仅本次使用软件模式。`warp` 使用系统软件设备。 |
+| `gpu_adapter` | 留空 | 由 Windows 分配。手动选择后保存设备标识。显卡不可用时可改回系统分配。 |
+| `frame_limit` | `0` | 跟随当前显示器刷新率。可选 30、60、90、120、144、165、240 帧上限，仍受显示器限制。静止时按需唤醒。 |
 | `animations` | `1` | 0 关闭界面动画。Windows 禁用动画时优先遵从系统设置。 |
 | `custom_colors` | `0` | 1 启用自定义。关闭或选择预设时保留已保存的颜色。 |
 | `colors_<模式>_<范围>` | 未设置 | 模式为 light 或 dark。范围为 global、compress、extract、archive、tasks、quick、vault、settings。依次保存页面背景、侧栏背景、主按钮、开关与标记四个六位 RGB 色值，逗号分隔。缺失或无效时沿用全局或预设。 |

@@ -177,6 +177,7 @@ impl App {
     }
 
     fn inputs_removed(&mut self) {
+        self.ui.page_labels.clear();
         let f = &mut self.files;
         let ext: HashSet<_> = f.ext_inputs.iter().collect();
         let comp: HashSet<_> = f.comp_inputs.iter().collect();
@@ -223,7 +224,7 @@ impl App {
     ///
     /// 归档本身也能压：输出名由 `out_file_name` 避开同名，
     /// 所以「把 zip 再压一层」和「把压缩包和普通文件一起压」都走得通。
-    pub(super) fn compress_now(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
+    pub(super) fn compress_now(&mut self, ctx: &mioui::Context, paths: Vec<PathBuf>) {
         if paths.is_empty() {
             return;
         }
@@ -278,7 +279,7 @@ impl App {
     }
 
     /// 解压页的归档内容预览：输入只有单个归档时读一次目录结构并缓存。
-    pub(super) fn ensure_preview(&mut self, ctx: &egui::Context) {
+    pub(super) fn ensure_preview(&mut self, ctx: &mioui::Context) {
         // 收后台批次：大归档边扫边填，不阻塞界面
         if let Some(rx) = self.files.preview_rx.take() {
             let mut keep = None;
@@ -352,7 +353,7 @@ impl App {
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
     }
 
-    pub(super) fn take_dropped(&mut self, ctx: &egui::Context) {
+    pub(super) fn take_dropped(&mut self, ctx: &mioui::Context) {
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files

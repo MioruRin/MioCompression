@@ -1,9 +1,9 @@
 #![windows_subsystem = "windows"]
-use eframe::egui;
+#[cfg(feature = "shot")]
+#[path = "../../shared/capture.rs"]
+mod capture;
+use mioui::design as controls;
 use std::path::PathBuf;
-#[path = "../../shared/controls.rs"]
-#[allow(dead_code)]
-mod controls;
 mod fields;
 mod job;
 mod unpack;
@@ -12,7 +12,7 @@ use job::Job;
 use unpack::{Choice, Package, Work};
 
 struct App {
-    logo: egui::TextureHandle,
+    logo: mioui::TextureHandle,
     caption: String,
     path: PathBuf,
     dest: String,
@@ -23,7 +23,7 @@ struct App {
     job: Job,
 }
 
-fn main() -> eframe::Result<()> {
+fn main() -> mioui::desktop::Result<()> {
     let path = std::env::current_exe().unwrap();
     #[cfg(feature = "shot")]
     let path = std::env::var_os("MIO_SFX_SAMPLE")
@@ -52,11 +52,11 @@ fn main() -> eframe::Result<()> {
     };
     let title = caption.clone();
     let height = if pkg.encrypted { 430. } else { 366. };
-    eframe::run_native(
+    mioui::desktop::run_native(
         &title,
-        eframe::NativeOptions {
-            viewport: egui::ViewportBuilder::default()
-                .with_icon(egui::IconData {
+        mioui::desktop::NativeOptions {
+            viewport: mioui::ViewportBuilder::default()
+                .with_icon(mioui::IconData {
                     rgba: pkg.icon.clone(),
                     width: 64,
                     height: 64,
@@ -66,15 +66,16 @@ fn main() -> eframe::Result<()> {
                 .with_inner_size([520., height]),
             ..Default::default()
         },
+        mioui::raster::direct2d(mioui::render::Options::default()),
         Box::new(move |cc| {
-            let ctx = &cc.egui_ctx;
+            let ctx = &cc.context;
 
-            let mut fonts = egui::FontDefinitions::default();
+            let mut fonts = mioui::FontDefinitions::default();
             controls::system_body(&mut fonts);
             ctx.set_fonts(fonts);
             let logo = ctx.load_texture(
                 "task-logo",
-                egui::ColorImage::from_rgba_unmultiplied([64, 64], &pkg.icon),
+                mioui::ColorImage::from_rgba_unmultiplied([64, 64], &pkg.icon),
                 Default::default(),
             );
             Ok(Box::new(App {

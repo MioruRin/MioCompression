@@ -8,7 +8,7 @@ const ROW_H: f32 = 44.;
 /// 点遮罩 = **完全忽略**：不关弹窗，也不当作任何一种选择。弹窗要么等用户点按钮，
 /// 要么（能取消的那几种）按 Esc 关掉。遮罩只负责吞掉点击，底下的页面不该被误触。
 pub(super) fn modal<R>(
-    ctx: &egui::Context,
+    ctx: &mioui::Context,
     p: &Pal,
     id: &str,
     size: Vec2,
@@ -24,7 +24,7 @@ pub(super) fn modal<R>(
     out
 }
 
-pub(super) fn pw_add_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
+pub(super) fn pw_add_modal(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     let Some(mut ed) = app.pw.pw_edit.take() else {
         return;
     };
@@ -55,7 +55,7 @@ pub(super) fn pw_add_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 ui,
                 p,
                 ui.available_width(),
-                egui::TextEdit::singleline(&mut ed.note).hint_text("例如，工作资料备份"),
+                mioui::TextEdit::singleline(&mut ed.note).hint_text("例如，工作资料备份"),
             )
         });
         if let Some(e) = &ed.error {
@@ -115,7 +115,7 @@ pub(super) fn pw_add_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
 ///
 /// 这是「任务卡住等拍板」，画在**任务窗口**的 ctx 里（见 `task_modals`），
 /// 不跟着主窗口走——用户的眼睛在任务窗口上。
-pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
+pub(super) fn pw_ask_modal(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     let Some(mut ask) = app.pw.pw_ask.take() else {
         return;
     };
@@ -194,7 +194,7 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
         let row = sk.rect(0., 111., 180., 26.);
         if sk
             .ui
-            .scope_builder(egui::UiBuilder::new().max_rect(row), |ui| {
+            .scope_builder(mioui::UiBuilder::new().max_rect(row), |ui| {
                 widgets::check(ui, p, &mut ask.save, "记住密码")
             })
             .inner
@@ -220,13 +220,13 @@ pub(super) fn pw_ask_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 p.text3,
             );
             let nr = sk.rect(0.0, 156.0, 380.0, 34.0);
-            let nte = egui::TextEdit::singleline(&mut ask.note)
-                .id(egui::Id::new("pw_ask_note"))
+            let nte = mioui::TextEdit::singleline(&mut ask.note)
+                .id(mioui::Id::new("pw_ask_note"))
                 .frame(false)
                 .font(theme::ui(13.0))
                 .text_color(p.text)
                 .desired_width(f32::INFINITY)
-                .margin(egui::Margin::same(0));
+                .margin(mioui::Margin::same(0));
             widgets::fixed_edit(sk.ui, p, nr, nr.shrink2(Vec2::new(10.0, 6.0)), nte);
         }
 
@@ -358,7 +358,7 @@ fn password_rows(
     opened: u64,
 ) -> Option<usize> {
     let p = sk.pal;
-    let key = egui::Id::new((id, "visible"));
+    let key = mioui::Id::new((id, "visible"));
     let mut visible = sk.ui.data(|d| d.get_temp::<u64>(key) == Some(opened));
     let eye = Rect::from_min_size(list.min - Vec2::new(0., 34.), Vec2::new(list.width(), 34.));
     widgets::reveal(sk.ui, p, eye, &mut visible);
@@ -377,13 +377,16 @@ fn password_rows(
         let e = &entries[i];
         let resp = sk
             .ui
-            .interact(r.intersect(list), egui::Id::new((id, i)), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
+            .interact(r.intersect(list), mioui::Id::new((id, i)), Sense::click())
+            .on_hover_cursor(mioui::CursorIcon::PointingHand);
         let hot = resp.hovered() || resp.has_focus();
-        if hot {
-            painter.rect_filled(r, 0., p.hover);
-        }
-        painter.hline(r.x_range(), r.top(), egui::Stroke::new(1., p.divider));
+        widgets::Feedback::for_response(&resp, false).paint(
+            &painter,
+            p,
+            r,
+            widgets::SurfaceRole::Action,
+        );
+        painter.hline(r.x_range(), r.top(), mioui::Stroke::new(1., p.divider));
         let y = r.center().y;
         let left = r.left() + 8.;
         let note = e.note.trim();
@@ -442,7 +445,7 @@ fn password_rows(
     picked
 }
 
-pub(super) fn pw_pick_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
+pub(super) fn pw_pick_modal(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     if !app.pw.picker {
         return;
     }
@@ -452,7 +455,7 @@ pub(super) fn pw_pick_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
     let mut chosen = None;
     let mut close = false;
     modal(ctx, p, "pw_pick", size, |sk| {
-        sk.icon(egui::pos2(9., 11.), 18., Ic::Lock, p.text, 1.6, p.card);
+        sk.icon(mioui::pos2(9., 11.), 18., Ic::Lock, p.text, 1.6, p.card);
         sk.text(
             28.,
             11.,
@@ -513,7 +516,7 @@ pub(super) fn pw_pick_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
 /// 任务进行中关闭主窗口的确认框。
 ///
 /// 「继续运行」是主键，贴右缘；「取消任务并退出」在它左边。Esc 等同继续运行。
-pub(super) fn close_confirm_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
+pub(super) fn close_confirm_modal(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     if !app.ui.confirm_close {
         return;
     }
@@ -537,7 +540,7 @@ pub(super) fn close_confirm_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
         );
         let r = sk.rect(0., 78., 400., 34.);
         let mut row = widgets::pane(sk.ui, "cancel-actions", r);
-        row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        row.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
             if widgets::button(ui, p, "继续运行", Some(Ic::Play), true, true, 34.).clicked() {
                 app.ui.confirm_close = false;
             }
@@ -552,7 +555,7 @@ pub(super) fn close_confirm_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
     }
 }
 
-pub(super) fn conflict_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
+pub(super) fn conflict_modal(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     let Some(req) = app.task.conflict.clone() else {
         return;
     };
@@ -597,7 +600,7 @@ pub(super) fn conflict_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
         // 文件名与目录都可能很长：按卡片内宽截断，别让文字顶出灰条
         if widgets::source_label(sk.ui, p, fr, widgets::file_icon(&name, false), &name, &dir) {
             sk.ui
-                .interact(fr, sk.ui.id().with("conflict-file"), egui::Sense::hover())
+                .interact(fr, sk.ui.id().with("conflict-file"), mioui::Sense::hover())
                 .on_hover_text(req.path.display().to_string());
         }
         let apply_label = if req.compress {
@@ -607,14 +610,14 @@ pub(super) fn conflict_modal(app: &mut App, ctx: &egui::Context, p: &Pal) {
         };
         let row = sk.rect(0., 133., 260., 26.);
         sk.ui
-            .scope_builder(egui::UiBuilder::new().max_rect(row), |ui| {
+            .scope_builder(mioui::UiBuilder::new().max_rect(row), |ui| {
                 widgets::check(ui, p, &mut apply, apply_label)
             });
 
         // 底栏按钮统一靠右（内容区宽 430）：取消 · 跳过 · 覆盖（主键贴右缘）
         let area = sk.rect(0., 184., 430., 36.);
         let mut buttons = widgets::pane(sk.ui, "conflict-actions", area);
-        buttons.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        buttons.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
             if widgets::button(ui, p, "跳过", None, true, true, 34.).clicked() {
                 act = Some(engine::ConflictAct::Skip);
             }

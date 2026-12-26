@@ -84,7 +84,7 @@ pub(super) struct Extensions {
 }
 
 impl Extensions {
-    fn update(&mut self, path: PathBuf, pw: Option<String>, ctx: &egui::Context) {
+    fn update(&mut self, path: PathBuf, pw: Option<String>, ctx: &mioui::Context) {
         if self.ready {
             return;
         }
@@ -122,7 +122,7 @@ impl Extensions {
             .filter(|s| s.contains(&q) || (s.is_empty() && "无扩展名".contains(&q)))
             .collect()
     }
-    fn show(&mut self, ui: &mut egui::Ui, p: &Pal, selected: &mut String) {
+    fn show(&mut self, ui: &mut mioui::Ui, p: &Pal, selected: &mut String) {
         let label = |s: &str| match s {
             "" => "全部类型".to_owned(),
             "." => "无扩展名".to_owned(),
@@ -144,7 +144,7 @@ impl Extensions {
                 widgets::line_edit(
                     ui,
                     p,
-                    egui::TextEdit::singleline(&mut self.search)
+                    mioui::TextEdit::singleline(&mut self.search)
                         .hint_text("搜索扩展名")
                         .margin(theme::FIELD_PAD)
                         .desired_width(f32::INFINITY),
@@ -161,7 +161,7 @@ impl Extensions {
                 }
                 ui.spacing_mut().item_spacing.y = 0.;
                 let mut picked = None;
-                egui::ScrollArea::vertical()
+                mioui::ScrollArea::vertical()
                     .id_salt(("extensions", &self.search))
                     .max_height((room - 64.).min(8. * widgets::MENU_ROW))
                     .show_rows(ui, widgets::MENU_ROW, keys.len() + 1, |ui, range| {
@@ -198,19 +198,18 @@ impl Extensions {
     }
 }
 
-pub(super) fn bar(app: &mut App, ctx: &egui::Context, p: &Pal) {
+pub(super) fn bar(app: &mut App, ctx: &mioui::Context, p: &Pal) {
     let phase = widgets::panel_motion(ctx, "archive-filter-height", app.pv.filters.expanded);
     if phase <= 0. {
         return;
     }
-    egui::TopBottomPanel::top("archive-tools")
-        .resizable(false)
+    mioui::TopBottomPanel::top("archive-tools")
         .show_separator_line(false)
         .exact_height(48. * phase)
         .frame(
-            egui::Frame::new()
+            mioui::Frame::new()
                 .fill(p.sidebar)
-                .inner_margin(egui::Margin::symmetric(theme::PAGE_INSET as i8, 0)),
+                .inner_margin(mioui::Margin::symmetric(theme::PAGE_INSET as i8, 0)),
         )
         .show(ctx, |ui| {
             // 控件保持原高，随面板下沿滑入，裁剪区外不接收点击。
@@ -218,7 +217,7 @@ pub(super) fn bar(app: &mut App, ctx: &egui::Context, p: &Pal) {
             let mut row = bounds;
             row.max.y -= 8.;
             row.min.y = row.max.y - 32.;
-            let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(row));
+            let ui = &mut ui.new_child(mioui::UiBuilder::new().max_rect(row));
             ui.shrink_clip_rect(bounds);
             if !app.pv.filters.expanded {
                 ui.disable();
@@ -234,12 +233,12 @@ pub(super) fn bar(app: &mut App, ctx: &egui::Context, p: &Pal) {
             let f = &mut app.pv.filters;
             let before = f.clone();
             ui.spacing_mut().item_spacing =
-                egui::vec2(if bounds.width() < 804. { 5. } else { 9. }, 6.);
+                mioui::vec2(if bounds.width() < 804. { 5. } else { 9. }, 6.);
             ui.horizontal(|ui| {
                 app.pv.extensions.show(ui, p, &mut f.ext);
                 ui.add_space(6.);
                 ui.label(
-                    egui::RichText::new("大小 (MiB)")
+                    mioui::RichText::new("大小 (MiB)")
                         .font(theme::ui(12.))
                         .color(p.text2),
                 );
@@ -248,21 +247,21 @@ pub(super) fn bar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                 widgets::integer_field(ui, p, &mut f.max, 0..=100000000, 70., "最大");
                 ui.add_space(6.);
                 ui.label(
-                    egui::RichText::new("最近")
+                    mioui::RichText::new("最近")
                         .font(theme::ui(12.))
                         .color(p.text2),
                 );
                 widgets::integer_field(ui, p, &mut f.days, 0..=36500, 62., "不限");
                 ui.label(
-                    egui::RichText::new("天")
+                    mioui::RichText::new("天")
                         .font(theme::ui(12.))
                         .color(p.text2),
                 );
                 ui.add_space(6.);
                 let mut sorting = (f.order, f.reverse);
                 ui.allocate_ui_with_layout(
-                    egui::vec2(118., theme::CONTROL_H),
-                    egui::Layout::top_down(egui::Align::Min),
+                    mioui::vec2(118., theme::CONTROL_H),
+                    mioui::Layout::top_down(mioui::Align::Min),
                     |ui| {
                         widgets::choice(
                             ui,
@@ -283,7 +282,7 @@ pub(super) fn bar(app: &mut App, ctx: &egui::Context, p: &Pal) {
                     },
                 );
                 (f.order, f.reverse) = sorting;
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.with_layout(mioui::Layout::right_to_left(mioui::Align::Center), |ui| {
                     if widgets::quiet_action(ui, p, "重置", false).clicked() {
                         *f = Filters {
                             expanded: true,
@@ -318,7 +317,7 @@ fn archive_extensions_include_nested_files_and_ignore_case() {
         .unwrap();
     zip.finish().unwrap();
     let mut catalog = Extensions::default();
-    catalog.update(path.clone(), None, &egui::Context::default());
+    catalog.update(path.clone(), None, &mioui::Context::default());
     let (values, complete) = catalog
         .rx
         .take()
@@ -350,7 +349,7 @@ fn archive_extensions_include_nested_files_and_ignore_case() {
 
 #[test]
 fn scrolling_extensions_reaches_last_type() {
-    let ctx = egui::Context::default();
+    let ctx = mioui::Context::default();
     theme::install_fonts(&ctx);
     theme::apply_style(&ctx, &theme::pal(false));
     let mut ext = Extensions {
@@ -362,35 +361,35 @@ fn scrolling_extensions_reaches_last_type() {
     let mut frame = |events| {
         let mut labels = Vec::new();
         let out = ctx.run(
-            egui::RawInput {
+            mioui::RawInput {
                 events,
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(800., 700.),
+                screen_rect: Some(mioui::Rect::from_min_size(
+                    mioui::Pos2::ZERO,
+                    mioui::vec2(800., 700.),
                 )),
                 ..Default::default()
             },
             |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+                mioui::CentralPanel::default().show(ctx, |ui| {
                     ext.show(ui, &theme::pal(false), &mut selected);
                 });
             },
         );
         for s in out.shapes {
-            if let egui::Shape::Text(t) = s.shape {
+            if let mioui::Shape::Text(t) = s.shape {
                 labels.push(t.galley.text().to_owned())
             }
         }
         labels
     };
-    let pos = egui::pos2(48., 20.);
+    let pos = mioui::pos2(48., 20.);
     frame(vec![]);
     for pressed in [true, false] {
         frame(vec![
-            egui::Event::PointerMoved(pos),
-            egui::Event::PointerButton {
+            mioui::Event::PointerMoved(pos),
+            mioui::Event::PointerButton {
                 pos,
-                button: egui::PointerButton::Primary,
+                button: mioui::PointerButton::Primary,
                 pressed,
                 modifiers: Default::default(),
             },
@@ -403,10 +402,10 @@ fn scrolling_extensions_reaches_last_type() {
     let mut bottom = vec![];
     for _ in 0..12 {
         bottom = frame(vec![
-            egui::Event::PointerMoved(egui::pos2(70., 170.)),
-            egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: egui::vec2(0., -150.),
+            mioui::Event::PointerMoved(mioui::pos2(70., 170.)),
+            mioui::Event::MouseWheel {
+                unit: mioui::MouseWheelUnit::Point,
+                delta: mioui::vec2(0., -150.),
                 modifiers: Default::default(),
             },
         ]);

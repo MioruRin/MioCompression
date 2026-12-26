@@ -7,11 +7,11 @@ pub fn heading(ui: &mut Ui, s: &str) {
         .painter()
         .layout_no_wrap(s.to_owned(), font, ui.visuals().text_color());
     let (r, _) = ui.allocate_exact_size(
-        egui::vec2(galley.size().x, theme::CONTROL_H),
+        mioui::vec2(galley.size().x, theme::CONTROL_H),
         Sense::hover(),
     );
     ui.painter().galley(
-        r.left_center() - egui::vec2(0., galley.size().y * 0.5),
+        r.left_center() - mioui::vec2(0., galley.size().y * 0.5),
         galley,
         ui.visuals().text_color(),
     );
@@ -40,19 +40,14 @@ pub fn field_caption(ui: &mut Ui, p: &Pal, label: &str) -> Response {
 pub fn field_action(ui: &mut Ui, p: &Pal, label: &str, action: &str, hint: &str) -> bool {
     let caption = field_caption(ui, p, label);
     let f = theme::ui(12.);
-    let width = ui
-        .painter()
-        .layout_no_wrap(action.to_owned(), f.clone(), p.accent)
-        .size()
-        .x
-        + 6.;
+    let width = ui.painter().text_width(action, &f) + 6.;
     let r = caption
         .rect
         .with_min_x(caption.rect.right() - width)
         .expand2(Vec2::new(0., 2.));
     let resp = ui.interact(r, caption.id.with("action"), Sense::click());
     resp.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), action)
+        mioui::WidgetInfo::labeled(mioui::WidgetType::Button, ui.is_enabled(), action)
     });
     let t = action_motion(&resp);
     let ink = theme::mix(p.text2, p.accent, t);
@@ -66,7 +61,7 @@ pub fn field_action(ui: &mut Ui, p: &Pal, label: &str, action: &str, hint: &str)
     underline(ui.painter(), text, fade(ink, 0.20 + 0.58 * t), 1.);
     focus_ring(ui, p, &resp);
     resp.on_hover_text(hint)
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_cursor(mioui::CursorIcon::PointingHand)
         .clicked()
 }
 
@@ -91,7 +86,7 @@ pub fn field_note(ui: &mut Ui, p: &Pal, text: &str) {
 
 pub fn form_section(ui: &mut Ui, p: &Pal, label: &str) {
     form_divider(ui, p);
-    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 20.), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(mioui::vec2(ui.available_width(), 20.), Sense::hover());
     ui.painter().text(
         r.left_center(),
         Align2::LEFT_CENTER,
@@ -131,44 +126,58 @@ pub fn readings<const N: usize>(
     positive: Option<usize>,
 ) {
     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
-    ui.painter().rect_filled(r, theme::PANEL_RADIUS, p.panel());
-    let width = r.width() / N as f32;
-    for (i, (label, value)) in items.iter().enumerate() {
-        let x = r.left() + width * i as f32;
-        if i > 0 {
-            ui.painter().vline(
-                x,
-                r.shrink(15.).y_range(),
-                Stroke::new(controls::hairline_width(ui), p.divider),
+    let key = mioui::Id::new((
+        "readings",
+        p,
+        positive,
+        &items,
+        [r.left(), r.top(), r.right(), r.bottom()].map(f32::to_bits),
+    ));
+    ui.painter().cached_drawing(key, |paint| {
+        paint.add(
+            controls::Elevation::Card
+                .frame(p, p.panel(), ui.ctx().pixels_per_point())
+                .corner_radius(theme::PANEL_RADIUS)
+                .paint(r),
+        );
+        let width = r.width() / N as f32;
+        for (i, (label, value)) in items.iter().enumerate() {
+            let x = r.left() + width * i as f32;
+            if i > 0 {
+                paint.vline(
+                    x,
+                    r.shrink(15.).y_range(),
+                    Stroke::new(controls::hairline_width(ui), p.divider),
+                );
+            }
+            let c = Pos2::new(x + width * 0.5, r.center().y);
+            paint.text(
+                c - Vec2::new(0., 13.),
+                Align2::CENTER_CENTER,
+                *label,
+                theme::ui(12.),
+                p.text3,
+            );
+            let font = theme::semibold(if height < 66. || value.chars().count() > 9 {
+                16.
+            } else {
+                18.
+            });
+            paint.text(
+                c + Vec2::new(0., 11.),
+                Align2::CENTER_CENTER,
+                value,
+                font,
+                if positive == Some(i) { p.ok } else { p.text },
             );
         }
-        let c = Pos2::new(x + width * 0.5, r.center().y);
-        ui.painter().text(
-            c - Vec2::new(0., 13.),
-            Align2::CENTER_CENTER,
-            *label,
-            theme::ui(12.),
-            p.text3,
-        );
-        let font = theme::semibold(if height < 66. || value.chars().count() > 9 {
-            16.
-        } else {
-            18.
-        });
-        ui.painter().text(
-            c + Vec2::new(0., 11.),
-            Align2::CENTER_CENTER,
-            value,
-            font,
-            if positive == Some(i) { p.ok } else { p.text },
-        );
-    }
+    });
 }
 
 pub fn description(ui: &mut Ui, p: &Pal, text: impl Into<String>) -> Response {
     ui.add(
-        egui::Label::new(
-            egui::RichText::new(text.into())
+        mioui::Label::new(
+            mioui::RichText::new(text.into())
                 .font(theme::ui(12.))
                 .color(p.text3),
         )
@@ -176,16 +185,19 @@ pub fn description(ui: &mut Ui, p: &Pal, text: impl Into<String>) -> Response {
     )
 }
 pub fn warning(ui: &mut Ui, p: &Pal, text: &str) {
-    ui.add(egui::Label::new(egui::RichText::new(text).font(theme::ui(12.)).color(p.warn)).wrap());
+    ui.add(
+        mioui::Label::new(
+            mioui::RichText::new(text)
+                .font(theme::ui(12.))
+                .color(p.warn),
+        )
+        .wrap(),
+    );
 }
 
 pub fn keycap(ui: &mut Ui, p: &Pal, keys: &str) {
     let font = theme::ui(11.5);
-    let width = ui
-        .painter()
-        .layout_no_wrap(keys.to_owned(), font.clone(), p.text2)
-        .size()
-        .x;
+    let width = ui.painter().text_width(keys, &font);
     let (r, _) = ui.allocate_exact_size(Vec2::new(width + 14., 22.), Sense::hover());
     ui.painter().rect_filled(r, theme::RADIUS, p.surface);
     ui.painter().rect_stroke(
@@ -210,7 +222,7 @@ pub fn disclosure_with_note(
     body: impl FnOnce(&mut Ui),
 ) {
     let id = ui.make_persistent_id(("disclosure", label));
-    let (hit, r) = ui.allocate_space(egui::vec2(ui.available_width(), 36.));
+    let (hit, r) = ui.allocate_space(mioui::vec2(ui.available_width(), 36.));
     let response = Row::field_hit(ui, hit, r);
     let reveal = response.clicked() && !*open;
     let phase = disclosure_header(ui, p, id, response, label, open);
@@ -218,7 +230,7 @@ pub fn disclosure_with_note(
         let font = theme::ui(12.);
         let text = ellipsize(ui, note, &font, (r.width() - column - 34.).max(1.));
         ui.painter().text(
-            r.left_center() + egui::vec2(column, 0.),
+            r.left_center() + mioui::vec2(column, 0.),
             Align2::LEFT_CENTER,
             text,
             font,
@@ -272,7 +284,7 @@ pub fn disclosure_header(
     let ink = theme::mix(p.text2, p.text, hover.max(phase));
     chevron(
         ui,
-        row.content.right_center() - egui::vec2(16., 0.),
+        row.content.right_center() - mioui::vec2(16., 0.),
         ink,
         phase,
     );
@@ -286,9 +298,9 @@ pub fn disclosure_header(
         p.text,
     );
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), *open, label)
+        mioui::WidgetInfo::selected(mioui::WidgetType::Button, ui.is_enabled(), *open, label)
     });
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let response = response.on_hover_cursor(mioui::CursorIcon::PointingHand);
     if name != label {
         response.on_hover_text(label);
     }
@@ -302,7 +314,7 @@ pub fn reveal_area(ui: &mut Ui, key: &str, open: bool, body: impl FnOnce(&mut Ui
 fn expand_body(ui: &mut Ui, id: Id, open: bool, phase: f32, body: impl FnOnce(&mut Ui)) {
     let gap = ui.spacing().item_spacing.y;
     let area = ui.available_rect_before_wrap();
-    let mut child = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(area));
+    let mut child = ui.new_child(mioui::UiBuilder::new().id_salt(id).max_rect(area));
     if phase <= 0. {
         return;
     }
@@ -338,23 +350,23 @@ pub fn collapsible(ui: &mut Ui, p: &Pal, label: &str, body: impl FnOnce(&mut Ui)
 pub fn page_column(ui: &mut Ui, limit: f32, contents: impl FnOnce(&mut Ui)) {
     let mut area = ui.available_rect_before_wrap();
     let inset = ((area.width() - limit) * 0.5).max(0.);
-    area = area.shrink2(egui::vec2(inset, 0.));
-    ui.scope_builder(egui::UiBuilder::new().max_rect(area), contents);
+    area = area.shrink2(mioui::vec2(inset, 0.));
+    ui.scope_builder(mioui::UiBuilder::new().max_rect(area), contents);
 }
 
 pub fn section_title(ui: &mut Ui, p: &Pal, title: &str) {
     ui.label(
-        egui::RichText::new(title)
+        mioui::RichText::new(title)
             .font(theme::semibold(15.))
             .color(p.text),
     );
 }
 
 pub fn section(ui: &mut Ui, p: &Pal, contents: impl FnOnce(&mut Ui)) {
-    egui::Frame::new()
+    mioui::Frame::new()
         .fill(p.section())
         .corner_radius(theme::PANEL_RADIUS)
-        .inner_margin(egui::Margin::symmetric(16, 12))
+        .inner_margin(mioui::Margin::symmetric(16, 12))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             contents(ui);
@@ -413,11 +425,11 @@ impl RightSplitter {
         self
     }
     pub fn show(&self, ui: &mut Ui, p: &Pal) {
-        let mut strip = ui.new_child(egui::UiBuilder::new().max_rect(self.hit));
+        let mut strip = ui.new_child(mioui::UiBuilder::new().max_rect(self.hit));
         strip.set_clip_rect(self.hit);
         let r = strip
             .interact(self.hit, self.id, Sense::click_and_drag())
-            .on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
+            .on_hover_and_drag_cursor(mioui::CursorIcon::ResizeHorizontal);
         let hot = r.hovered() || r.dragged();
         let x = self.hit.center().x;
         let t = motion(ui.ctx(), self.id.with("hot"), hot, Motion::Hover);
@@ -481,7 +493,7 @@ pub fn field_pair<L, R>(
     let col = (space * fraction).clamp(lmin, (space - rmin).min(max));
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        let layout = egui::Layout::top_down(egui::Align::Min);
+        let layout = mioui::Layout::top_down(mioui::Align::Min);
         let size = |w| Vec2::new(w, 18. + controls::LABEL_GAP + theme::CONTROL_H);
         let l = ui.allocate_ui_with_layout(size(col), layout, left).inner;
         let r = ui
@@ -508,6 +520,6 @@ pub fn action_summary(ui: &mut Ui, p: &Pal, detail: &str, note: &str) {
     let y = r.top() + main.size().y + 2.;
     ui.painter().galley(r.min, main, p.text3);
     if let Some(note) = secondary {
-        ui.painter().galley(egui::pos2(r.left(), y), note, p.text3);
+        ui.painter().galley(mioui::pos2(r.left(), y), note, p.text3);
     }
 }
